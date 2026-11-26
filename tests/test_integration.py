@@ -105,7 +105,8 @@ def main():
             output=p/'output/release';gen=Document(output/'配图测试.docx');caps=[x.text for x in gen.paragraphs if x.style.name=='Caption' and x.text.startswith('图 ')];assert len(caps)==2 and all(x.startswith('图 88.1-') and '来源' not in x for x in caps) and any('局部细节图' in x for x in caps),caps
             paragraphs=[x.text for x in gen.paragraphs];assert '这是一段用于生成手册的文物介绍。' in paragraphs and paragraphs.index('这是一段用于生成手册的文物介绍。')<paragraphs.index(caps[0])
             report=list(csv.DictReader((output/'网页测试_图片核对清单_v17.csv').open(encoding='utf-8-sig')));assert sum(x['状态']=='已嵌入' for x in report)==2
-            assert zipfile.is_zipfile(output/'网页测试_文物图片及出处.zip');assert (output/'网页测试_文物资源索引.xlsx').exists();assert (output/'网页测试_文物图鉴.html').exists()
+            assert zipfile.is_zipfile(output/'网页测试_文物图片及出处.zip');xlsx=output/'网页测试_文物资源索引.xlsx';html=(output/'网页测试_文物图鉴.html').read_text();assert xlsx.exists() and '出土地 / 发现地' in html and '测试遗址一号探方' in html
+            with zipfile.ZipFile(xlsx) as z:assert '文物档案' in z.read('xl/workbook.xml').decode() and '流传与入藏信息' in z.read('xl/sharedStrings.xml').decode()
             assert get('download',file='release/配图测试.docx').content==(output/'配图测试.docx').read_bytes();assert get('download',file='../manifest.json').status_code==400
             assert len(items(project='ancient_china')[0]['photos'])==0
             if args.browser:
