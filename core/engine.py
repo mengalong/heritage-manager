@@ -88,7 +88,7 @@ def folder(r,create=False):
     else:obj={}
     if create:
         p.mkdir(parents=True,exist_ok=True)
-        obj.update({k:r[k] for k in ('artifact_id','name','civilization','legacy_number','collection','urls','met_ids','image_url','license','period','notes') if k in r});obj['bookmark']=r['artifact_id'];save(info,obj)
+        obj.update({k:r[k] for k in ('artifact_id','name','civilization','legacy_number','collection','urls','met_ids','image_url','license','period','introduction','notes') if k in r});obj['bookmark']=r['artifact_id'];save(info,obj)
     return p
 
 def images(p):
@@ -304,7 +304,12 @@ def build(args,doc,records):
                 if not args.offline and (not ps or args.refresh):
                     try:get_official(r,args,session)
                     except Exception as e:err.append(str(e))
-                anchor=x['p'];seen=set()
+                anchor=x['p'];introduction=str(r.get('introduction','')).strip()
+                if introduction:
+                    for text in re.split(r'\n\s*\n',introduction):
+                        intro=after(anchor);intro.style='Normal';intro.alignment=WD_ALIGN_PARAGRAPH.JUSTIFY
+                        intro.add_run(text.strip());anchor=intro
+                seen=set()
                 for p in images(d):
                     try:
                         raw=p.read_bytes();digest=sha(raw)
