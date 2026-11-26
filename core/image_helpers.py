@@ -59,7 +59,7 @@ def metadata(path):
     """Plain text (first line URL or free text) or keyed Chinese/English fields."""
     if not path.exists(): return {}
     if path.is_symlink(): raise ValueError('图片出处文件不能是符号链接')
-    aliases = {'来源':'图片来源','图片来源':'图片来源','source':'图片来源','url':'图片来源','馆藏':'馆藏信息','馆藏信息':'馆藏信息','collection':'馆藏信息','许可':'许可','版权':'许可','license':'许可','说明':'说明','caption':'说明','获取方式':'获取方式'}
+    aliases = {'来源':'图片来源','图片来源':'图片来源','source':'图片来源','url':'图片来源','馆藏':'馆藏信息','馆藏信息':'馆藏信息','collection':'馆藏信息','许可':'许可','版权':'许可','license':'许可','图片名称':'图片名称','图注名称':'图片名称','title':'图片名称','说明':'说明','caption':'说明','获取方式':'获取方式'}
     result = {}; extra = []
     for line in path.read_text(encoding='utf-8-sig').splitlines():
         line = line.strip()
@@ -73,4 +73,3 @@ def metadata(path):
 
 def after(p):
     e = OxmlElement('w:p'); p._p.addnext(e); return Paragraph(e,p._parent)
-

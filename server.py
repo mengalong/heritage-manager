@@ -54,7 +54,7 @@ def document_options(p):
     return list(dict.fromkeys(out))
 
 def meta_from(data):
-    return {k:str(data.get(k,'')).strip()[:4000] for k in ('图片来源','馆藏信息','许可','说明')}
+    return {k:str(data.get(k,'')).strip()[:4000] for k in ('图片名称','图片来源','馆藏信息','许可','说明')}
 
 def save_meta(p,m):
     dst=p.with_suffix('.txt')

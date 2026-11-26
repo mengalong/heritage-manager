@@ -80,7 +80,7 @@ def main():
             assert 'error' in post('upload',id=aid,files=[{'name':'bad.jpg','data':base64.b64encode(b'not an image').decode()}])[0]
             assert len(first()['photos'])==2
             post('order',id=aid,file=fn,delta=-1);assert first()['photos'][0]['name']==fn
-            post('meta',id=aid,file=fn,meta={'图片来源':'核对测试','馆藏信息':'测试馆藏'});assert first()['photos'][0]['meta']['图片来源']=='核对测试'
+            post('meta',id=aid,file=fn,meta={'图片名称':'局部细节图','图片来源':'核对测试','馆藏信息':'测试馆藏'});assert first()['photos'][0]['meta']['图片名称']=='局部细节图'
             assert get('photo',id=aid,file=fn,thumb='1').headers['Content-Type']=='image/jpeg'
             post('delete',id=aid,file=fn);assert len(first()['photos'])==1
             trash=get('trash',id=aid).json();assert trash;post('restore',id=aid,key=trash[0]['key'],file=fn);assert len(first()['photos'])==2
@@ -92,7 +92,7 @@ def main():
             original=p/'documents/原始手册.docx';alt=p/'documents/另一个版本.docx';d=Document(original);h=next(x for x in d.paragraphs if x.style.name=='Heading 3');h.runs[0].text=h.runs[0].text.replace('01.1','88.1');d.save(alt)
             assert items(input='documents/另一个版本.docx')[0]['chapter']=='88.1';assert items()[0]['chapter']=='01.1'
             j=post('build',input='documents/另一个版本.docx',offline=True,prefix='网页测试',output='output/release',word='配图测试.docx')['job'];wait(j)
-            output=p/'output/release';gen=Document(output/'配图测试.docx');caps=[x.text for x in gen.paragraphs if x.style.name=='Caption' and x.text.startswith('图 ')];assert len(caps)==2 and all(x.startswith('图 88.1-') and '来源' not in x for x in caps),caps
+            output=p/'output/release';gen=Document(output/'配图测试.docx');caps=[x.text for x in gen.paragraphs if x.style.name=='Caption' and x.text.startswith('图 ')];assert len(caps)==2 and all(x.startswith('图 88.1-') and '来源' not in x for x in caps) and any('局部细节图' in x for x in caps),caps
             report=list(csv.DictReader((output/'网页测试_图片核对清单_v17.csv').open(encoding='utf-8-sig')));assert sum(x['状态']=='已嵌入' for x in report)==2
             assert zipfile.is_zipfile(output/'网页测试_文物图片及出处.zip');assert (output/'网页测试_文物资源索引.xlsx').exists();assert (output/'网页测试_文物图鉴.html').exists()
             assert get('download',file='release/配图测试.docx').content==(output/'配图测试.docx').read_bytes();assert get('download',file='../manifest.json').status_code==400

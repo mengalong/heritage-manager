@@ -317,7 +317,8 @@ def build(args,doc,records):
                         q=after(anchor);q.alignment=WD_ALIGN_PARAGRAPH.CENTER;q.paragraph_format.keep_with_next=True
                         q.add_run().add_picture(str(dest),width=Inches(min(MAX_W,MAX_H*w/h)))
                         cap=after(q);cap.style='Caption';cap.alignment=WD_ALIGN_PARAGRAPH.CENTER
-                        rr=cap.add_run(f'图 {x["idx"] or aid}-{count+1:02d}  {r["name"]}');rr.font.size=Pt(9);rr.font.color.rgb=RGBColor.from_string('333333');anchor=cap;seen.add(digest);count+=1
+                        caption_name=meta.get('图片名称') or r['name']
+                        rr=cap.add_run(f'图 {x["idx"] or aid}-{count+1:02d}  {caption_name}');rr.font.size=Pt(9);rr.font.color.rgb=RGBColor.from_string('333333');anchor=cap;seen.add(digest);count+=1
                         reports.append([aid,x['idx'],r['name'],'已嵌入',str(p.relative_to(BASE)),meta.get('图片来源',''),meta.get('许可',''),digest,''])
                     except Exception as e:err.append(f'{p.name}: {e}')
             except Exception as e:err.append(str(e))
@@ -364,7 +365,8 @@ def index(doc,records):
                 from PIL import ImageOps
                 with Image.open(p) as im:
                     im=ImageOps.exif_transpose(im);im.thumbnail((480,360));im.convert('RGB').save(thumb,'JPEG',quality=85)
-            thumbs.append(f'<figure><a href="{src}"><img loading="lazy" src="{rel(thumb)}" alt="{esc(n)}"></a><figcaption>{esc(p.name)} · {source}<br>{esc(m.get("馆藏信息",""))}<br>{esc(m.get("许可") or "许可待核实")}</figcaption></figure>')
+            image_name=m.get('图片名称') or n
+            thumbs.append(f'<figure><a href="{src}"><img loading="lazy" src="{rel(thumb)}" alt="{esc(image_name)}"></a><figcaption><strong>{esc(image_name)}</strong><br>{esc(p.name)} · {source}<br>{esc(m.get("馆藏信息",""))}<br>{esc(m.get("许可") or "许可待核实")}</figcaption></figure>')
         directory=f'<a href="{rel(d)}/">打开图片目录</a> · {esc(d.name)}' if d and d.exists() else '目录尚未创建'
         cards.append(f'<article data-count="{len(pics)}" data-status="{esc(status)}" data-group="{esc(r.get("civilization",""))}"><div class="meta">{aid} · {esc(x["idx"] or "未定位")} · {esc(r.get("civilization",""))}</div><h2>{esc(n)}</h2><p class="status">{esc(status)} · {len(pics)} 张 · {x["missing"]} 张来源待补</p><p>{directory}</p><div class="photos">'+(''.join(thumbs) or '<p class="empty">暂无图片</p>')+'</div></article>')
     a=book.add_worksheet('关联异常');a.write_row(0,0,['类型','详情'],h);a.set_column(0,0,25);a.set_column(1,1,85);issues=[('未绑定三级标题',v) for v in extras]+[('未知书签',v) for v in unknown];issues += [(x['status'],x['aid']+' '+x['r']['name']) for x in rows if x['status']!='正常'];
