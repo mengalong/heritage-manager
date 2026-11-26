@@ -95,7 +95,9 @@ def main():
             # Replace original JPEG with PNG, retain stem/metadata, preserve original in trash.
             new=post('replace',id=aid,file='01.jpg',data=base64.b64encode(pic('green')).decode(),meta={'图片来源':'替换测试'})['name'];assert new=='01.png';assert len(first()['photos'])==2
             post('url',ok=False,id=aid,url='http://127.0.0.1:80/private',rights=True)
-            post('info',id=aid,info={'civilization':'测试新分类','collection':'测试馆','period':'测试期','introduction':'这是一段用于生成手册的文物介绍。','urls':['https://example.invalid/test'],'met_ids':[],'notes':'TEST'});assert first()['info']['introduction']=='这是一段用于生成手册的文物介绍。'
+            post('info',id=aid,info={'civilization':'测试新分类','period':'测试期','object_type':'陶器','creator':'测试制作者','materials':'陶土','techniques':'手制、烧制','dimensions':'高 18 cm','condition':'基本完整','collection':'测试馆','collection_location':'测试市测试路1号','accession_number':'TEST-001','findspot':'测试遗址一号探方','discovery_date':'1999年','discovery_context':'第三地层出土，由测试队发现。','provenance':'2001年入藏测试馆。','introduction':'这是一段用于生成手册的文物介绍。','urls':['https://example.invalid/test'],'met_ids':[],'notes':'TEST'})
+            saved=first()['info'];assert saved['introduction']=='这是一段用于生成手册的文物介绍。' and saved['findspot']=='测试遗址一号探方' and saved['accession_number']=='TEST-001'
+            artifact=json.loads(next((p/'manual_images').glob('AM0001_*')).joinpath('artifact.json').read_text());assert artifact['materials']=='陶土' and artifact['provenance']=='2001年入藏测试馆。'
             # Alternate Word source with intact bookmarks and re-numbered title.
             original=p/'documents/原始手册.docx';alt=p/'documents/另一个版本.docx';d=Document(original);h=next(x for x in d.paragraphs if x.style.name=='Heading 3');h.runs[0].text=h.runs[0].text.replace('01.1','88.1');d.save(alt)
             assert items(input='documents/另一个版本.docx')[0]['chapter']=='88.1';assert items()[0]['chapter']=='01.1'

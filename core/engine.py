@@ -21,6 +21,8 @@ VERSION='1.8.2'
 PREFIX=''
 WORD_OUT=None
 GENERATED_ID='ancient-america-generated-handbook'
+ARTIFACT_TEXT_FIELDS=('civilization','period','object_type','creator','materials','techniques','dimensions','condition','collection','collection_location','accession_number','findspot','discovery_date','discovery_context','provenance','introduction','notes','license','image_url')
+ARTIFACT_JSON_FIELDS=('artifact_id','name','legacy_number',*ARTIFACT_TEXT_FIELDS,'urls','met_ids')
 
 def output_file(name):
     return OUT/(PREFIX+'_'+name if PREFIX else name)
@@ -88,7 +90,7 @@ def folder(r,create=False):
     else:obj={}
     if create:
         p.mkdir(parents=True,exist_ok=True)
-        obj.update({k:r[k] for k in ('artifact_id','name','civilization','legacy_number','collection','urls','met_ids','image_url','license','period','introduction','notes') if k in r});obj['bookmark']=r['artifact_id'];save(info,obj)
+        obj.update({k:r[k] for k in ARTIFACT_JSON_FIELDS if k in r});obj['bookmark']=r['artifact_id'];save(info,obj)
     return p
 
 def images(p):

@@ -194,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
                     f,doc=input_doc(p,q.get('input',[None])[0]);rows,extras,unknown=E.assess(doc,rs)
                     data=[]
                     for x in rows:
-                        r=x['r'];data.append({'id':x['aid'],'name':r['name'],'group':r.get('civilization',''),'chapter':x['idx'],'status':x['status'],'directory':str(x['d'] or ''),'urls':r.get('urls',[]),'info':{k:r.get(k,'') for k in ('collection','period','introduction','notes','license','image_url','met_ids')},'photos':[{'name':f.name,'meta':E.record_meta(f)} for f in x['pics']]})
+                        r=x['r'];data.append({'id':x['aid'],'name':r['name'],'group':r.get('civilization',''),'chapter':x['idx'],'status':x['status'],'directory':str(x['d'] or ''),'urls':r.get('urls',[]),'info':{k:r.get(k,'' if k!='met_ids' else []) for k in (*E.ARTIFACT_TEXT_FIELDS,'met_ids')},'photos':[{'name':f.name,'meta':E.record_meta(f)} for f in x['pics']]})
                     return self.reply({'items':data,'input':str(f.relative_to(p['root'])),'documents':document_options(p),'output':str(p['paths']['output'].relative_to(p['root'])),'extras':extras,'unknown':unknown})
                 if u.path=='/api/photo':
                     r=item(rs,q.get('id',[''])[0]);f=photo_path(r,q.get('file',[''])[0])
@@ -259,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
                         else:raise ValueError('本功能仅在Mac上自动打开Finder；请复制目录路径')
                         return self.reply({'ok':True})
                     if action=='/api/info':
-                        vals=data.get('info',{});new={k:str(vals.get(k,'')).strip()[:(12000 if k=='introduction' else 4000)] for k in ('civilization','collection','period','introduction','notes','license','image_url')}
+                        vals=data.get('info',{});new={k:str(vals.get(k,'')).strip()[:(12000 if k in ('introduction','discovery_context','provenance') else 4000)] for k in E.ARTIFACT_TEXT_FIELDS}
                         if new['image_url']:safe_url(new['image_url'])
                         urls=[str(u).strip() for u in vals.get('urls',[]) if str(u).strip()]
                         if any(urlsplit(u).scheme not in ('http','https') or not urlsplit(u).netloc for u in urls):raise ValueError('参考链接须为HTTP(S)网址')
