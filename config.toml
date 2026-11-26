@@ -1,0 +1,10 @@
+[app]
+name = "Heritage Manager"
+default_project = "ancient_america"
+[workspace]
+projects_dir = "./projects"
+[server]
+port = 8765
+[download]
+# 网页直接URL导入仅允许这些官方图片域名；可手工添加可信域名
+allowed_hosts = ["www.shanghaimuseum.cn", "shanghaimuseum.cn", "images.metmuseum.org", "collectionapi.metmuseum.org"]

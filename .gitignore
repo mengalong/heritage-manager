@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Python 虚拟环境
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+
+# macOS
+.DS_Store
+.AppleDouble
+
+# 环境变量及本地配置
+.env
+.env.*
+config.local.toml
+
+# 项目数据及个人研究资料
+/projects/
+/workspace/
+
+# 图片、缓存及输出成果
+manual_images/
+output/
+cache/
+backup/
+trash/
+thumbnails/
+
+# Word 临时文件
+~$*.docx
+
+# 日志及临时文件
+*.log
+*.tmp
+
+# 发布压缩包
+*.zip

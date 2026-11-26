@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Heritage Manager local web UI (Python 3.12+; standard library HTTP server)."""
+import argparse, base64, io, json, os, re, secrets, shutil, subprocess, sys, tempfile, threading, time, webbrowser, mimetypes
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit, parse_qs, quote
+from PIL import Image, ImageOps
+from docx import Document
+from core import engine as E
+from core.projects import APP, config, project, projects, create, project_lock
+from core.image_helpers import sha, valid, EXTS, require_heif
+
+LOCK=threading.RLock(); TOKEN=secrets.token_urlsafe(32); JOBS={}; LIMIT=80*1024*1024
+Image.MAX_IMAGE_PIXELS=50_000_000
+OUTPUT_EXTS={'.docx','.xlsx','.zip','.csv','.html'}
+
+def setup(pid):
+    p=project(pid); E.configure(p); rs=E.load(E.MAN); E.ensure_registry(rs); return p,rs
+
+def item(rs,aid):
+    r=next((r for r in rs if r['artifact_id']==aid),None)
+    if r is None: raise ValueError('未知文物ID')
+    return r
+
+def component(name):
+    if not isinstance(name,str) or not name or Path(name).name!=name or name in ('.','..') or name.startswith('.') or '\\' in name: raise ValueError('非法文件名')
+    return name
+
+def photo_path(r,name):
+    component(name)
+    if Path(name).suffix.lower() not in EXTS: raise ValueError('非法图片文件名')
+    d=E.folder(r); p=d/name
+    if p.is_symlink() or not p.is_file(): raise ValueError('图片不存在')
+    return p
+
+def input_doc(p,value=None):
+    f=(p['root']/str(value)).resolve() if value else p['input']
+    if not f.is_relative_to(p['root']) or f.suffix.lower()!='.docx' or not f.is_file(): raise ValueError('原稿必须为项目内的现有Word文件')
+    if f.name.startswith('~$') or any(f.is_relative_to(p['paths'][k]) for k in ('output','images','cache','backup','trash')): raise ValueError('不能选择生成文件或资源/备份目录中的文件作为原稿')
+    doc=Document(f)
+    if doc.core_properties.identifier==E.GENERATED_ID or any(x.text.startswith('图像与出处　本次共嵌入') for x in doc.paragraphs): raise ValueError('请选择未插图的原稿')
+    return f,doc
+
+def document_options(p):
+    files={p['input'],*p['root'].glob('*.docx')}
+    d=p['root']/'documents'
+    if d.exists():files.update(d.rglob('*.docx'))
+    out=[]
+    for f in sorted(files):
+        if f.is_symlink():continue
+        try:
+            path,_=input_doc(p,str(f.relative_to(p['root'])));out.append(str(path.relative_to(p['root'])))
+        except Exception:pass
+    return list(dict.fromkeys(out))
+
+def meta_from(data):
+    return {k:str(data.get(k,'')).strip()[:4000] for k in ('图片来源','馆藏信息','许可','说明')}
+
+def save_meta(p,m):
+    dst=p.with_suffix('.txt')
+    if dst.is_symlink():raise ValueError('拒绝写入符号链接')
+    tmp=dst.with_name('.'+dst.name+'.'+secrets.token_hex(5))
+    try:
+        with tmp.open('x',encoding='utf-8') as f:
+            for k,v in m.items():f.write(f'{k}：{str(v).replace(chr(10),"；")}\n')
+        tmp.replace(dst)
+    finally:tmp.unlink(missing_ok=True)
+
+def validate_bytes(raw):
+    if not raw or len(raw)>20*1024*1024:raise ValueError('单张图片大小上限20MB')
+    require_heif(raw)
+    with Image.open(io.BytesIO(raw)) as im:
+        if im.width*im.height>50_000_000:raise ValueError('图片像素过大')
+        fmt=im.format;im.verify()
+    with Image.open(io.BytesIO(raw)) as im:im.load()
+    ext={'JPEG':'.jpg','PNG':'.png','WEBP':'.webp','TIFF':'.tiff','BMP':'.bmp','HEIF':'.heic','HEIC':'.heic'}.get(fmt)
+    if not ext:raise ValueError('不支持的图片格式')
+    return ext
+
+def append_photo(r,raw,m):
+    ext=validate_bytes(raw);d=E.folder(r,True)
+    with tempfile.TemporaryDirectory() as t:
+        p=Path(t)/('upload'+ext);p.write_bytes(raw);return E.copy_image(p,d,m)
+
+def current_order(d):return [f.name for f in E.images(d)]
+def save_order(d,names):E.save(d/'.image_order.json',names)
+
+def trash_photo(f,root,aid):
+    base=root/aid
+    if base.is_symlink():raise ValueError('回收目录不能是符号链接')
+    t=base/(time.strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(4));t.mkdir(parents=True)
+    old=E.record_meta(f); side=f.with_suffix('.txt')
+    # Copy a complete recoverable version first, then remove the live version.
+    shutil.copy2(f,t/f.name)
+    if side.is_file() and not side.is_symlink():shutil.copy2(side,t/side.name)
+    else:save_meta(t/f.name,old)
+    if (t/f.name).read_bytes()!=f.read_bytes():raise ValueError('回收备份校验失败')
+    f.unlink()
+    if side.exists() and not side.is_symlink():side.unlink()
+    return t
+
+def replace_photo(r,f,raw,m,root):
+    ext=validate_bytes(raw);d=f.parent;dest=f.with_suffix(ext);order=current_order(d)
+    if dest!=f and dest.exists():raise ValueError('相同序号的目标格式已存在')
+    digest=sha(raw)
+    if any(q!=f and sha(q.read_bytes())==digest for q in E.images(d)):raise ValueError('与该文物已有图片重复')
+    old=E.record_meta(f);tmp=d/('.replace-'+secrets.token_hex(8));tmp.write_bytes(raw)
+    try:
+        t=trash_photo(f,root,r['artifact_id'])
+        try:
+            tmp.replace(dest);save_meta(dest,{**old,**m,'获取方式':'人工替换'})
+            save_order(d,[dest.name if x==f.name else x for x in order]);return dest
+        except Exception:
+            dest.unlink(missing_ok=True);dest.with_suffix('.txt').unlink(missing_ok=True)
+            shutil.copy2(t/f.name,f)
+            side=t/f.with_suffix('.txt').name
+            if side.exists():shutil.copy2(side,f.with_suffix('.txt'))
+            save_order(d,order);raise
+    finally:tmp.unlink(missing_ok=True)
+
+def safe_url(url):
+    u=urlsplit(url);hosts=config()['download']['allowed_hosts']
+    if u.scheme!='https' or u.hostname not in hosts or u.username or u.password or u.port not in (None,443):raise ValueError('仅允许 config.toml 中的可信HTTPS图片域名')
+    return url
+
+def url_bytes(url):
+    import requests
+    with requests.Session() as s:
+        s.trust_env=False
+        with s.get(safe_url(url),timeout=(8,25),stream=True,allow_redirects=False,headers={'User-Agent':'HeritageManager/1.8','Accept':'image/*'}) as resp:
+            if resp.status_code!=200:raise ValueError(f'图片请求失败：HTTP {resp.status_code}（不自动跟随跳转）')
+            chunks=[];size=0
+            for b in resp.iter_content(65536):
+                size+=len(b)
+                if size>20*1024*1024:raise ValueError('图片超过20MB')
+                chunks.append(b)
+            return b''.join(chunks)
+
+def output_list(p):
+    root=p['paths']['output']
+    if not root.exists():return []
+    files=[f for f in root.rglob('*') if f.is_file() and not f.is_symlink() and f.resolve().is_relative_to(root) and f.suffix.lower() in OUTPUT_EXTS and not any(k.startswith('.') for k in f.relative_to(root).parts)]
+    files.sort(key=lambda f:f.stat().st_mtime,reverse=True)
+    return [{'path':str(f.relative_to(root)),'size':f.stat().st_size,'time':time.strftime('%Y-%m-%d %H:%M',time.localtime(f.stat().st_mtime))} for f in files[:100]]
+
+def busy():return any(j['state']=='running' for j in JOBS.values())
+
+def job_start(p,extra):
+    if busy():raise ValueError('已有构建任务运行中')
+    jid=secrets.token_hex(8);job={'state':'running','log':[],'code':None};JOBS[jid]=job
+    cmd=[sys.executable,str(APP/'build.py'),'--project-dir',str(p['root']),*extra]
+    def worker():
+        try:
+            env={**os.environ,'PYTHONUNBUFFERED':'1'}
+            with subprocess.Popen(cmd,cwd=p['root'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',env=env) as proc:
+                for line in proc.stdout:
+                    with LOCK:job['log'].append(line.rstrip());job['log']=job['log'][-3000:]
+                code=proc.wait()
+            with LOCK:job.update(state='done' if code==0 else 'failed',code=code)
+        except Exception as e:
+            with LOCK:job['log'].append(str(e));job['state']='failed'
+    threading.Thread(target=worker,daemon=True).start();return jid
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self,data,code=200,ctype='application/json; charset=utf-8',download=None):
+        b=json.dumps(data,ensure_ascii=False).encode() if isinstance(data,(dict,list)) else data.encode() if isinstance(data,str) else data
+        self.send_response(code);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(b)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Cross-Origin-Resource-Policy','same-origin');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        if download:self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(download,safe=''))
+        self.end_headers();self.wfile.write(b)
+    def guard(self,post=False):
+        host=self.headers.get('Host','');expected=f'127.0.0.1:{self.server.server_port}'
+        if host not in (expected,f'localhost:{self.server.server_port}'):raise PermissionError('仅允许本机访问')
+        if self.headers.get('Sec-Fetch-Site') not in (None,'same-origin','none'):raise PermissionError('拒绝跨站请求')
+        if post and (self.headers.get('X-Heritage-Token')!=TOKEN or self.headers.get('Origin') not in (None,'http://'+host)):raise PermissionError('请求校验失败')
+    def do_GET(self):
+        try:
+            self.guard();u=urlsplit(self.path);q=parse_qs(u.query);pid=q.get('project',[None])[0]
+            if u.path=='/':return self.reply((APP/'web/index.html').read_text(encoding='utf-8').replace('__TOKEN__',TOKEN),ctype='text/html; charset=utf-8')
+            if u.path=='/api/projects':return self.reply([{'id':x['id'],'name':x['name']} for x in projects()])
+            if u.path=='/api/job':
+                with LOCK:return self.reply(JOBS.get(q.get('id',[''])[0],{'state':'unknown','log':[]}))
+            with LOCK:
+                p,rs=setup(pid)
+                if u.path=='/api/items':
+                    f,doc=input_doc(p,q.get('input',[None])[0]);rows,extras,unknown=E.assess(doc,rs)
+                    data=[]
+                    for x in rows:
+                        r=x['r'];data.append({'id':x['aid'],'name':r['name'],'group':r.get('civilization',''),'chapter':x['idx'],'status':x['status'],'directory':str(x['d'] or ''),'urls':r.get('urls',[]),'info':{k:r.get(k,'') for k in ('collection','period','notes','license','image_url','met_ids')},'photos':[{'name':f.name,'meta':E.record_meta(f)} for f in x['pics']]})
+                    return self.reply({'items':data,'input':str(f.relative_to(p['root'])),'documents':document_options(p),'output':str(p['paths']['output'].relative_to(p['root'])),'extras':extras,'unknown':unknown})
+                if u.path=='/api/photo':
+                    r=item(rs,q.get('id',[''])[0]);f=photo_path(r,q.get('file',[''])[0])
+                    if q.get('thumb',['0'])[0]=='1' or f.suffix.lower() in ('.tif','.tiff','.heic','.heif'):
+                        # TIFF display uses a JPEG preview; original is retained on disk.
+                        with Image.open(f) as im:
+                            im=ImageOps.exif_transpose(im);im.thumbnail((500,380) if q.get('thumb',['0'])[0]=='1' else (1800,1800));buf=io.BytesIO();im.convert('RGB').save(buf,'JPEG',quality=86)
+                        return self.reply(buf.getvalue(),ctype='image/jpeg')
+                    return self.reply(f.read_bytes(),ctype=mimetypes.guess_type(f.name)[0] or 'application/octet-stream')
+                if u.path=='/api/trash':
+                    aid=q.get('id',[''])[0];item(rs,aid);d=p['paths']['trash']/aid
+                    return self.reply([{'key':t.name,'files':[f.name for f in E.images(t)]} for t in sorted(d.iterdir()) if t.is_dir() and not t.is_symlink()] if d.is_dir() and not d.is_symlink() else [])
+                if u.path=='/api/outputs':return self.reply(output_list(p))
+                if u.path=='/api/download':
+                    root=p['paths']['output'];f=(root/q.get('file',[''])[0]).resolve()
+                    if not f.is_relative_to(root) or not f.is_file() or f.suffix.lower() not in OUTPUT_EXTS:raise ValueError('成果文件不存在或路径无效')
+                    return self.reply(f.read_bytes(),ctype='application/octet-stream',download=f.name)
+            return self.reply({'error':'未知接口'},404)
+        except PermissionError as e:self.reply({'error':str(e)},403)
+        except Exception as e:self.reply({'error':str(e)},400)
+    def do_POST(self):
+        try:
+            self.guard(True);n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=LIMIT:raise ValueError('请求为空或超过80MB')
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':raise ValueError('仅接受JSON请求')
+            data=json.loads(self.rfile.read(n));action=urlsplit(self.path).path
+            with LOCK:
+                if busy():raise ValueError('构建运行中，请完成后再修改图片')
+                if action=='/api/create':return self.reply({'root':str(create(data['id'],data['name'],data.get('prefix','AR')))})
+                p,rs=setup(data.get('project'))
+                if action in ('/api/build','/api/register','/api/repair','/api/check'):
+                    f,_=input_doc(p,data.get('input'));extra=['-i',str(f)]
+                    if action=='/api/build':
+                        if data.get('offline',True):extra.append('--offline')
+                        if data.get('rights'):extra.append('--allow-rights-reserved')
+                        if data.get('index'):extra.append('--index')
+                        if data.get('prefix'):extra+=['--prefix',str(data['prefix'])]
+                        base=p['paths']['output']
+                        if data.get('output'):
+                            base=(p['root']/str(data['output'])).resolve()
+                            if not base.is_relative_to(p['paths']['output']):raise ValueError('Web输出目录必须位于配置的output下')
+                            extra+=['--output-dir',str(base)]
+                        if data.get('word') and not data.get('index'):
+                            name=component(data['word'])
+                            if Path(name).suffix.lower()!='.docx':raise ValueError('Word输出只接受.docx文件名')
+                            extra+=['-o',str(base/name)]
+                    elif action=='/api/check':extra.append('--check')
+                    else:
+                        heading=str(data.get('heading','')).strip()
+                        if not heading:raise ValueError('请输入完整三级标题')
+                        extra+=['--register' if action.endswith('register') else '--repair','--heading',heading]
+                        if data.get('source'):extra+=['--source',str(data['source'])]
+                        if action.endswith('repair'):
+                            item(rs,data['id']);extra+=['--artifact-id',data['id']]+(['--accept-name-change'] if data.get('accept') else [])
+                    return self.reply({'job':job_start(p,extra)})
+                if action not in ('/api/upload','/api/url','/api/restore','/api/meta','/api/delete','/api/replace','/api/order','/api/info','/api/open-dir'):return self.reply({'error':'未知接口'},404)
+                with project_lock(p['root']):
+                    rs=E.load(E.MAN);E.ensure_registry(rs)
+                    r=item(rs,data['id']);m=meta_from(data.get('meta',{}));d=E.folder(r,True)
+                    if action=='/api/open-dir':
+                        if sys.platform=='darwin':subprocess.Popen(['open',str(d)])
+                        else:raise ValueError('本功能仅在Mac上自动打开Finder；请复制目录路径')
+                        return self.reply({'ok':True})
+                    if action=='/api/info':
+                        vals=data.get('info',{});new={k:str(vals.get(k,'')).strip()[:4000] for k in ('civilization','collection','period','notes','license','image_url')}
+                        if new['image_url']:safe_url(new['image_url'])
+                        urls=[str(u).strip() for u in vals.get('urls',[]) if str(u).strip()]
+                        if any(urlsplit(u).scheme not in ('http','https') or not urlsplit(u).netloc for u in urls):raise ValueError('参考链接须为HTTP(S)网址')
+                        ids=[int(i) for i in vals.get('met_ids',[])];
+                        if any(i<=0 for i in ids):raise ValueError('Met馆藏对象编号必须为正整数')
+                        E.backup(p['input']);r.update(new,urls=urls,met_ids=ids);E.folder(r,True);E.save(E.MAN,rs);return self.reply({'ok':True})
+                    if action=='/api/upload':
+                        files=data.get('files',[])
+                        if not 1<=len(files)<=20:raise ValueError('每批1至20张')
+                        result=[]
+                        for f in files:
+                            try:
+                                raw=base64.b64decode(f['data'],validate=True);file,new=append_photo(r,raw,{**m,'获取方式':'人工上传'});result.append({'name':file.name,'new':new})
+                            except Exception as ex:result.append({'error':str(ex),'input':f.get('name','')})
+                        return self.reply(result)
+                    if action=='/api/url':
+                        if not data.get('rights'):raise ValueError('请确认有权使用该图片')
+                        url=safe_url(data['url']);file,new=append_photo(r,url_bytes(url),{**m,'图片来源':m['图片来源'] or url,'获取方式':'人工URL导入'});return self.reply({'name':file.name,'new':new})
+                    if action=='/api/restore':
+                        key=component(data['key']);name=component(data['file']);t=p['paths']['trash']/r['artifact_id']/key;f=t/name
+                        if not f.is_file() or f.is_symlink() or not f.resolve().is_relative_to(p['paths']['trash']):raise ValueError('回收图片不存在')
+                        file,new=E.copy_image(f,d,E.record_meta(f));return self.reply({'name':file.name,'new':new})
+                    f=photo_path(r,data['file'])
+                    if action=='/api/meta':save_meta(f,{**E.record_meta(f),**m});return self.reply({'ok':True})
+                    if action=='/api/delete':
+                        names=current_order(d);trash_photo(f,p['paths']['trash'],r['artifact_id']);save_order(d,[n for n in names if n!=f.name]);return self.reply({'ok':True})
+                    if action=='/api/replace':
+                        raw=base64.b64decode(data['data'],validate=True);dest=replace_photo(r,f,raw,m,p['paths']['trash']);return self.reply({'name':dest.name})
+                    if action=='/api/order':
+                        names=current_order(d);i=names.index(f.name);delta=int(data['delta'])
+                        if delta not in (-1,1) or not 0<=i+delta<len(names):raise ValueError('已到排序边界')
+                        names[i],names[i+delta]=names[i+delta],names[i];save_order(d,names);return self.reply({'ok':True})
+            return self.reply({'error':'未知接口'},404)
+        except PermissionError as e:self.reply({'error':str(e)},403)
+        except Exception as e:self.reply({'error':str(e)},400)
+
+def main():
+    a=argparse.ArgumentParser(description='Heritage Manager 1.8 本地Web服务');a.add_argument('--port',type=int,default=config()['server']['port']);a.add_argument('--no-browser',action='store_true');args=a.parse_args()
+    s=ThreadingHTTPServer(('127.0.0.1',args.port),Handler);url=f'http://127.0.0.1:{s.server_port}';print(url,flush=True)
+    if not args.no_browser:webbrowser.open(url)
+    try:s.serve_forever()
+    except KeyboardInterrupt:pass
+    finally:s.server_close()
+if __name__=='__main__':main()

@@ -1,0 +1,691 @@
+[
+  {
+    "heading": "01.1　玉米神纹玉斧形坠饰",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/310467"
+    ],
+    "met_ids": [
+      310467
+    ],
+    "artifact_id": "AM0001",
+    "name": "玉米神纹玉斧形坠饰",
+    "legacy_number": "01.1",
+    "civilization": "奥尔梅克文化"
+  },
+  {
+    "heading": "01.2　奥尔梅克巨石头像",
+    "urls": [
+      "https://www.metmuseum.org/essays/olmec-art"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0002",
+    "name": "奥尔梅克巨石头像",
+    "legacy_number": "01.2",
+    "civilization": "奥尔梅克文化"
+  },
+  {
+    "heading": "01.3　奥尔梅克4号巨型头像",
+    "urls": [
+      "https://www.shanghaimuseum.cn/mu/frontend/pg/article/id/CI00166358"
+    ],
+    "met_ids": [],
+    "image_url": "https://www.shanghaimuseum.cn/mu/upload/202606/00cefbf4-b0eb-4ece-95fa-800eedfdfa84.jpg",
+    "image_source": "上海博物馆官方网站",
+    "collection": "墨西哥哈拉帕人类学博物馆",
+    "license": "馆方版权所有，非开放授权",
+    "artifact_id": "AM0003",
+    "name": "奥尔梅克4号巨型头像",
+    "legacy_number": "01.3",
+    "civilization": "奥尔梅克文化"
+  },
+  {
+    "heading": "01.4　拉斯-利马斯1号纪念碑",
+    "urls": [
+      "https://www.shanghaimuseum.cn/mu/frontend/pg/article/id/CI00166360"
+    ],
+    "met_ids": [],
+    "image_url": "https://www.shanghaimuseum.cn/mu/upload/202606/04c7055d-aa70-4fd5-9946-8a3286fe5fc1.jpg",
+    "image_source": "上海博物馆官方网站",
+    "collection": "墨西哥哈拉帕人类学博物馆",
+    "license": "馆方版权所有，非开放授权",
+    "verification_note": "官方图片已查看",
+    "artifact_id": "AM0004",
+    "name": "拉斯-利马斯1号纪念碑",
+    "legacy_number": "01.4",
+    "civilization": "奥尔梅克文化"
+  },
+  {
+    "heading": "01.5　拉文塔4号祭祀坑",
+    "urls": [
+      "https://www.shanghaimuseum.cn/mu/frontend/pg/article/id/CI00166364"
+    ],
+    "met_ids": [],
+    "image_url": "https://www.shanghaimuseum.cn/mu/upload/202606/5aae800d-a507-4431-b4ea-7a2d741f7fa4.jpg",
+    "image_source": "上海博物馆官方网站",
+    "collection": "墨西哥国家人类学博物馆",
+    "license": "馆方版权所有，非开放授权",
+    "verification_note": "官方图片已查看",
+    "artifact_id": "AM0005",
+    "name": "拉文塔4号祭祀坑",
+    "legacy_number": "01.5",
+    "civilization": "奥尔梅克文化"
+  },
+  {
+    "heading": "02.1　库埃约早期陶器与住宅遗迹",
+    "urls": [
+      "https://www.cambridge.org/core/journals/ancient-mesoamerica/article/abs/ceramics-of-cuello-belize/8ADED2F0BC3392DB6E9BA08E77C289D6",
+      "https://anthropological-notebooks.zrc-sazu.si/Notebooks/article/view/404"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0006",
+    "name": "库埃约早期陶器与住宅遗迹",
+    "legacy_number": "02.1",
+    "civilization": "玛雅文明：早期前古典期"
+  },
+  {
+    "heading": "03.1　阿瓜达·菲尼克斯人工平台",
+    "urls": [
+      "https://pubmed.ncbi.nlm.nih.gov/32494009/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0007",
+    "name": "阿瓜达·菲尼克斯人工平台",
+    "legacy_number": "03.1",
+    "civilization": "玛雅文明：中期前古典期"
+  },
+  {
+    "heading": "03.2　塞瓦尔早期礼仪建筑群",
+    "urls": [
+      "https://www.cambridge.org/core/journals/ancient-mesoamerica/article/development-of-landesque-capital-in-the-maya-lowlands-during-the-middle-preclassic/4F6EC03BF09D6AB0D70F3BFFCE7BF63F"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0008",
+    "name": "塞瓦尔早期礼仪建筑群",
+    "legacy_number": "03.2",
+    "civilization": "玛雅文明：中期前古典期"
+  },
+  {
+    "heading": "04.1　圣巴托洛壁画",
+    "urls": [
+      "https://whc.unesco.org/en/tentativelists/5738/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0009",
+    "name": "圣巴托洛壁画",
+    "legacy_number": "04.1",
+    "civilization": "玛雅文明：晚期前古典期"
+  },
+  {
+    "heading": "04.2　“七鹿”历日壁画残片",
+    "urls": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC9007507/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0010",
+    "name": "“七鹿”历日壁画残片",
+    "legacy_number": "04.2",
+    "civilization": "玛雅文明：晚期前古典期"
+  },
+  {
+    "heading": "05.1　蒂卡尔古城与铭文遗存",
+    "urls": [
+      "https://whc.unesco.org/en/list/64/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0011",
+    "name": "蒂卡尔古城与铭文遗存",
+    "legacy_number": "05.1",
+    "civilization": "玛雅文明：古典期"
+  },
+  {
+    "heading": "05.2　帕伦克铭文神庙及王室遗存",
+    "urls": [
+      "https://whc.unesco.org/en/list/411/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0012",
+    "name": "帕伦克铭文神庙及王室遗存",
+    "legacy_number": "05.2",
+    "civilization": "玛雅文明：古典期"
+  },
+  {
+    "heading": "05.3　王座上的统治者浮雕",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/313240",
+      "https://www.metmuseum.org/perspectives/sculptors-signature"
+    ],
+    "met_ids": [
+      313240
+    ],
+    "artifact_id": "AM0013",
+    "name": "王座上的统治者浮雕",
+    "legacy_number": "05.3",
+    "civilization": "玛雅文明：古典期"
+  },
+  {
+    "heading": "05.4　帕卡尔翡翠丧葬面具",
+    "urls": [
+      "https://inah.gob.mx/boletines/se-cumplen-71-anos-del-descubrimiento-de-la-tumba-de-pakal-el-grande-en-palenque",
+      "https://www.inah.gob.mx/boletines/la-ciencia-y-paciencia-detras-de-la-restauracion-de-la-mascara-de-pakal"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0014",
+    "name": "帕卡尔翡翠丧葬面具",
+    "legacy_number": "05.4",
+    "civilization": "玛雅文明：古典期"
+  },
+  {
+    "heading": "05.5　卡拉克穆尔51号石碑",
+    "urls": [
+      "https://www.shanghaimuseum.cn/mu/frontend/pg/article/id/CI00166372"
+    ],
+    "met_ids": [],
+    "image_url": "https://www.shanghaimuseum.cn/mu/upload/202606/d0530c4e-b88a-43ee-ad75-b370c082bf6f.jpg",
+    "image_source": "上海博物馆官方网站",
+    "collection": "墨西哥国家人类学博物馆",
+    "license": "馆方版权所有，非开放授权",
+    "verification_note": "官方 iframe 链接已定位，图片访问超时，需核对",
+    "artifact_id": "AM0015",
+    "name": "卡拉克穆尔51号石碑",
+    "legacy_number": "05.5",
+    "civilization": "玛雅文明：古典期"
+  },
+  {
+    "heading": "06.1　奇琴伊察建筑群",
+    "urls": [
+      "https://whc.unesco.org/en/list/483/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0016",
+    "name": "奇琴伊察建筑群",
+    "legacy_number": "06.1",
+    "civilization": "玛雅文明：后古典期"
+  },
+  {
+    "heading": "07.1　塔亚萨尔殖民接触期考古遗存",
+    "urls": [
+      "https://www.tandfonline.com/doi/full/10.1179/0093469011Z.0000000001"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0017",
+    "name": "塔亚萨尔殖民接触期考古遗存",
+    "legacy_number": "07.1",
+    "civilization": "玛雅独立政权残存期"
+  },
+  {
+    "heading": "08.1　阿尔班山遗址",
+    "urls": [
+      "https://whc.unesco.org/en/list/415"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0018",
+    "name": "阿尔班山遗址",
+    "legacy_number": "08.1",
+    "civilization": "萨波特克文明：阿尔班山阶段"
+  },
+  {
+    "heading": "09.1　特奥蒂瓦坎石质面具",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/307771"
+    ],
+    "met_ids": [
+      307771
+    ],
+    "artifact_id": "AM0019",
+    "name": "特奥蒂瓦坎石质面具",
+    "legacy_number": "09.1",
+    "civilization": "特奥蒂瓦坎文明"
+  },
+  {
+    "heading": "10.1　特奥蒂瓦坎古城与金字塔群",
+    "urls": [
+      "https://whc.unesco.org/en/list/414",
+      "https://www.metmuseum.org/toah/ht/05/cam.html"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0020",
+    "name": "特奥蒂瓦坎古城与金字塔群",
+    "legacy_number": "10.1",
+    "civilization": "特奥蒂瓦坎城邦"
+  },
+  {
+    "heading": "10.2　剧场式陶香炉",
+    "urls": [
+      "https://www.shanghaimuseum.cn/mu/frontend/pg/article/id/CI00166390"
+    ],
+    "met_ids": [],
+    "image_url": "https://www.shanghaimuseum.cn/mu/upload/202606/cf202efe-a5e8-42c6-81a0-2cf2b5291a05.jpg",
+    "image_source": "上海博物馆官方网站",
+    "collection": "特奥蒂瓦坎遗址考古区",
+    "license": "馆方版权所有，非开放授权",
+    "verification_note": "官方图片已查看；页面有两张照片，本次选第一张",
+    "artifact_id": "AM0021",
+    "name": "剧场式陶香炉",
+    "legacy_number": "10.2",
+    "civilization": "特奥蒂瓦坎城邦"
+  },
+  {
+    "heading": "11.1　图拉武士石柱",
+    "urls": [
+      "https://lugares.inah.gob.mx/en/node/4360"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0022",
+    "name": "图拉武士石柱",
+    "legacy_number": "11.1",
+    "civilization": "托尔特克文明"
+  },
+  {
+    "heading": "12.1　奇科梅科阿特尔女神石像",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/307644"
+    ],
+    "met_ids": [
+      307644
+    ],
+    "artifact_id": "AM0023",
+    "name": "奇科梅科阿特尔女神石像",
+    "legacy_number": "12.1",
+    "civilization": "阿兹特克文明（墨西卡核心）"
+  },
+  {
+    "heading": "13.1　科约尔绍基女神圆雕石刻",
+    "urls": [
+      "https://templomayor.inah.gob.mx/expo/14-exposiciones-temporales/43-revolucion-y-estabilidad-exposicion-temporal",
+      "https://www.metmuseum.org/essays/aztec-stone-sculpture"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0024",
+    "name": "科约尔绍基女神圆雕石刻",
+    "legacy_number": "13.1",
+    "civilization": "阿兹特克帝国"
+  },
+  {
+    "heading": "14.1　卡拉尔大型平台建筑与下沉广场",
+    "urls": [
+      "https://whc.unesco.org/en/list/1269/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0025",
+    "name": "卡拉尔大型平台建筑与下沉广场",
+    "legacy_number": "14.1",
+    "civilization": "卡拉尔文明"
+  },
+  {
+    "heading": "15.1　凯门鳄造型陶瓶",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/310652?searchField=All"
+    ],
+    "met_ids": [
+      310652
+    ],
+    "artifact_id": "AM0026",
+    "name": "凯门鳄造型陶瓶",
+    "legacy_number": "15.1",
+    "civilization": "库比斯尼克文化"
+  },
+  {
+    "heading": "16.1　查文德万塔尔神庙及石雕遗存",
+    "urls": [
+      "https://whc.unesco.org/en/list/330/",
+      "https://www.metmuseum.org/toah/ht/04/sac.html"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0027",
+    "name": "查文德万塔尔神庙及石雕遗存",
+    "legacy_number": "16.1",
+    "civilization": "查文文化"
+  },
+  {
+    "heading": "16.2　石杯：库比斯尼克或查文",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/316818"
+    ],
+    "met_ids": [
+      316818
+    ],
+    "artifact_id": "AM0028",
+    "name": "石杯：库比斯尼克或查文",
+    "legacy_number": "16.2",
+    "civilization": "查文文化"
+  },
+  {
+    "heading": "17.1　持杖人物纹织物边饰",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/308078"
+    ],
+    "met_ids": [
+      308078
+    ],
+    "artifact_id": "AM0029",
+    "name": "持杖人物纹织物边饰",
+    "legacy_number": "17.1",
+    "civilization": "帕拉卡斯文化"
+  },
+  {
+    "heading": "18.1　双腔人物造型陶瓶",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/309386"
+    ],
+    "met_ids": [
+      309386
+    ],
+    "artifact_id": "AM0030",
+    "name": "双腔人物造型陶瓶",
+    "legacy_number": "18.1",
+    "civilization": "比库斯文化"
+  },
+  {
+    "heading": "19.1　猫头鹰头形桥流陶瓶",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/310705"
+    ],
+    "met_ids": [
+      310705
+    ],
+    "artifact_id": "AM0031",
+    "name": "猫头鹰头形桥流陶瓶",
+    "legacy_number": "19.1",
+    "civilization": "比路文化"
+  },
+  {
+    "heading": "20.1　蜂鸟纹陶瓶",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/310543"
+    ],
+    "met_ids": [
+      310543
+    ],
+    "artifact_id": "AM0032",
+    "name": "蜂鸟纹陶瓶",
+    "legacy_number": "20.1",
+    "civilization": "纳斯卡文化"
+  },
+  {
+    "heading": "20.2　纳斯卡与帕尔帕地画",
+    "urls": [
+      "https://whc.unesco.org/en/list/700/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0033",
+    "name": "纳斯卡与帕尔帕地画",
+    "legacy_number": "20.2",
+    "civilization": "纳斯卡文化"
+  },
+  {
+    "heading": "21.1　西潘王墓及随葬品",
+    "urls": [
+      "https://www.si.edu/exhibitions/royal-tombs-sipan-event-exhib-2319"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0034",
+    "name": "西潘王墓及随葬品",
+    "legacy_number": "21.1",
+    "civilization": "莫切文化"
+  },
+  {
+    "heading": "21.2　人头像马镫口陶瓶",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/307472"
+    ],
+    "met_ids": [
+      307472
+    ],
+    "artifact_id": "AM0035",
+    "name": "人头像马镫口陶瓶",
+    "legacy_number": "21.2",
+    "civilization": "莫切文化"
+  },
+  {
+    "heading": "21.3　鹿纹金耳饰（首博展品）",
+    "urls": [
+      "https://www.beijing.gov.cn/fuwu/bmfw/sy/jrts/202605/t20260518_4655125.html"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0036",
+    "name": "鹿纹金耳饰（首博展品）",
+    "legacy_number": "21.3",
+    "civilization": "莫切文化"
+  },
+  {
+    "heading": "22.1　普克亚纳礼仪建筑及出土器物",
+    "urls": [
+      "https://museos.cultura.pe/node/349",
+      "https://visitamiraflores.com/en/lugares/huaca-pucllana-site-museum/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0037",
+    "name": "普克亚纳礼仪建筑及出土器物",
+    "legacy_number": "22.1",
+    "civilization": "利马文化"
+  },
+  {
+    "heading": "23.1　礼仪场景陶器",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/310601"
+    ],
+    "met_ids": [
+      310601
+    ],
+    "artifact_id": "AM0038",
+    "name": "礼仪场景陶器",
+    "legacy_number": "23.1",
+    "civilization": "雷瓜伊文化"
+  },
+  {
+    "heading": "24.1　瓦里织锦束腰衣",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/675980"
+    ],
+    "met_ids": [
+      675980
+    ],
+    "artifact_id": "AM0039",
+    "name": "瓦里织锦束腰衣",
+    "legacy_number": "24.1",
+    "civilization": "瓦里文明"
+  },
+  {
+    "heading": "25.1　蒂瓦纳科太阳门与祭祀建筑",
+    "urls": [
+      "https://whc.unesco.org/en/list/567"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0040",
+    "name": "蒂瓦纳科太阳门与祭祀建筑",
+    "legacy_number": "25.1",
+    "civilization": "蒂瓦纳科文明"
+  },
+  {
+    "heading": "26.1　瓦里都城及区域据点",
+    "urls": [
+      "https://www.metmuseum.org/toah/ht/06/sac.html"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0041",
+    "name": "瓦里都城及区域据点",
+    "legacy_number": "26.1",
+    "civilization": "瓦里帝国（主要扩张期）"
+  },
+  {
+    "heading": "27.1　兰巴耶克人面金属杯",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/316429",
+      "https://www.metmuseum.org/essays/ancient-andean-metalworking"
+    ],
+    "met_ids": [
+      316429
+    ],
+    "artifact_id": "AM0042",
+    "name": "兰巴耶克人面金属杯",
+    "legacy_number": "27.1",
+    "civilization": "西坎文化（兰巴耶克文化）"
+  },
+  {
+    "heading": "28.1　基尔克式陶器遗存（Killke）",
+    "urls": [
+      "https://www.metmuseum.org/toah/ht/07/sac.html"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0043",
+    "name": "基尔克式陶器遗存（Killke）",
+    "legacy_number": "28.1",
+    "civilization": "早期印加文化"
+  },
+  {
+    "heading": "29.1　宫殿场景银制马镫口瓶",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/310619"
+    ],
+    "met_ids": [
+      310619
+    ],
+    "artifact_id": "AM0044",
+    "name": "宫殿场景银制马镫口瓶",
+    "legacy_number": "29.1",
+    "civilization": "奇穆文化（契穆文化）"
+  },
+  {
+    "heading": "30.1　黑白彩陶女性像",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/313131"
+    ],
+    "met_ids": [
+      313131
+    ],
+    "artifact_id": "AM0045",
+    "name": "黑白彩陶女性像",
+    "legacy_number": "30.1",
+    "civilization": "昌凯文化"
+  },
+  {
+    "heading": "31.1　钦查河谷及地方工艺传统",
+    "urls": [
+      "https://www.metmuseum.org/toah/ht/08/sanc.html"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0046",
+    "name": "钦查河谷及地方工艺传统",
+    "legacy_number": "31.1",
+    "civilization": "钦查文化"
+  },
+  {
+    "heading": "32.1　昌昌古城",
+    "urls": [
+      "https://whc.unesco.org/en/list/366/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0047",
+    "name": "昌昌古城",
+    "legacy_number": "32.1",
+    "civilization": "奇穆王国（契穆王国）"
+  },
+  {
+    "heading": "33.1　图库梅遗址：兰巴耶克与奇穆交汇",
+    "urls": [
+      "https://www.metmuseum.org/toah/ht/08/sanc.html",
+      "https://projects.mcah.columbia.edu/mackey-archive/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0048",
+    "name": "图库梅遗址：兰巴耶克与奇穆交汇",
+    "legacy_number": "33.1",
+    "civilization": "兰巴耶克—契穆文化"
+  },
+  {
+    "heading": "34.1　马丘比丘建筑群",
+    "urls": [
+      "https://whc.unesco.org/en/list/274/"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0049",
+    "name": "马丘比丘建筑群",
+    "legacy_number": "34.1",
+    "civilization": "印加帝国"
+  },
+  {
+    "heading": "34.2　骆驼科动物小雕像",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/309960"
+    ],
+    "met_ids": [
+      309960
+    ],
+    "artifact_id": "AM0050",
+    "name": "骆驼科动物小雕像",
+    "legacy_number": "34.2",
+    "civilization": "印加帝国"
+  },
+  {
+    "heading": "34.3　安第斯道路系统（Qhapaq Ñan）",
+    "urls": [
+      "https://whc.unesco.org/en/list/1459"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0051",
+    "name": "安第斯道路系统（Qhapaq Ñan）",
+    "legacy_number": "34.3",
+    "civilization": "印加帝国"
+  },
+  {
+    "heading": "35.1　玉米造型陶罐",
+    "urls": [
+      "https://coleccion.museolarco.org/detail/28739"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0052",
+    "name": "玉米造型陶罐",
+    "legacy_number": "35.1",
+    "civilization": "契穆—印加文化"
+  },
+  {
+    "heading": "36.1　昌凯—印加文化：比较器物待查",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/313131"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0053",
+    "name": "昌凯—印加文化：比较器物待查",
+    "legacy_number": "36.1",
+    "civilization": "昌凯—印加文化"
+  },
+  {
+    "heading": "36.2　中部沿海男子束腰衣（比较案例）",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/646249",
+      "https://www.metmuseum.org/de/met-publications/ancient-peruvian-ceramics-the-nathan-cummings-collection"
+    ],
+    "met_ids": [
+      646249
+    ],
+    "artifact_id": "AM0054",
+    "name": "中部沿海男子束腰衣（比较案例）",
+    "legacy_number": "36.2",
+    "civilization": "昌凯—印加文化"
+  },
+  {
+    "heading": "37.1　钦查工匠制作的木质礼仪掘土棒",
+    "urls": [
+      "https://www.metmuseum.org/art/collection/search/313222"
+    ],
+    "met_ids": [
+      313222
+    ],
+    "artifact_id": "AM0055",
+    "name": "钦查工匠制作的木质礼仪掘土棒",
+    "legacy_number": "37.1",
+    "civilization": "钦查—印加文化"
+  },
+  {
+    "heading": "38.1　比尔卡班巴与埃斯皮里图潘帕遗址",
+    "urls": [
+      "https://academic.oup.com/edited-volume/34666/chapter-abstract/295374406",
+      "https://revistas.pucp.edu.pe/index.php/boletindearqueologia/article/download/28619/26850/118897"
+    ],
+    "met_ids": [],
+    "artifact_id": "AM0056",
+    "name": "比尔卡班巴与埃斯皮里图潘帕遗址",
+    "legacy_number": "38.1",
+    "civilization": "新印加王国"
+  }
+]
