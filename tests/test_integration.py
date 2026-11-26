@@ -56,7 +56,7 @@ def main():
         try:
             url=proc.stdout.readline().strip();assert url.startswith('http://127.0.0.1:'),url
             ss=requests.Session();ss.trust_env=False
-            page=ss.get(url,timeout=10);assert page.status_code==200
+            page=ss.get(url,timeout=10);assert page.status_code==200 and page.headers.get('Cache-Control')=='no-store'
             token=re.search(r"token='([^']+)'",page.text)[1];headers={'X-Heritage-Token':token,'Origin':url}
             def get(action,**params):
                 return ss.get(url+'/api/'+action,params={'project':'ancient_america',**params},timeout=30)
@@ -105,7 +105,8 @@ def main():
                     if chromium:opts['executable_path']=chromium
                     browser=pw.chromium.launch(**opts);pg=browser.new_page(viewport={'width':1280,'height':900});errors=[];pg.on('pageerror',lambda e:errors.append(str(e)))
                     pg.goto(url);pg.get_by_role('heading',name='测试文物1',exact=True).wait_for(timeout=15000);pg.locator('#search').fill('测试文物2');pg.get_by_role('heading',name='测试文物2',exact=True).wait_for();pg.get_by_role('button',name='＋ 补充图片').click()
-                    pg.locator('#files').set_input_files({'name':'browser-test.png','mimeType':'image/png','buffer':pic('purple')});pg.locator('#source').fill('浏览器测试来源');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.wait_for_function("document.querySelector('article .status').textContent.includes('1 张')");assert not errors,errors
+                    pg.locator('#files').set_input_files({'name':'browser-test.png','mimeType':'image/png','buffer':pic('purple')});pg.locator('#source').fill('浏览器测试来源');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.wait_for_function("document.querySelector('article .status').textContent.includes('1 张')")
+                    pg.get_by_role('button',name='编辑信息').click();pg.locator('#photoTitle').fill('保存后自动刷新名称');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.get_by_text('保存后自动刷新名称',exact=True).wait_for(timeout=10000);assert not errors,errors
                     pg.locator('#project').select_option('ancient_china');pg.locator('#search').fill('');pg.get_by_role('heading',name='测试中国文物',exact=True).wait_for();assert not errors,errors;browser.close()
             print('PASS: 旧项目安全复制、路径移动、跨项目隔离、上传、去重、排序、出处、回收恢复、跨格式替换、书签/版本选择、Word/Excel/HTML/ZIP构建、输出下载、访问校验'+('、浏览器交互' if args.browser else ''))
         finally:proc.terminate();proc.wait(timeout=15)
