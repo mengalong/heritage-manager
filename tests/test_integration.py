@@ -75,7 +75,15 @@ def main():
             aid='AM0001';f={'name':'test.png','data':base64.b64encode(pic('blue')).decode()}
             assert ss.post(url+'/api/upload',json={'project':'ancient_america','id':aid,'files':[f]}).status_code==403
             assert ss.get(url+'/api/photo',params={'project':'ancient_america','id':aid,'file':'../../manifest.json'}).status_code==400
-            out=post('upload',id=aid,files=[f],meta={'图片来源':'TEST-2'});assert out[0]['new'];fn=out[0]['name'];assert len(first()['photos'])==2
+            out=post('upload',id=aid,files=[f],meta={'图片来源':'TEST-2'});assert out[0]['new'] and out[0]['title']=='test';fn=out[0]['name'];assert len(first()['photos'])==2
+            uploaded=next(x for x in first()['photos'] if x['name']==fn);assert uploaded['meta']['图片名称']=='test'
+            batch=[{'name':'01_遗迹航拍图.png','data':base64.b64encode(pic('yellow')).decode()},{'name':'02-器型线描图.png','data':base64.b64encode(pic('purple')).decode()}]
+            result=post('upload',id='AM0002',files=batch);assert [x['title'] for x in result]==['遗迹航拍图','器型线描图']
+            second=items()[1];assert [x['meta']['图片名称'] for x in second['photos']]==['遗迹航拍图','器型线描图']
+            for x in second['photos']:post('delete',id='AM0002',file=x['name'])
+            assert not items()[1]['photos']
+            fallback=post('upload',id='AM0002',files=[{'name':'01.png','data':base64.b64encode(pic('orange')).decode()}]);assert fallback[0]['title']=='测试文物2'
+            post('delete',id='AM0002',file=fallback[0]['name']);assert not items()[1]['photos']
             assert post('upload',id=aid,files=[f])[0]['new']==False
             assert 'error' in post('upload',id=aid,files=[{'name':'bad.jpg','data':base64.b64encode(b'not an image').decode()}])[0]
             assert len(first()['photos'])==2
@@ -105,7 +113,7 @@ def main():
                     if chromium:opts['executable_path']=chromium
                     browser=pw.chromium.launch(**opts);pg=browser.new_page(viewport={'width':1280,'height':900});errors=[];pg.on('pageerror',lambda e:errors.append(str(e)))
                     pg.goto(url);pg.get_by_role('heading',name='测试文物1',exact=True).wait_for(timeout=15000);pg.locator('#search').fill('测试文物2');pg.get_by_role('heading',name='测试文物2',exact=True).wait_for();pg.get_by_role('button',name='＋ 补充图片').click()
-                    pg.locator('#files').set_input_files({'name':'browser-test.png','mimeType':'image/png','buffer':pic('purple')});pg.locator('#source').fill('浏览器测试来源');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.wait_for_function("document.querySelector('article .status').textContent.includes('1 张')")
+                    pg.locator('#files').set_input_files({'name':'01_浏览器自动识别.png','mimeType':'image/png','buffer':pic('purple')});assert pg.locator('#photoTitle').input_value()=='浏览器自动识别';pg.locator('#source').fill('浏览器测试来源');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.wait_for_function("document.querySelector('article .status').textContent.includes('1 张')");pg.get_by_text('浏览器自动识别',exact=True).wait_for(timeout=10000)
                     pg.get_by_role('button',name='编辑信息').click();pg.locator('#photoTitle').fill('保存后自动刷新名称');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.get_by_text('保存后自动刷新名称',exact=True).wait_for(timeout=10000);assert not errors,errors
                     pg.locator('#project').select_option('ancient_china');pg.locator('#search').fill('');pg.get_by_role('heading',name='测试中国文物',exact=True).wait_for();assert not errors,errors;browser.close()
             print('PASS: 旧项目安全复制、路径移动、跨项目隔离、上传、去重、排序、出处、回收恢复、跨格式替换、书签/版本选择、Word/Excel/HTML/ZIP构建、输出下载、访问校验'+('、浏览器交互' if args.browser else ''))

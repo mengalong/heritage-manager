@@ -56,6 +56,15 @@ def document_options(p):
 def meta_from(data):
     return {k:str(data.get(k,'')).strip()[:4000] for k in ('图片名称','图片来源','馆藏信息','许可','说明')}
 
+def inferred_image_name(filename,fallback=''):
+    """Derive a readable image title from an uploaded client filename."""
+    stem=Path(str(filename or '')).stem.strip()
+    stem=re.sub(r'^[\s._-]*(?:\(?\d+(?:[._-]\d+)*\)?)[\s._-]+','',stem)
+    stem=re.sub(r'[_-]+',' ',stem)
+    stem=re.sub(r'\s+',' ',stem).strip()
+    if re.fullmatch(r'\d+|(?:img|dscn?|pxl|photo|image|wechat|mmexport)\s*\d+',stem,re.I):stem=''
+    return (stem or str(fallback or '').strip())[:4000]
+
 def save_meta(p,m):
     dst=p.with_suffix('.txt')
     if dst.is_symlink():raise ValueError('拒绝写入符号链接')
@@ -263,7 +272,8 @@ class Handler(BaseHTTPRequestHandler):
                         result=[]
                         for f in files:
                             try:
-                                raw=base64.b64decode(f['data'],validate=True);file,new=append_photo(r,raw,{**m,'获取方式':'人工上传'});result.append({'name':file.name,'new':new})
+                                title=str(f.get('title') or m.get('图片名称') or '').strip()[:4000] or inferred_image_name(f.get('name'),r['name'])
+                                raw=base64.b64decode(f['data'],validate=True);file,new=append_photo(r,raw,{**m,'图片名称':title,'获取方式':'人工上传'});result.append({'name':file.name,'new':new,'title':title})
                             except Exception as ex:result.append({'error':str(ex),'input':f.get('name','')})
                         return self.reply(result)
                     if action=='/api/url':
