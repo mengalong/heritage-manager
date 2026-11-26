@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Heritage Manager local web UI (Python 3.12+; standard library HTTP server)."""
-import argparse, base64, io, json, os, re, secrets, shutil, subprocess, sys, tempfile, threading, time, webbrowser, mimetypes
-from pathlib import Path
+import argparse, base64, io, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, threading, time, webbrowser, mimetypes, zipfile
+from pathlib import Path, PurePosixPath
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs, quote
 from PIL import Image, ImageOps
@@ -13,6 +13,7 @@ from core.image_helpers import sha, valid, EXTS, require_heif
 LOCK=threading.RLock(); TOKEN=secrets.token_urlsafe(32); JOBS={}; LIMIT=80*1024*1024
 Image.MAX_IMAGE_PIXELS=50_000_000
 OUTPUT_EXTS={'.docx','.xlsx','.zip','.csv','.html'}
+PACKAGE_MANIFEST='heritage-package.json'
 
 def setup(pid):
     p=project(pid); E.configure(p); rs=E.load(E.MAN); E.ensure_registry(rs); return p,rs
@@ -64,6 +65,78 @@ def inferred_image_name(filename,fallback=''):
     stem=re.sub(r'\s+',' ',stem).strip()
     if re.fullmatch(r'\d+|(?:img|dscn?|pxl|photo|image|wechat|mmexport)\s*\d+',stem,re.I):stem=''
     return (stem or str(fallback or '').strip())[:4000]
+
+def package_bytes(value):
+    try:raw=base64.b64decode(value,validate=True)
+    except Exception:raise ValueError('ZIP 数据编码无效')
+    if not raw.startswith(b'PK') or len(raw)>55*1024*1024:raise ValueError('请选择不超过55MB的有效ZIP文件')
+    return raw
+
+def parse_package(raw,r):
+    try:z=zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile:raise ValueError('ZIP文件损坏或格式无效')
+    with z:
+        infos=z.infolist()
+        if not 2<=len(infos)<=25:raise ValueError('资料包应包含1至20张图片和一份清单')
+        names=[x.filename for x in infos]
+        if len(names)!=len(set(names)):raise ValueError('ZIP中存在重名文件')
+        total=0
+        for x in infos:
+            path=PurePosixPath(x.filename)
+            mode=(x.external_attr>>16)&0o170000
+            if path.is_absolute() or '..' in path.parts or '\\' in x.filename or not path.parts or x.flag_bits&1:raise ValueError('ZIP包含非法路径或加密文件')
+            if mode==stat.S_IFLNK:raise ValueError('ZIP不能包含符号链接')
+            if not x.is_dir():
+                total+=x.file_size
+                if x.file_size>20*1024*1024 and x.filename!=PACKAGE_MANIFEST:raise ValueError('资料包中单张图片不能超过20MB')
+        if total>200*1024*1024:raise ValueError('ZIP解压后内容超过200MB')
+        try:manifest_info=z.getinfo(PACKAGE_MANIFEST)
+        except KeyError:raise ValueError(f'ZIP根目录缺少 {PACKAGE_MANIFEST}')
+        if manifest_info.file_size>512*1024:raise ValueError('资料包清单超过512KB')
+        try:manifest=json.loads(z.read(manifest_info).decode('utf-8-sig'))
+        except Exception:raise ValueError('资料包清单不是有效的UTF-8 JSON')
+        if not isinstance(manifest,dict) or manifest.get('schema_version')!=1:raise ValueError('资料包 schema_version 必须为 1')
+        if manifest.get('artifact_id')!=r['artifact_id'] or manifest.get('artifact_name')!=r['name']:raise ValueError('资料包中的文物ID或名称与当前文物不一致')
+        values=manifest.get('artifact',{})
+        if not isinstance(values,dict):raise ValueError('artifact 必须是对象')
+        artifact={k:str(values.get(k,'')).strip()[:(12000 if k in ('introduction','discovery_context','provenance') else 4000)] for k in E.ARTIFACT_TEXT_FIELDS}
+        if artifact['image_url']:safe_url(artifact['image_url'])
+        urls=[str(u).strip() for u in values.get('urls',[]) if str(u).strip()]
+        if any(urlsplit(u).scheme not in ('http','https') or not urlsplit(u).netloc for u in urls):raise ValueError('资料包参考链接须为HTTP(S)网址')
+        try:met_ids=[int(i) for i in values.get('met_ids',[])]
+        except Exception:raise ValueError('Met对象编号必须为正整数列表')
+        if any(i<=0 for i in met_ids):raise ValueError('Met对象编号必须为正整数列表')
+        rows=manifest.get('images')
+        if not isinstance(rows,list) or not 1<=len(rows)<=20:raise ValueError('images 必须包含1至20项')
+        parsed=[];referenced={PACKAGE_MANIFEST}
+        for row in rows:
+            if not isinstance(row,dict):raise ValueError('每项图片信息必须是对象')
+            name=str(row.get('file','')).strip();path=PurePosixPath(name)
+            if len(path.parts)!=2 or path.parts[0]!='images' or Path(path.name).suffix.lower() not in EXTS:raise ValueError('图片必须放在 images/ 下并使用支持的图片扩展名')
+            if name in referenced:raise ValueError('images 清单中存在重复文件')
+            referenced.add(name)
+            try:info=z.getinfo(name)
+            except KeyError:raise ValueError('清单引用的图片不存在：'+name)
+            image=z.read(info);ext=validate_bytes(image)
+            meta={
+                '图片名称':str(row.get('title','')).strip()[:4000] or inferred_image_name(path.name,r['name']),
+                '图片来源':str(row.get('source','')).strip()[:4000],
+                '馆藏信息':str(row.get('collection','')).strip()[:4000],
+                '许可':str(row.get('license','')).strip()[:4000],
+                '说明':str(row.get('description','')).strip()[:4000],
+                '获取方式':'AI资料包导入'
+            }
+            parsed.append({'file':name,'bytes':image,'size':len(image),'format':ext.lstrip('.').upper(),'meta':meta})
+        extras=[x for x in infos if not x.is_dir() and x.filename not in referenced and not x.filename.startswith('__MACOSX/')]
+        if extras:raise ValueError('ZIP包含清单未引用的文件：'+extras[0].filename)
+        return {'artifact':artifact,'urls':urls,'met_ids':met_ids,'images':parsed}
+
+def package_summary(pkg,d):
+    existing={sha(p.read_bytes()) for p in E.images(d)}
+    fields={k:v for k,v in pkg['artifact'].items() if v}
+    if pkg['urls']:fields['urls']=pkg['urls']
+    if pkg['met_ids']:fields['met_ids']=pkg['met_ids']
+    return {'fields':fields,'images':[{'file':x['file'],'title':x['meta']['图片名称'],'format':x['format'],'size':x['size'],'duplicate':sha(x['bytes']) in existing} for x in pkg['images']]}
 
 def save_meta(p,m):
     dst=p.with_suffix('.txt')
@@ -250,10 +323,34 @@ class Handler(BaseHTTPRequestHandler):
                         if action.endswith('repair'):
                             item(rs,data['id']);extra+=['--artifact-id',data['id']]+(['--accept-name-change'] if data.get('accept') else [])
                     return self.reply({'job':job_start(p,extra)})
-                if action not in ('/api/upload','/api/url','/api/restore','/api/meta','/api/delete','/api/replace','/api/order','/api/info','/api/open-dir'):return self.reply({'error':'未知接口'},404)
+                if action not in ('/api/upload','/api/url','/api/restore','/api/meta','/api/delete','/api/replace','/api/order','/api/info','/api/open-dir','/api/package-preview','/api/package-import'):return self.reply({'error':'未知接口'},404)
                 with project_lock(p['root']):
                     rs=E.load(E.MAN);E.ensure_registry(rs)
-                    r=item(rs,data['id']);m=meta_from(data.get('meta',{}));d=E.folder(r,True)
+                    r=item(rs,data['id']);m=meta_from(data.get('meta',{}));d=E.folder(r,action not in ('/api/package-preview','/api/package-import'))
+                    if action in ('/api/package-preview','/api/package-import'):
+                        pkg=parse_package(package_bytes(data.get('data','')),r)
+                        if action=='/api/package-preview':return self.reply(package_summary(pkg,d))
+                        overwrite=bool(data.get('overwrite'));old=dict(r);info=d/'artifact.json';old_info=E.load(info) if info.is_file() and not info.is_symlink() else None;created=[];updated=[]
+                        E.backup(p['input'])
+                        try:
+                            new_count=0
+                            for image in pkg['images']:
+                                file,new=append_photo(r,image['bytes'],image['meta']);new_count+=new
+                                if new:created.append(file)
+                            for k,v in pkg['artifact'].items():
+                                if v and (overwrite or not r.get(k)):r[k]=v;updated.append(k)
+                            if pkg['urls']:
+                                r['urls']=pkg['urls'] if overwrite else list(dict.fromkeys([*r.get('urls',[]),*pkg['urls']]));updated.append('urls')
+                            if pkg['met_ids']:
+                                r['met_ids']=pkg['met_ids'] if overwrite else list(dict.fromkeys([*r.get('met_ids',[]),*pkg['met_ids']]));updated.append('met_ids')
+                            E.save(E.MAN,rs);E.folder(r,True)
+                            return self.reply({'ok':True,'new_images':new_count,'duplicates':len(pkg['images'])-new_count,'updated_fields':list(dict.fromkeys(updated))})
+                        except Exception:
+                            for file in created:file.unlink(missing_ok=True);file.with_suffix('.txt').unlink(missing_ok=True)
+                            r.clear();r.update(old);E.save(E.MAN,rs)
+                            if old_info is None:info.unlink(missing_ok=True)
+                            else:E.save(info,old_info)
+                            raise
                     if action=='/api/open-dir':
                         if sys.platform=='darwin':subprocess.Popen(['open',str(d)])
                         else:raise ValueError('本功能仅在Mac上自动打开Finder；请复制目录路径')

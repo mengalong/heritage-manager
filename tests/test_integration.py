@@ -15,6 +15,14 @@ HERE=Path(__file__).resolve().parents[1]
 def pic(color,fmt='PNG'):
     b=io.BytesIO();Image.new('RGB',(120,80),color).save(b,fmt);return b.getvalue()
 
+def package_zip(manifest,files,extras=None):
+    b=io.BytesIO()
+    with zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('heritage-package.json',json.dumps(manifest,ensure_ascii=False))
+        for name,raw in files.items():z.writestr(name,raw)
+        for name,raw in (extras or {}).items():z.writestr(name,raw)
+    return base64.b64encode(b.getvalue()).decode()
+
 def fixture(old):
     old.mkdir();doc=Document();doc.add_heading('测试手册（模拟数据）',0);doc.add_heading('01 测试文明',2)
     records=[]
@@ -84,6 +92,15 @@ def main():
             assert not items()[1]['photos']
             fallback=post('upload',id='AM0002',files=[{'name':'01.png','data':base64.b64encode(pic('orange')).decode()}]);assert fallback[0]['title']=='测试文物2'
             post('delete',id='AM0002',file=fallback[0]['name']);assert not items()[1]['photos']
+            post('info',id='AM0002',info={'collection':'人工确认馆藏','urls':[],'met_ids':[]})
+            package_manifest={'schema_version':1,'artifact_id':'AM0002','artifact_name':'测试文物2','artifact':{'object_type':'陶碗','materials':'陶土','collection':'AI建议馆藏','findspot':'测试遗址','urls':['https://example.invalid/package'],'met_ids':[]},'images':[{'file':'images/01_遗址航拍图.png','title':'遗址航拍图','source':'测试资料包','description':'遗址整体环境。'},{'file':'images/02_陶碗.png','title':'陶碗正面','license':'测试专用'}]}
+            package_data=package_zip(package_manifest,{'images/01_遗址航拍图.png':pic('cyan'),'images/02_陶碗.png':pic('magenta')})
+            preview=post('package-preview',id='AM0002',data=package_data);assert preview['fields']['materials']=='陶土' and [x['title'] for x in preview['images']]==['遗址航拍图','陶碗正面']
+            imported=post('package-import',id='AM0002',data=package_data,overwrite=False);assert imported['new_images']==2 and imported['duplicates']==0
+            second=items()[1];assert second['info']['collection']=='人工确认馆藏' and second['info']['materials']=='陶土' and [x['meta']['图片名称'] for x in second['photos']]==['遗址航拍图','陶碗正面']
+            for x in second['photos']:post('delete',id='AM0002',file=x['name'])
+            assert not items()[1]['photos']
+            unsafe=package_zip(package_manifest,{'images/01_遗址航拍图.png':pic('cyan'),'images/02_陶碗.png':pic('magenta')},{'../越界.txt':b'bad'});post('package-preview',ok=False,id='AM0002',data=unsafe)
             assert post('upload',id=aid,files=[f])[0]['new']==False
             assert 'error' in post('upload',id=aid,files=[{'name':'bad.jpg','data':base64.b64encode(b'not an image').decode()}])[0]
             assert len(first()['photos'])==2
