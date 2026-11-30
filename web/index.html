@@ -23,6 +23,27 @@
 .search-review-list textarea{min-height:5em}
 .search-review-list .meta-fields{gap:4px 12px}
 .search-review-list details{margin:10px 0}
+dialog.search-workspace{position:fixed;inset:0;margin:0;width:100%;height:100%;max-height:none;max-width:none;border:0;border-radius:0;padding:0;overflow:hidden}
+.search-workspace-shell{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr)}
+.search-workspace-top,.search-review-footer{padding:12px clamp(12px,3vw,32px);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#f6f5ef}
+.search-workspace-top h2{margin:0}
+.search-workspace-grid{display:grid;grid-template-columns:minmax(245px,360px) minmax(0,1fr);min-height:0}
+.search-workspace-settings,.search-workspace-results{overflow:auto;padding:16px clamp(12px,2vw,28px)}
+.search-workspace-settings{border-right:1px solid var(--line)}
+.search-workspace-settings .search-selection{grid-template-columns:1fr}
+.search-workspace-results .search-queue{max-height:none;overflow:visible}
+.search-workspace-results .search-row{padding:12px}
+.search-review-shell{grid-template-rows:auto minmax(0,1fr) auto}
+.search-review-shell .search-review-list{max-height:none;overflow:auto;padding:0 clamp(12px,3vw,32px);margin:0}
+.search-review-shell .package-image{grid-template-columns:minmax(170px,34%) minmax(0,1fr);padding:12px}
+.candidate-visual>button{width:100%;padding:4px}
+.candidate-visual img{height:clamp(175px,28vh,320px);object-fit:contain}
+.candidate-replacement{margin-top:6px}
+.candidate-source-list{display:grid;gap:6px;overflow-wrap:anywhere}
+.candidate-source-list>div{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.search-review-footer{border-top:1px solid var(--line);border-bottom:0}
+.search-review-footer .msg{margin:0}
+@media(max-width:680px){.search-workspace-grid{display:block;overflow:auto}.search-workspace-settings,.search-workspace-results{overflow:visible}.search-workspace-settings{border-right:0;border-bottom:1px solid var(--line)}.search-review-shell .package-image{grid-template-columns:1fr}}
 .search-selection{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}
 .search-pick-list{max-height:30vh;overflow:auto;margin:8px 0;padding:0;list-style:none}
 .search-pick-list li{padding:6px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -75,8 +96,11 @@
   <div id="packageMsg" class="msg"></div>
   <div class="actions"><button id="closePackage">关闭</button><button id="importPackage" class="primary" disabled>确认导入</button></div>
 </dialog>
-<dialog id="imageSearchDialog" class="wide" aria-labelledby="imageSearchTitle">
-  <h2 id="imageSearchTitle">批量搜图</h2>
+<dialog id="imageSearchDialog" class="search-workspace" aria-labelledby="imageSearchTitle">
+  <div class="search-workspace-shell">
+  <div class="search-workspace-top"><h2 id="imageSearchTitle">批量搜图工作区</h2><button id="imageSearchClose">返回文物列表</button></div>
+  <div class="search-workspace-grid">
+  <section class="search-workspace-settings" aria-label="搜图设置">
   <p>默认选中主列表当前筛选的缺图文物。可调整名单，包括已有图片的文物。</p>
   <div class="search-selection">
     <section aria-labelledby="imageSearchTargetsTitle">
@@ -100,23 +124,33 @@
     <input id="imageSearchLimit" type="number" min="1" max="10" step="1" value="5" required style="width:6em">
     <button id="imageSearchStart" class="primary">搜索所选文物</button>
   </div>
+  </section>
+  <section class="search-workspace-results" aria-label="搜图任务">
+  <button id="imageSearchEnrich" disabled>补齐已搜到的候选</button>
   <progress id="imageSearchProgressBar" aria-label="文物搜图完成进度" hidden></progress>
   <p id="imageSearchProgress" role="status"></p>
   <p id="imageSearchError" class="msg" role="status"></p>
   <div id="imageSearchQueue" class="search-queue" aria-label="搜图结果"></div>
-  <div class="actions"><button id="imageSearchClose">关闭</button></div>
+  </section>
+  </div>
+  </div>
 </dialog>
-<dialog id="imageSearchReview" class="wide" aria-labelledby="imageSearchReviewTitle">
-  <h2 id="imageSearchReviewTitle"></h2>
-  <p>请核对图像、归属和来源。展开「其他图片字段」可补填年代、馆藏等资料，确认后按当前顺序入库。</p>
-  <p id="imageSearchReviewCount" role="status"></p>
+<dialog id="imageSearchReview" class="search-workspace" aria-labelledby="imageSearchReviewTitle">
+  <div class="search-workspace-shell search-review-shell">
+  <div class="search-workspace-top">
+    <h2 id="imageSearchReviewTitle"></h2>
+    <p id="imageSearchReviewCount" role="status"></p>
+  </div>
   <ol id="imageSearchCandidates" class="package-images search-review-list"></ol>
+  <div class="search-review-footer">
   <p id="imageSearchReviewError" class="msg" role="status"></p>
   <div class="actions">
     <button id="imageSearchReviewClose">稍后审核</button>
     <button id="imageSearchRestore">恢复原列表</button>
     <button id="imageSearchSkip">跳过整件</button>
     <button id="imageSearchAccept" class="primary">确认入库</button>
+  </div>
+  </div>
   </div>
 </dialog>
 <dialog id="outputsDialog"><h2>生成成果</h2><p>下载 Word、Excel、HTML、ZIP 及核对清单；静态 HTML 仍是只读图鉴。</p><div id="outputFiles"></div><button onclick="document.getElementById('outputsDialog').close()">关闭</button></dialog>
@@ -192,7 +226,21 @@ $('preview').addEventListener('cancel',event=>{
   }
 });
 function openPreview(x,p){const meta=p.meta||{};showPhotoPreview(meta,meta['图片名称']||x.name,`${x.id} · ${x.name} · ${p.name}`,photo(x,p,false))}
-function showPhotoPreview(meta,imageName,subtitle,imageUrl){$('previewTitle').textContent=imageName;$('previewArtifact').textContent=subtitle;$('previewFacts').replaceChildren();for(let field of state.image_fields||[]){if(meta[field.key])$('previewFacts').append(txt('dt',field.label),txt('dd',meta[field.key]))}if(!$('previewFacts').children.length)$('previewFacts').append(txt('dd','尚未填写图片档案'));$('full').src=imageUrl;resetZoom();$('preview').showModal()}
+function showPhotoPreview(meta,imageName,subtitle,imageUrl){
+  $('previewTitle').textContent=imageName;
+  $('previewArtifact').textContent=subtitle;
+  const facts=$('previewFacts');
+  facts.replaceChildren();
+  for(const field of state.image_fields||[])if(meta[field.key])facts.append(txt('dt',field.label),txt('dd',meta[field.key]));
+  if(meta['原始图片标题'])facts.append(txt('dt','原始图片标题'),txt('dd',meta['原始图片标题']));
+  if(/^https?:\/\//i.test(meta['文物详情页']||'')){
+    const link=txt('a','打开详情页','link'), value=txt('dd','');
+    link.href=meta['文物详情页'];link.target='_blank';link.rel='noopener noreferrer';
+    value.append(link);facts.append(txt('dt','文物详情页'),value);
+  }
+  if(!facts.children.length)facts.append(txt('dd','尚未填写图片档案'));
+  $('full').src=imageUrl;resetZoom();$('preview').showModal();
+}
 $('zoomIn').onclick=()=>{zoom*=1.25;applyZoom()};$('zoomOut').onclick=()=>{zoom/=1.25;applyZoom()};$('zoomReset').onclick=resetZoom;$('closePreview').onclick=()=>$('preview').close();
 $('viewer').onwheel=e=>{e.preventDefault();zoom*=e.deltaY<0?1.15:1/1.15;applyZoom()};
 $('viewer').onpointerdown=e=>{dragStart={x:e.clientX-panX,y:e.clientY-panY};$('viewer').setPointerCapture(e.pointerId);$('viewer').classList.add('dragging')};

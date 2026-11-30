@@ -29,6 +29,8 @@ function updateSearchStart() {
   $('imageSearchScope').textContent = '已选择 ' + count + ' 件' + suffix;
   $('imageSearchClearSelection').disabled = !count;
   $('imageSearchStart').disabled = searchStarting || !searchQueue || searchQueue.running || !count || count > 100;
+  $('imageSearchEnrich').disabled = searchStarting || !searchQueue || searchQueue.running
+    || !searchQueue.rows.some(row => row.state === 'review');
 }
 
 function renderSearchTargets() {
@@ -101,9 +103,13 @@ function showSearchProgress() {
   }
   const {running,done,total,rows} = searchQueue;
   const active = rows.find(row => row.state === 'searching');
-  const message = running ? '批量搜图进度 ' + done + ' / ' + total + ' 件'
+  const enrich = searchQueue.kind === 'enrich';
+  const task = enrich ? '补齐候选详情' : '批量搜图';
+  const message = running ? task + '进度 ' + done + ' / ' + total + ' 件'
+    : enrich ? '本批详情已处理 ' + done + ' / ' + total + ' 件'
     : '本批搜图已处理 ' + done + ' / ' + total + ' 件';
-  const detail = active ? ' · 正在搜索「' + active.name + '」' : '';
+  const detail = active ? ' · 正在' + (enrich ? '补齐' : '搜索') + '「' + active.name + '」'
+    : enrich && !running ? ' · 补填 ' + searchQueue.fields_added + ' 个字段，调整 ' + searchQueue.titles_changed + ' 个图名' : '';
   const status = message + detail;
   bar.max = total;
   bar.value = done;
@@ -123,7 +129,7 @@ function drawSearchQueue() {
   if (!rows.length) list.append(txt('p','还没有搜图结果。','foot'));
   const batchIds = new Set(batch_ids || []);
   const selectableIds = new Set(selectableArtworks().map(item => item.id));
-  if (batchIds.size) list.append(txt('strong','本批搜图名单和进度'));
+  if (batchIds.size) list.append(txt('strong',searchQueue.kind==='enrich'?'本批候选补齐进度':'本批搜图名单和进度'));
   let olderHeading = false;
   for (const row of rows) {
     if (!batchIds.has(row.id) && !olderHeading) {
@@ -133,7 +139,7 @@ function drawSearchQueue() {
     const card = txt('div','','search-row');
     card.dataset.artifactId = row.id;
     card.append(txt('strong',row.id + ' · ' + row.name));
-    const label = searchLabels[row.state] || row.state;
+    const label = searchQueue.kind==='enrich' && row.state==='searching' ? '正在补齐资料' : searchLabels[row.state] || row.state;
     card.append(txt('p',row.count ? label + ' · ' + row.count + ' 张' : label,'tag'));
     if (row.warnings.length) {
       const details = document.createElement('details');
@@ -202,6 +208,22 @@ async function startSearch(ids,keyword='') {
   }
 }
 
+async function enrichCandidates() {
+  if (searchStarting || searchQueue?.running) return;
+  searchStarting = true;
+  drawSearchQueue();
+  $('imageSearchError').textContent = '';
+  try {
+    await post('search-enrich',{});
+    await refreshSearchQueue();
+  } catch (error) {
+    $('imageSearchError').textContent = error.message;
+  } finally {
+    searchStarting = false;
+    drawSearchQueue();
+  }
+}
+
 async function openSearchReview(row) {
   try {
     const draft = await api(query('search-draft',{id:row.id}));
@@ -217,7 +239,119 @@ async function openSearchReview(row) {
   }
 }
 
-function renderCandidateFields(candidate,container) {
+async function candidateAction(fn) {
+  if (searchReviewBusy) return;
+  searchReviewBusy = true;
+  updateSearchReviewControls();
+  $('imageSearchReviewError').textContent = '';
+  try {
+    await fn();
+    renderSearchReview();
+  } catch (error) {
+    $('imageSearchReviewError').textContent = error.message;
+  } finally {
+    searchReviewBusy = false;
+    updateSearchReviewControls();
+  }
+}
+
+function candidateSourcePanel(candidate,picture,container) {
+  const details = document.createElement('details');
+  details.open = !!candidate.sourcesOpen;
+  details.ontoggle = () => {candidate.sourcesOpen = details.open};
+  details.append(txt('summary','出处和文物详情页 ' + candidate.detail_links.length + ' 个'));
+  const links = txt('div','','candidate-source-list');
+  const artwork = records.find(item=>item.id===searchReview.row.id);
+  const archive = {'所属文明':artwork?.group,'年代 / 制作时间':artwork?.info?.period,'馆藏机构':artwork?.info?.collection};
+  if (Object.values(archive).some(Boolean)) {
+    const adopt = () => {
+      if (!confirm('确认本图对应当前文物后，将条目中的文明、年代和馆藏信息补入空字段？')) return;
+      const additions=mergeDetailFields(picture,archive);
+      picture.sourceMessage=additions ? '从当前条目补填了 ' + additions + ' 个字段。' : '已有值和手动修改均已保留。';
+      candidate.detailsOpen=true;
+      renderSearchReview();
+    };
+    links.append(txt('p','当前文物档案 · '+Object.values(archive).filter(Boolean).join(' · '),'tag'),btn('采用本条目的资料',adopt));
+  }
+  for (const [index,url] of candidate.detail_links.entries()) {
+    let host;
+    try { host = new URL(url).hostname; } catch { continue; }
+    const row = txt('div','');
+    const link = txt('a',(index===0?'原候选出处 · ':'文物参考页 · ')+host,'link');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    row.append(link);
+    if (host!=='www.wikidata.org') row.append(btn('读取资料并补填',() => candidateAction(async () => {
+      const {row:artwork,revision} = searchReview;
+      const {fields} = await post('search-source-details',{id:artwork.id,revision,candidate:candidate.id,url});
+      const additions = mergeDetailFields(picture,fields);
+      if (additions) {
+        picture.detailUrl = url;
+        candidate.detailsOpen = true;
+      }
+      picture.sourceMessage = additions ? '从详情页补填了 ' + additions + ' 个字段，请核对。'
+        : Object.keys(fields).length ? '已有值和手动修改均已保留。' : '这页没有可读取的馆藏字段，可打开网页手动核对。';
+    })));
+    links.append(row);
+  }
+  details.append(links);
+  if (picture.sourceMessage) details.append(txt('p',picture.sourceMessage,'tag'));
+  container.append(details);
+}
+
+function mergeDetailFields(picture,fields){
+  const additions=Object.entries(fields).filter(([key,value]) => value && !Object.hasOwn(picture.changes,key) && !picture.meta[key]);
+  for (const [key,value] of additions) picture.changes[key]=value;
+  return additions.length;
+}
+
+function candidateVisual(candidate,picture,index,row,revision) {
+  const visual = txt('div','','candidate-visual');
+  const photo = document.createElement('img');
+  photo.src = picture.thumbnail;
+  photo.alt = (picture.changes['图片名称'] ?? picture.meta['图片名称']) || row.name;
+  photo.loading = 'lazy';
+  const preview = document.createElement('button');
+  preview.setAttribute('aria-label','放大第 ' + (index+1) + ' 张候选图片');
+  preview.append(photo);
+  preview.onclick = () => {
+    const meta = {...picture.meta,...picture.changes};
+    if (picture.detailUrl || picture.detail_url) meta['文物详情页']=picture.detailUrl || picture.detail_url;
+    if (!candidate.replacement && candidate.original_title!==meta['图片名称']) meta['原始图片标题']=candidate.original_title;
+    showPhotoPreview(meta,meta['图片名称'] || row.name,row.id + ' · ' + row.name,
+      candidate.replacement ? picture.thumbnail : query('search-photo',{id:row.id,revision,file:candidate.id}));
+  };
+  const actions = txt('div','','actions candidate-replacement');
+  const file = document.createElement('input');
+  file.type = 'file';
+  file.accept = 'image/*,.tif,.tiff,.heic,.heif,.mpo';
+  file.hidden = true;
+  file.onchange = () => {
+    const image = file.files[0];
+    if (!image) return;
+    candidateAction(async () => {
+      if (image.size > 20*1024*1024) throw Error('替换图片最大 20 MB');
+      const data = await b64(image);
+      const {preview:thumbnail} = await post('search-replacement-preview',{data});
+      candidate.replacement = {
+        data,thumbnail,name:image.name,meta:{'图片名称':row.name + ' · 补充图 ' + (index+1)},changes:{},
+      };
+    });
+  };
+  actions.append(btn('替换图片',() => file.click()),file);
+  if (candidate.replacement) {
+    actions.append(btn('恢复搜到的图',() => {
+      candidate.replacement = null;
+      renderSearchReview();
+    }));
+  }
+  visual.append(preview,actions);
+  if (candidate.replacement) visual.append(txt('p',picture.name,'tag'));
+  return visual;
+}
+
+function renderCandidateFields(candidate,picture,container) {
   const details = document.createElement('details');
   const extra = txt('div','','meta-fields');
   details.append(txt('summary','其他图片字段（可编辑）'),extra);
@@ -225,8 +359,8 @@ function renderCandidateFields(candidate,container) {
   details.ontoggle = () => {candidate.detailsOpen = details.open};
 
   for (const field of state.image_fields || []) {
-    const {label,input} = createImageMetaField(field,candidate.changes[field.key] ?? candidate.meta[field.key]);
-    input.oninput = () => {candidate.changes[field.key] = input.value};
+    const {label,input} = createImageMetaField(field,picture.changes[field.key] ?? picture.meta[field.key]);
+    input.oninput = () => {picture.changes[field.key] = input.value};
     const primary = field.key === '图片名称' || field.key === '说明';
     (primary ? container : extra).append(label);
   }
@@ -241,27 +375,18 @@ function renderSearchReview() {
   $('imageSearchReviewCount').textContent = '保留 ' + selected.length + ' / ' + original.length + ' 张';
   selected.forEach((candidate,index) => {
     const card = txt('li','','package-image');
-    const photo = document.createElement('img');
-    photo.src = candidate.thumbnail;
-    photo.alt = (candidate.changes['图片名称'] ?? candidate.meta['图片名称']) || row.name;
-    photo.loading = 'lazy';
-    const preview = document.createElement('button');
-    preview.setAttribute('aria-label','放大第 ' + (index+1) + ' 张候选图片');
-    preview.append(photo);
-    preview.onclick = () => {
-      const meta = {...candidate.meta,...candidate.changes};
-      showPhotoPreview(meta,meta['图片名称'] || row.name,row.id + ' · ' + row.name,
-        query('search-photo',{id:row.id,revision,file:candidate.id}));
-    };
+    const picture = candidate.replacement || candidate;
+    const visual = candidateVisual(candidate,picture,index,row,revision);
     const body = txt('div','');
-    body.append(txt('p',(index+1) + '. ' + candidate.provider,'tag'),txt('p',candidate.evidence));
-    const source = txt('a','打开出处网页','link');
-    source.href = candidate.source;
-    source.target = '_blank';
-    source.rel = 'noopener noreferrer';
-    body.append(source);
-    if (candidate.meta['许可']) body.append(txt('p',candidate.meta['许可'],'foot'));
-    renderCandidateFields(candidate,body);
+    body.append(txt('p',(index+1) + '. ' + (candidate.replacement?'本地替换图片':candidate.provider),'tag'));
+    if (!candidate.replacement) {
+      body.append(txt('p',candidate.evidence));
+      if (candidate.original_title && candidate.original_title!==candidate.meta['图片名称'])
+        body.append(txt('p','来源原题 · ' + candidate.original_title,'tag'));
+      if (candidate.meta['许可']) body.append(txt('p',candidate.meta['许可'],'foot'));
+    }
+    candidateSourcePanel(candidate,picture,body);
+    renderCandidateFields(candidate,picture,body);
     const controls = txt('div','','actions');
     const up = btn('上移',() => moveSearchCandidate(index,-1));
     const down = btn('下移',() => moveSearchCandidate(index,1));
@@ -272,7 +397,7 @@ function renderSearchReview() {
       renderSearchReview();
     },'danger'));
     body.append(controls);
-    card.append(preview,body);
+    card.append(visual,body);
     list.append(card);
   });
   list.scrollTop = scrollTop;
@@ -302,7 +427,11 @@ async function saveSearchReview(action) {
   try {
     const result = await post('search-review',{
       id:row.id,revision,action,
-      selected:selected.map(({id,changes}) => ({id,meta:changes})),
+      selected:action==='accept' ? selected.map(candidate => {
+        const picture = candidate.replacement || candidate;
+        return {id:candidate.id,meta:{...(candidate.replacement?picture.meta:{}),...picture.changes},
+          detail_url:picture.detailUrl,...(candidate.replacement?{replacement:picture.data}:{})};
+      }) : [],
     });
     $('imageSearchReview').close();
     await load();
@@ -334,6 +463,7 @@ $('batchSearch').onclick = () => {
   refreshSearchQueue();
 };
 $('imageSearchStart').onclick = () => startSearch([...searchSelection]);
+$('imageSearchEnrich').onclick = enrichCandidates;
 $('imageSearchResetSelection').onclick = () => resetSearchSelection(true);
 $('imageSearchClearSelection').onclick = () => resetSearchSelection(false);
 $('imageSearchPickerQuery').oninput = renderSearchChoices;
