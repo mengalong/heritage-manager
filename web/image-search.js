@@ -5,26 +5,133 @@ const searchLabels = {
 };
 let searchQueue = null, searchTimer, searchRequest = 0, searchStarting = false;
 let searchReview = null, searchReviewBusy = false;
+let searchQueueProject = null, searchSelectionScope = '';
+const searchSelection = new Set();
 
-function missingInView() {
+function defaultSearchTargets() {
   return visibleItems().filter(item => item.status === '正常' && !item.photos.length);
 }
 
+function selectableArtworks() {
+  return records.filter(item => !item.status.startsWith('目录冲突'));
+}
+
+function artworkSummary(item) {
+  const line = txt('span',item.name);
+  const images = item.photos.length ? '已有 ' + item.photos.length + ' 张图' : '缺图';
+  line.append(txt('small',[item.id,item.chapter,images].filter(Boolean).join(' · ')));
+  return line;
+}
+
+function updateSearchStart() {
+  const count = searchSelection.size;
+  const suffix = count > 100 ? '。单次最多 100 件，请减少选择。' : '';
+  $('imageSearchScope').textContent = '已选择 ' + count + ' 件' + suffix;
+  $('imageSearchClearSelection').disabled = !count;
+  $('imageSearchStart').disabled = searchStarting || !searchQueue || searchQueue.running || !count || count > 100;
+}
+
+function renderSearchTargets() {
+  const list = $('imageSearchTargets');
+  const scrollTop = list.scrollTop;
+  const byId = new Map(selectableArtworks().map(item => [item.id,item]));
+  list.replaceChildren();
+  for (const id of searchSelection) {
+    const item = byId.get(id);
+    if (!item) {
+      searchSelection.delete(id);
+      continue;
+    }
+    const row = txt('li','','search-target');
+    const remove = btn('移除',() => {
+      searchSelection.delete(id);
+      renderSearchTargets();
+      const checkbox = [...$('imageSearchChoices').querySelectorAll('input')].find(control => control.value === id);
+      if (checkbox) checkbox.checked = false;
+    });
+    remove.setAttribute('aria-label','从待搜索名单移除「' + item.name + '」');
+    row.append(artworkSummary(item),remove);
+    list.append(row);
+  }
+  if (!list.children.length) list.append(txt('li','请在旁边勾选要搜图的文物。','foot'));
+  list.scrollTop = scrollTop;
+  updateSearchStart();
+}
+
+function renderSearchChoices() {
+  const list = $('imageSearchChoices');
+  const query = $('imageSearchPickerQuery').value.trim().toLowerCase();
+  const matches = selectableArtworks().filter(item =>
+    [item.name,item.id,item.chapter,item.group].join(' ').toLowerCase().includes(query));
+  list.replaceChildren();
+  for (const item of matches) {
+    const row = txt('li','');
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = item.id;
+    checkbox.checked = searchSelection.has(item.id);
+    checkbox.onchange = () => {
+      if (checkbox.checked) searchSelection.add(item.id);
+      else searchSelection.delete(item.id);
+      renderSearchTargets();
+    };
+    label.append(checkbox,artworkSummary(item));
+    row.append(label);
+    list.append(row);
+  }
+  if (!matches.length) list.append(txt('li','未找到符合条件的文物。','foot'));
+}
+
+function resetSearchSelection(useDefaults) {
+  searchSelection.clear();
+  if (useDefaults) for (const item of defaultSearchTargets()) searchSelection.add(item.id);
+  renderSearchTargets();
+  renderSearchChoices();
+}
+
+function showSearchProgress() {
+  const summary = $('batchSearchStatus');
+  const bar = $('imageSearchProgressBar');
+  const progress = $('imageSearchProgress');
+  summary.hidden = bar.hidden = !searchQueue?.total;
+  if (bar.hidden) {
+    summary.textContent = progress.textContent = '';
+    return;
+  }
+  const {running,done,total,rows} = searchQueue;
+  const active = rows.find(row => row.state === 'searching');
+  const message = running ? '批量搜图进度 ' + done + ' / ' + total + ' 件'
+    : '本批搜图已处理 ' + done + ' / ' + total + ' 件';
+  const detail = active ? ' · 正在搜索「' + active.name + '」' : '';
+  const status = message + detail;
+  bar.max = total;
+  bar.value = done;
+  if (progress.textContent !== status) progress.textContent = status;
+  if (summary.textContent !== status) summary.textContent = status;
+}
+
 function drawSearchQueue() {
-  const missing = missingInView();
-  $('imageSearchScope').textContent = '当前筛选中有 ' + missing.length + ' 条关联正常的缺图文物。';
-  if (missing.length > 100) $('imageSearchScope').textContent += ' 请按章节或文明缩小范围，单次最多 100 条。';
-  $('imageSearchStart').disabled = searchStarting || !searchQueue || searchQueue.running || !missing.length || missing.length > 100;
+  showSearchProgress();
+  if (!$('imageSearchDialog').open) return;
+  updateSearchStart();
   const list = $('imageSearchQueue');
   list.replaceChildren();
   if (!searchQueue) return;
-  const {running,done,total,rows,error} = searchQueue;
-  $('imageSearchProgress').textContent = running ? '正在搜图 ' + done + ' / ' + total
-    : total ? '本次任务已完成 ' + done + ' / ' + total : '';
+  const {running,rows,error,batch_ids} = searchQueue;
   if (error) $('imageSearchError').textContent = error;
   if (!rows.length) list.append(txt('p','还没有搜图结果。','foot'));
+  const batchIds = new Set(batch_ids || []);
+  const selectableIds = new Set(selectableArtworks().map(item => item.id));
+  if (batchIds.size) list.append(txt('strong','本批搜图名单和进度'));
+  let olderHeading = false;
   for (const row of rows) {
+    if (!batchIds.has(row.id) && !olderHeading) {
+      olderHeading = true;
+      list.append(txt('strong','先前搜图结果'));
+    }
     const card = txt('div','','search-row');
+    card.dataset.artifactId = row.id;
     card.append(txt('strong',row.id + ' · ' + row.name));
     const label = searchLabels[row.state] || row.state;
     card.append(txt('p',row.count ? label + ' · ' + row.count + ' 张' : label,'tag'));
@@ -35,8 +142,7 @@ function drawSearchQueue() {
       card.append(details);
     }
     if (row.state === 'review') card.append(btn('审核图片',() => openSearchReview(row),'primary'));
-    if (['review','missing','failed','skipped'].includes(row.state)
-        && records.some(item => item.id === row.id && item.status === '正常' && !item.photos.length)) {
+    if (['review','missing','failed','skipped','imported'].includes(row.state) && selectableIds.has(row.id)) {
       const retry = document.createElement('form');
       const keyword = document.createElement('input');
       keyword.placeholder = '重搜可填写外文名或别名';
@@ -58,15 +164,22 @@ function drawSearchQueue() {
 async function refreshSearchQueue() {
   clearTimeout(searchTimer);
   const version = ++searchRequest;
+  const project = pid();
+  if (searchQueueProject !== project) {
+    searchQueueProject = project;
+    searchQueue = null;
+    drawSearchQueue();
+  }
+  if (!project) return;
   try {
     const queue = await api(query('search-queue'));
-    if (version !== searchRequest || !$('imageSearchDialog').open) return;
+    if (version !== searchRequest || project !== pid()) return;
     searchQueue = queue;
     drawSearchQueue();
   } catch (error) {
     if (version === searchRequest) $('imageSearchError').textContent = error.message;
   } finally {
-    if (version === searchRequest && $('imageSearchDialog').open && searchQueue?.running) {
+    if (version === searchRequest && project === pid() && searchQueue?.running) {
       searchTimer = setTimeout(refreshSearchQueue,1500);
     }
   }
@@ -74,7 +187,7 @@ async function refreshSearchQueue() {
 
 async function startSearch(ids,keyword='') {
   const limit = $('imageSearchLimit');
-  if (searchStarting || searchQueue?.running || !limit.reportValidity()) return;
+  if (!ids.length || ids.length > 100 || searchStarting || searchQueue?.running || !limit.reportValidity()) return;
   searchStarting = true;
   drawSearchQueue();
   $('imageSearchError').textContent = '';
@@ -204,19 +317,28 @@ async function saveSearchReview(action) {
 
 $('batchSearch').onclick = () => {
   if (!pid()) return;
-  searchQueue = null;
-  $('imageSearchProgress').textContent = '';
+  const scope = JSON.stringify([pid(),$('sourceDoc').value,$('search').value,$('group').value,$('filter').value]);
+  if (scope !== searchSelectionScope) {
+    searchSelectionScope = scope;
+    $('imageSearchPickerQuery').value = '';
+    resetSearchSelection(true);
+  } else {
+    renderSearchTargets();
+    renderSearchChoices();
+  }
   $('imageSearchError').textContent = '';
   $('imageSearchDialog').showModal();
   drawSearchQueue();
   refreshSearchQueue();
 };
-$('imageSearchStart').onclick = () => startSearch(missingInView().map(item => item.id));
+$('imageSearchStart').onclick = () => startSearch([...searchSelection]);
+$('imageSearchResetSelection').onclick = () => resetSearchSelection(true);
+$('imageSearchClearSelection').onclick = () => resetSearchSelection(false);
+$('imageSearchPickerQuery').oninput = renderSearchChoices;
 $('imageSearchClose').onclick = () => $('imageSearchDialog').close();
-$('imageSearchDialog').addEventListener('close',() => {
-  clearTimeout(searchTimer);
-  searchRequest++;
-});
+document.addEventListener('heritage-items-loaded',refreshSearchQueue);
+$('project').addEventListener('change',refreshSearchQueue);
+if (pid()) refreshSearchQueue();
 $('imageSearchReviewClose').onclick = () => $('imageSearchReview').close();
 $('imageSearchReview').addEventListener('cancel',event => {if (searchReviewBusy) event.preventDefault()});
 $('imageSearchReview').addEventListener('close',() => {

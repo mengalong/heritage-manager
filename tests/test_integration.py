@@ -43,7 +43,9 @@ class FixtureSearchSources:
         return []
 
     def commons(self, term, limit):
-        if term not in ('测试文物2','备用检索名'):
+        if term=='测试文物1':
+            time.sleep(1.5)
+        elif term not in ('测试文物2','备用检索名'):
             return []
         return [
             Candidate('https://upload.wikimedia.org/'+color,'https://commons.wikimedia.org/wiki/File:'+color,
@@ -244,7 +246,8 @@ def main():
             assert len(items(project='ancient_china')[0]['photos'])==0
             assert 'text/javascript' in ss.get(url+'/static/image-search.js',timeout=10).headers['Content-Type']
             assert ss.post(url+'/api/search-start',json={'ids':['AM0002']},timeout=10).status_code==403
-            post('search-start',ok=False,ids=['AM0001'])
+            post('search-start',ok=False,ids=['AM9999'])
+            post('search-start',ok=False,ids=['AM0002','AM0002'])
             post('search-start',ok=False,ids=['AM0002'],limit=11)
             def wait_search():
                 for _ in range(80):
@@ -253,8 +256,16 @@ def main():
                         return {row['id']:row for row in queue['rows']}
                     time.sleep(.05)
                 raise AssertionError('搜图任务超时')
-            post('search-start',ids=['AM0002','AM0003'],limit=3)
+            prior_names=[photo['name'] for photo in first()['photos']]
+            post('search-start',ids=['AM0002','AM0001','AM0003'],limit=3)
+            running=get('search-queue').json()
+            assert running['batch_ids']==['AM0002','AM0001','AM0003'] and running['total']==3
+            assert running['running'] and running['done']<running['total']
+            assert [row['id'] for row in running['rows']]==running['batch_ids']
             queue=wait_search()
+            final_progress=get('search-queue').json()
+            assert final_progress['done']==final_progress['total']==3 and not final_progress['running']
+            assert queue['AM0001']['state']=='review' and [photo['name'] for photo in first()['photos']]==prior_names
             assert queue['AM0002']['state']=='review' and queue['AM0002']['count']==3
             assert queue['AM0003']['state']=='missing' and not items()[1]['photos']
             assert not get('search-queue',project='ancient_china').json()['rows']
@@ -272,6 +283,15 @@ def main():
             assert approved[0]['meta']['说明']=='人工修改第一段。\n\n第二段。' and approved[0]['meta']['许可']=='CC BY 4.0'
             assert approved[0]['meta']['图片来源'].endswith('/wiki/File:orange')
             for photo in approved:post('delete',id='AM0002',file=photo['name'])
+            existing_draft=get('search-draft',id='AM0001').json()
+            candidate=existing_draft['candidates'][0]
+            assert post('search-review',id='AM0001',revision=existing_draft['revision'],action='accept',selected=[
+                {'id':candidate['id'],'title':'为已有文物补图'},
+            ])['new_images']==1
+            current=first()['photos']
+            assert [photo['name'] for photo in current[:-1]]==prior_names
+            assert current[-1]['meta']['图片名称']=='为已有文物补图'
+            post('delete',id='AM0001',file=current[-1]['name'])
             post('search-start',ids=['AM0003'],limit=1,keyword='备用检索名')
             assert wait_search()['AM0003']['count']==1
             draft=get('search-draft',id='AM0003').json()

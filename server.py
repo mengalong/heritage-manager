@@ -293,11 +293,15 @@ def start_image_search(project,records,limit,keyword):
 
 def image_search_queue(project,records):
     job=SEARCH_JOBS.get(project['root'],{'running':False,'items':{},'error':''})
+    registry={record['artifact_id']:record for record in records}
+    recent=job['items']
     rows=[]
-    for record in records:
-        aid=record['artifact_id']
+    for aid in dict.fromkeys([*recent,*registry]):
+        if aid not in registry:
+            continue
+        record=registry[aid]
         draft=search_draft(project,aid)
-        current=job['items'].get(aid)
+        current=recent.get(aid)
         if current not in ('queued','searching'):
             current=(draft or {}).get('state') or current
         if current:
@@ -306,8 +310,8 @@ def image_search_queue(project,records):
                 'count':len(draft['candidates']) if draft else 0,
                 'warnings':draft['warnings'] if draft else [],
             })
-    done=sum(status not in ('queued','searching') for status in job['items'].values())
-    return {'running':job['running'],'done':done,'total':len(job['items']),'rows':rows,'error':job['error']}
+    done=sum(status not in ('queued','searching') for status in recent.values())
+    return {'running':job['running'],'done':done,'total':len(recent),'batch_ids':list(recent),'rows':rows,'error':job['error']}
 
 def review_search_draft(project,record,data):
     aid=record['artifact_id']
@@ -518,17 +522,18 @@ class Handler(BaseHTTPRequestHandler):
                     keyword=data.get('keyword','')
                     if (not isinstance(ids,list) or not 1<=len(ids)<=100
                             or not all(isinstance(aid,str) for aid in ids) or len(set(ids))!=len(ids)):
-                        raise ValueError('请选择 1 至 100 个不同的缺图文物')
+                        raise ValueError('请选择 1 至 100 个不同的文物')
                     if type(limit) is not int or not 1<=limit<=10:
                         raise ValueError('每件候选数须为 1 至 10 的整数')
                     if not isinstance(keyword,str) or len(keyword)>160 or (keyword.strip() and len(ids)!=1):
                         raise ValueError('自定义检索词仅用于单件重搜，最多 160 字')
-                    _,doc=input_doc(p,data.get('input'))
-                    available={row['aid']:row['r'] for row in E.assess(doc,rs)[0]
-                               if row['status']=='正常' and not row['pics']}
+                    available={record['artifact_id']:record for record in rs}
                     if any(aid not in available for aid in ids):
-                        raise ValueError('只能对当前原稿中关联正常的缺图文物搜图，请刷新列表')
-                    start_image_search(p,[available[aid] for aid in ids],limit,keyword.strip())
+                        raise ValueError('所选文物不在当前项目，请刷新列表')
+                    selected=[available[aid] for aid in ids]
+                    for record in selected:
+                        E.folder(record)
+                    start_image_search(p,selected,limit,keyword.strip())
                     return self.reply({'ok':True})
                 if busy():raise ValueError('构建运行中，请完成后再修改图片')
                 if action=='/api/create':return self.reply({'root':str(create(data['id'],data['name'],data.get('prefix','AR')))})
