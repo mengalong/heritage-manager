@@ -8,7 +8,24 @@
 <dialog id="regDialog"><h2>注册 / 修复文物书签</h2><p>先在原始 Word 中建立或修改三级标题，保存并关闭 Word。然后输入完整标题。</p><label>完整三级标题<input id="heading"></label><label>修复时填写已有永久 ID（留空为新增）<input id="repairId"></label><label><input type="checkbox" id="acceptName"> 确认仍为同一件文物，接受名称变化</label><label>新增文物参考链接（选填）<input id="regSource"></label><pre id="regLog" hidden></pre><div class="actions"><button onclick="document.getElementById('regDialog').close()">关闭</button><button class="primary" id="startReg">执行</button></div></dialog>
 <dialog id="createDialog"><h2>新建项目</h2><label>项目 ID（英文字母开头）<input id="newId"></label><label>项目名称<input id="newName"></label><label>文物永久 ID 前缀<input id="newPrefix" value="AR"></label><div class="msg" id="createMsg"></div><div class="actions"><button onclick="document.getElementById('createDialog').close()">取消</button><button class="primary" id="createSave">创建</button></div></dialog>
 <dialog id="infoDialog"><h2>文物基础信息</h2><p id="infoTitle" class="tag"></p><p>这里只保存整组图片共用的文物信息；每张图片的年代、类型、材质、出土地等请在“编辑图片信息”中填写。</p><div class="two"><label>所属文明<input id="infoGroup"></label><label>年代<input id="infoPeriod"></label><label>收藏机构<input id="infoCollection"></label><label>官方原图地址（选填）<input id="infoImage"></label></div><label>文物介绍（生成手册时插入标题之后、图片之前）<textarea id="infoIntroduction"></textarea></label><label>参考链接（每行一个）<textarea id="infoUrls"></textarea></label><label>Met 对象编号（逗号分隔）<input id="infoMet"></label><label>内部资料备注（不写入手册）<textarea id="infoNotes"></textarea></label><div id="infoMsg" class="msg"></div><div class="actions"><button onclick="document.getElementById('infoDialog').close()">取消</button><button id="infoSave" class="primary">保存信息</button></div></dialog>
-<dialog id="packageDialog" class="wide"><h2>AI 图片资料包</h2><p id="packageTitle" class="tag"></p><p>把提示词直接发送给能联网搜索、下载图片并生成文件的工具。工具会自行检索这件文物的图片。收到 ZIP 后，在这里预览并导入。</p><label>图片检索与打包提示词<textarea id="packagePrompt" readonly></textarea></label><div class="actions"><button id="copyPackagePrompt">复制提示词</button></div><hr><label>选择返回的 ZIP（最大 200MB，不设固定图片张数）<input type="file" id="packageFile" accept=".zip,application/zip"></label><div class="actions"><button id="previewPackage">解析并预览</button></div><pre id="packageResult" hidden></pre><div id="packageMsg" class="msg"></div><div class="actions"><button id="closePackage">关闭</button><button id="importPackage" class="primary" disabled>确认导入</button></div></dialog>
+<dialog id="packageDialog" class="wide">
+  <h2>AI 图片资料包</h2>
+  <p id="packageTitle" class="tag"></p>
+  <p>把提示词直接发送给能联网搜索、下载图片并生成文件的工具。工具会自行检索这件文物的图片。收到 ZIP 后，在这里预览并导入。</p>
+  <div class="actions">
+    <label for="packageMaxImages">本次下载图片上限（张）</label>
+    <input id="packageMaxImages" type="number" min="1" step="1" value="10" required style="width:7rem" aria-describedby="packageMaxImagesError">
+  </div>
+  <p id="packageMaxImagesError" class="msg" aria-live="polite" hidden>请输入大于 0 的整数。</p>
+  <label>图片检索与打包提示词<textarea id="packagePrompt" readonly></textarea></label>
+  <div class="actions"><button id="copyPackagePrompt">复制提示词</button></div>
+  <hr>
+  <label>选择返回的 ZIP（最大 200MB）<input type="file" id="packageFile" accept=".zip,application/zip"></label>
+  <div class="actions"><button id="previewPackage">解析并预览</button></div>
+  <pre id="packageResult" hidden></pre>
+  <div id="packageMsg" class="msg"></div>
+  <div class="actions"><button id="closePackage">关闭</button><button id="importPackage" class="primary" disabled>确认导入</button></div>
+</dialog>
 <dialog id="outputsDialog"><h2>生成成果</h2><p>下载 Word、Excel、HTML、ZIP 及核对清单；静态 HTML 仍是只读图鉴。</p><div id="outputFiles"></div><button onclick="document.getElementById('outputsDialog').close()">关闭</button></dialog>
 <dialog id="trashDialog"><h2>回收图片</h2><div id="trashList"></div><button onclick="document.getElementById('trashDialog').close()">关闭</button></dialog><div id="toast"></div>
 <script>
@@ -51,7 +68,7 @@ async function poll(j,log,button){log.hidden=false;button.disabled=true;try{whil
 $('build').onclick=()=>$('buildDialog').showModal();$('startBuild').onclick=async()=>{try{let j=await post('build',{offline:$('offline').checked,rights:$('buildRights').checked,index:$('indexOnly').checked,prefix:$('prefix').value,output:$('outdir').value,word:$('word').value});await poll(j.job,$('log'),$('startBuild'))}catch(e){toast(e.message)}};
 $('register').onclick=()=>$('regDialog').showModal();$('startReg').onclick=async()=>{try{let id=$('repairId').value.trim(),j=await post(id?'repair':'register',{id,heading:$('heading').value,accept:$('acceptName').checked,source:$('regSource').value});await poll(j.job,$('regLog'),$('startReg'))}catch(e){toast(e.message)}};$('newProject').onclick=()=>$('createDialog').showModal();$('createSave').onclick=async()=>{try{await post('create',{id:$('newId').value,name:$('newName').value,prefix:$('newPrefix').value});$('createDialog').close();await listProjects($('newId').value)}catch(e){$('createMsg').textContent=e.message}};$('search').oninput=$('group').onchange=$('filter').onchange=render;$('reload').onclick=load;$('project').onchange=()=>{$('sourceDoc').replaceChildren();$('outdir').value='';load()};$('sourceDoc').onchange=load;listProjects().catch(e=>$('globalmsg').textContent=e.message);
 
-function packagePrompt(item){
+function packagePrompt(item,maxImages){
   const info=item.info||{};
   const template=JSON.stringify(Object.fromEntries(state.image_fields.map(field=>[field.key,''])),null,2);
   const context=[
@@ -67,6 +84,8 @@ function packagePrompt(item){
   return `请直接联网检索下列文物，下载能核实身份的真实图片，为每张图生成独立的 JSON 说明文件，再交付一个可下载、可导入 Heritage Manager 的 ZIP。请从零开始检索，无需我提供图片或说明。
 
 ${context}
+
+本次最多下载并打包 ${maxImages} 张图片。可核实的图片不足时，按实际数量交付。
 
 一、检索与下载
 1. 用文物名称、常见译名或外文名称检索，结合文明、年代、馆藏机构、对象号等线索消歧。优先打开博物馆馆藏档案、考古机构、大学或研究机构的原始页面查证。搜索结果缩略图只用于定位来源。
@@ -85,7 +104,30 @@ ${template}
 8. 返回名为“${item.id}_图片资料包.zip”的可下载文件。如果当前工具无法联网、下载图片或生成 ZIP，或没有找到可核实并下载的图片，请说明停在哪一步。
 `;
 }
-function openPackage(x){packageItem=x;packageReady=false;$('packageTitle').textContent=x.id+' · '+x.name;$('packagePrompt').value=packagePrompt(x);$('packageFile').value='';$('packageResult').hidden=true;$('packageResult').textContent='';$('packageMsg').textContent='';$('importPackage').disabled=true;$('packageDialog').showModal()}
+function refreshPackagePrompt(){
+  const limit=$('packageMaxImages');
+  const maxImages=limit.valueAsNumber;
+  const valid=Number.isSafeInteger(maxImages)&&maxImages>=1;
+  limit.setAttribute('aria-invalid',String(!valid));
+  $('packageMaxImagesError').hidden=valid;
+  $('packagePrompt').value=valid?packagePrompt(packageItem,maxImages):'';
+  $('copyPackagePrompt').disabled=!valid;
+}
+function openPackage(item){
+  packageItem=item;
+  packageReady=false;
+  $('packageTitle').textContent=item.id+' · '+item.name;
+  const limit=$('packageMaxImages');
+  limit.value=limit.defaultValue;
+  refreshPackagePrompt();
+  $('packageFile').value='';
+  $('packageResult').hidden=true;
+  $('packageResult').textContent='';
+  $('packageMsg').textContent='';
+  $('importPackage').disabled=true;
+  $('packageDialog').showModal();
+}
+$('packageMaxImages').oninput=refreshPackagePrompt;
 $('copyPackagePrompt').onclick=async()=>{try{await navigator.clipboard.writeText($('packagePrompt').value);toast('提示词已复制')}catch(e){$('packagePrompt').select();document.execCommand('copy');toast('提示词已复制')}};
 $('packageFile').onchange=()=>{packageReady=false;$('importPackage').disabled=true;$('packageResult').hidden=true;$('packageMsg').textContent=''};$('closePackage').onclick=()=>$('packageDialog').close();
 $('previewPackage').onclick=async()=>{let b=$('previewPackage'),f=$('packageFile').files[0];if(!f){$('packageMsg').textContent='请选择 ZIP 文件';return}if(f.size>200*1024*1024){$('packageMsg').textContent='ZIP 文件不能超过200MB';return}b.disabled=true;$('packageMsg').textContent='';try{let result=await post('package-preview',{id:packageItem.id,data:await b64(f)}),lines=[`图片：${result.images.length} 张`,'',...result.images.map((x,i)=>`${i+1}. ${x.file} + ${x.metadata_file}\n   ${x.title} · 已填 ${x.filled_fields}/${state.image_fields.length} 项 · ${x.format} · ${(x.size/1024).toFixed(0)} KB${x.duplicate?' · 已存在，将跳过去重':''}`)];$('packageResult').textContent=lines.join('\n');$('packageResult').hidden=false;packageReady=true;$('importPackage').disabled=false}catch(e){packageReady=false;$('importPackage').disabled=true;$('packageMsg').textContent=e.message}finally{b.disabled=false}};
