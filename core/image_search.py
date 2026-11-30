@@ -5,7 +5,7 @@ import re
 import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlencode, urlsplit
+from urllib.parse import unquote, urljoin, urlencode, urlsplit
 
 import requests
 from PIL import Image
@@ -14,16 +14,18 @@ from .image_helpers import PUBLIC, sha
 
 MET_API = 'https://collectionapi.metmuseum.org/public/collection/v1/objects/'
 COMMONS_API = 'https://commons.wikimedia.org/w/api.php'
+WIKIDATA_API = 'https://www.wikidata.org/w/api.php'
+LARCO_HOST = 'coleccion.museolarco.org'
 REFERENCE_HOSTS = {
     'whc.unesco.org', 'inah.gob.mx', 'www.inah.gob.mx', 'lugares.inah.gob.mx',
     'templomayor.inah.gob.mx', 'www.metmuseum.org', 'www.si.edu', 'www.beijing.gov.cn',
     'museos.cultura.pe', 'visitamiraflores.com', 'projects.mcah.columbia.edu',
     'coleccion.museolarco.org', 'academic.oup.com', 'revistas.pucp.edu.pe',
-    'www.tandfonline.com', 'commons.wikimedia.org',
+    'www.tandfonline.com', 'commons.wikimedia.org', 'www.chnmuseum.cn', 'chnmuseum.cn',
 }
 MEDIA_HOSTS = {
     'images.metmuseum.org', 'upload.wikimedia.org', 'ids.si.edu',
-    'collectionapi.metmuseum.org', 'www.museolarco.org',
+    'collectionapi.metmuseum.org', 'www.museolarco.org', 'www.wikidata.org',
 }
 IMAGE_LIMIT = 20 * 1024 * 1024
 ARTIFACT_SEARCH_SECONDS = 45
@@ -31,6 +33,31 @@ MET_OBJECT = re.compile(r'/art/collection/search/(\d+)(?:/|$)')
 PLACE_TITLE = re.compile(
     r'^(?:pre[- ]hispanic|ancient|historic|sacred|archaeological|pre[- ]columbian|lines)', re.I
 )
+HAN = re.compile(r'[\u3400-\u9fff\U00020000-\U0003134f]')
+DETAIL_LABELS = {
+    '所属文明': ('所属文明','文化','culture','cultura'),
+    '年代 / 制作时间': ('年代','制作时间','时期','date','period','época','periodo','cronología'),
+    '文物类型': ('文物类型','器型','分类','object type','classification','tipo de objeto','forma'),
+    '制作者 / 创作者': ('制作者','作者','artist','maker','artista','autor'),
+    '材质': ('材质','材料','medium','material'),
+    '制作工艺': ('制作工艺','工艺','technique','técnica','técnicas'),
+    '尺寸': ('尺寸','规格','dimensions','measurements','medidas','dimensiones'),
+    '保存状况': ('保存状况','condition','estado de conservación'),
+    '馆藏机构': ('馆藏机构','收藏机构','museum','repository','museo'),
+    '馆藏地点 / 地址': ('保存地点','馆藏地点','current location','ubicación actual'),
+    '馆藏编号': ('馆藏编号','文物编号','accession number','inventory number','código','número de inventario'),
+    '出土地 / 发现地': ('出土地','发现地','findspot','excavation site','sitio de hallazgo'),
+    '出土 / 发现时间': ('出土时间','发现时间','excavation date','discovery date','fecha de hallazgo'),
+    '发现 / 考古背景': ('考古背景','archaeological context','contexto arqueológico'),
+    '流传与入藏信息': ('流传与入藏信息','provenance','historial de la pieza'),
+}
+
+
+def candidate_title(title,artifact_name,index):
+    if HAN.search(title):
+        return title
+    prefix=artifact_name if HAN.search(artifact_name) else '文物'
+    return f'{prefix} · 候选图 {index}'
 
 
 class TextParser(HTMLParser):
@@ -56,9 +83,19 @@ class ReferencePage(HTMLParser):
         self.in_title = False
         self.in_content = 0
         self.title = ''
+        self.cells = []
+        self.rows = []
+        self.capture = None
+        self.text = []
+        self.term = ''
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == 'tr':
+            self.cells = []
+        elif tag in ('th','td','dt','dd') and self.capture is None:
+            self.capture = tag
+            self.text = []
         if tag == 'title':
             self.in_title = True
         elif tag in ('main', 'article', 'figure'):
@@ -74,12 +111,27 @@ class ReferencePage(HTMLParser):
                 self.figures.append((url, caption))
 
     def handle_endtag(self, tag):
+        if tag == self.capture:
+            value=plain_text(' '.join(self.text))
+            if tag in ('th','td'):
+                self.cells.append(value)
+            elif tag=='dt':
+                self.term=value
+            elif self.term:
+                self.rows.append((self.term,value))
+                self.term=''
+            self.capture=None
+        elif tag=='tr' and len(self.cells) >= 2:
+            self.rows.append((self.cells[0],self.cells[1]))
+            self.cells=[]
         if tag == 'title':
             self.in_title = False
         elif tag in ('main', 'article', 'figure'):
             self.in_content = max(0, self.in_content-1)
 
     def handle_data(self, data):
+        if self.capture:
+            self.text.append(data)
         if self.in_title:
             self.title += data
 
@@ -96,6 +148,73 @@ class Candidate:
     provider: str
     evidence: str
     meta: dict
+
+
+def catalog_fields(page,url):
+    parsed=urlsplit(url)
+    exact = ((parsed.hostname==LARCO_HOST and parsed.path.startswith('/detail/'))
+             or (parsed.hostname in ('www.chnmuseum.cn','chnmuseum.cn')
+                 and parsed.path.startswith('/zp/zpml/')))
+    if not exact:
+        return {}
+    rows={label.rstrip('：: ').casefold():value for label,value in page.rows if value}
+    fields={}
+    for key,labels in DETAIL_LABELS.items():
+        value=next((rows[label] for label in labels if label in rows),'')
+        if value:
+            fields[key]=value
+    if parsed.hostname==LARCO_HOST:
+        fields.setdefault('馆藏机构','Museo Larco')
+        number=re.search(r'\bML\d{4,}\b',page.meta.get('og:image',''),re.I)
+        if number:
+            fields.setdefault('馆藏编号',number[0].upper())
+    else:
+        fields.setdefault('馆藏机构','中国国家博物馆')
+    description=plain_text(page.meta.get('og:description'))
+    if description:
+        fields['说明']=description
+    return fields
+
+
+def heritage_site_fields(page,url):
+    parsed=urlsplit(url)
+    if parsed.hostname!='whc.unesco.org' or not re.fullmatch(r'/[a-z]{2}/list/\d+/?',parsed.path):
+        return {}
+    summary=plain_text(page.meta.get('og:description'),400)
+    if not summary or summary.casefold().startswith(('unesco world heritage centre','world heritage centre')):
+        return {}
+    return {'发现 / 考古背景':'出处页的遗址概述：'+summary}
+
+
+def met_fields(data):
+    mapping={
+        'title':'图片名称','accessionNumber':'馆藏编号','culture':'所属文明',
+        'objectDate':'年代 / 制作时间','artistDisplayName':'制作者 / 创作者',
+        'medium':'材质','dimensions':'尺寸','excavation':'发现 / 考古背景',
+        'locus':'出土地 / 发现地','repository':'馆藏地点 / 地址',
+    }
+    fields={label:plain_text(data.get(key)) for key,label in mapping.items() if data.get(key)}
+    fields['馆藏机构']='The Metropolitan Museum of Art'
+    fields['文物类型']=plain_text(data.get('objectName') or data.get('classification'))
+    fields['说明']='；'.join(plain_text(data[key]) for key in ('objectName','objectDate','medium') if data.get(key))
+    fields['许可']=PUBLIC
+    return fields
+
+
+def claim_values(claims,property_id):
+    return [value for statement in claims.get(property_id,[])
+            if statement.get('rank')!='deprecated'
+            and (value:=statement.get('mainsnak',{}).get('datavalue',{}).get('value'))]
+
+
+def entity_ids(values):
+    return list(dict.fromkeys(value['id'] for value in values if isinstance(value,dict)
+                              and re.fullmatch(r'Q\d+',str(value.get('id','')))))
+
+
+def entity_label(entity,languages=('zh','zh-hans','zh-hant','en','es')):
+    labels=entity.get('labels') or {}
+    return next((labels[language]['value'] for language in languages if labels.get(language)), '')
 
 
 def checked_url(url, hosts):
@@ -166,13 +285,13 @@ class PublicSources:
         page.feed(raw.decode('utf-8', errors='replace'))
         title = page.page_title
         lead = page.meta.get('og:image') or page.meta.get('twitter:image')
-        host = urlsplit(url).hostname
-        exact_record = host == 'coleccion.museolarco.org' and urlsplit(url).path.startswith('/detail/')
+        fields = catalog_fields(page,url)
+        exact_record = bool(fields)
         candidates = []
         if lead:
             meta = {'图片名称': title} if title else {}
-            if exact_record:
-                meta.update({'说明': plain_text(page.meta.get('og:description')), '馆藏机构': 'Museo Larco'})
+            meta.update(fields)
+            meta.update(heritage_site_fields(page,url))
             candidates.append(Candidate(
                 urljoin(url, lead), url, '馆藏详情' if exact_record else '参考页面',
                 '取自馆藏详情页。' if exact_record else '网页封面可能是背景图，请对照原页面确认。', meta,
@@ -184,20 +303,86 @@ class PublicSources:
             ))
         return candidates, title
 
+    def details(self, url):
+        checked_url(url,self.reference_hosts)
+        parsed=urlsplit(url)
+        met_id=MET_OBJECT.match(parsed.path) if parsed.hostname=='www.metmuseum.org' else None
+        if met_id:
+            data=self.json(MET_API+met_id[1])
+            return met_fields(data) if data.get('objectID')==int(met_id[1]) else {}
+        if parsed.hostname=='commons.wikimedia.org' and unquote(parsed.path).startswith('/wiki/File:'):
+            params={
+                'action':'query','titles':unquote(parsed.path).removeprefix('/wiki/'),
+                'prop':'imageinfo','iiprop':'extmetadata','iiextmetadatalanguage':'zh',
+                'iiextmetadatafilter':'ObjectName|ImageDescription','format':'json','formatversion':2,
+            }
+            data=self.json(COMMONS_API+'?'+urlencode(params))
+            pages=data.get('query',{}).get('pages',[])
+            images=pages[0].get('imageinfo') or [] if pages else []
+            tags=images[0].get('extmetadata') or {} if images else {}
+            fields={key:plain_text(tags.get(name,{}).get('value')) for name,key in
+                    (('ObjectName','图片名称'),('ImageDescription','说明'))}
+            if pages and type(pages[0].get('pageid')) is int:
+                try:
+                    related=self.depicted_object(pages[0]['pageid'])
+                    fields.update(related)
+                except (OSError,ValueError,KeyError,TypeError):
+                    # Missing structured data should not discard the file caption.
+                    pass
+            return fields
+        # General articles and search results are not object-level catalog records.
+        if not ((parsed.hostname==LARCO_HOST and parsed.path.startswith('/detail/'))
+                or (parsed.hostname=='whc.unesco.org' and re.fullmatch(r'/[a-z]{2}/list/\d+/?',parsed.path))
+                or (parsed.hostname in ('www.chnmuseum.cn','chnmuseum.cn') and parsed.path.startswith('/zp/zpml/'))):
+            return {}
+        final_url,kind,raw=self.fetch(url,self.reference_hosts,2*1024*1024,'text/html')
+        if 'html' not in kind.casefold():
+            return {}
+        page=ReferencePage()
+        page.feed(raw.decode('utf-8',errors='replace'))
+        return catalog_fields(page,final_url) or heritage_site_fields(page,final_url)
+
+    def depicted_object(self,page_id):
+        media_id=f'M{page_id}'
+        params={'action':'wbgetentities','ids':media_id,'props':'claims','format':'json'}
+        media=self.json(COMMONS_API+'?'+urlencode(params)).get('entities',{}).get(media_id,{})
+        represented=entity_ids(claim_values(media.get('statements') or media.get('claims') or {},'P180'))
+        if len(represented)!=1:
+            return {}
+        object_id=represented[0]
+        params.update(ids=object_id,props='labels|claims',languages='zh|zh-hans|zh-hant|en|es')
+        entity=self.json(WIKIDATA_API+'?'+urlencode(params)).get('entities',{}).get(object_id,{})
+        claims=entity.get('claims') or {}
+        # A uniquely named place/person is not necessarily a catalogued artifact.
+        if not any(claim_values(claims,key) for key in ('P217','P195','P186')):
+            return {}
+        fields={}
+        chinese=entity_label(entity,('zh','zh-hans','zh-hant'))
+        if chinese:
+            fields['图片名称']=chinese
+        inventory=[value for value in claim_values(claims,'P217') if isinstance(value,str)]
+        if len(set(inventory))==1:
+            fields['馆藏编号']=inventory[0]
+        properties={'P186':'材质','P195':'馆藏机构','P170':'制作者 / 创作者','P31':'文物类型'}
+        ids={prop:entity_ids(claim_values(claims,prop))[:6] for prop in properties}
+        labels=list(dict.fromkeys(value for values in ids.values() for value in values))
+        if labels:
+            params.update(ids='|'.join(labels),props='labels')
+            entities=self.json(WIKIDATA_API+'?'+urlencode(params)).get('entities',{})
+            for prop,key in properties.items():
+                value='、'.join(filter(None,(entity_label(entities.get(value,{})) for value in ids[prop])))
+                if value:
+                    fields[key]=value
+        if fields:
+            fields['文物详情页']='https://www.wikidata.org/wiki/'+object_id
+        return fields
+
     def met(self, object_id):
         data = self.json(MET_API+str(object_id))
         if data.get('objectID') != object_id or not data.get('isPublicDomain'):
             return []
         source = data.get('objectURL') or f'https://www.metmuseum.org/art/collection/search/{object_id}'
-        fields = {
-            '图片名称': plain_text(data.get('title')),
-            '说明': '；'.join(str(data[k]) for k in ('objectName','objectDate','medium') if data.get(k)),
-            '馆藏机构': 'The Metropolitan Museum of Art',
-            '馆藏编号': str(data.get('accessionNumber') or ''),
-            '年代 / 制作时间': str(data.get('objectDate') or ''),
-            '材质': str(data.get('medium') or ''),
-            '许可': PUBLIC,
-        }
+        fields = met_fields(data)
         primary = data.get('primaryImage') or data.get('primaryImageSmall')
         urls = [primary, *(data.get('additionalImages') or [])[:10]]
         return [Candidate(url,source,'Met 馆藏接口','通过馆藏对象号取得。',dict(fields)) for url in urls if url]
@@ -206,7 +391,8 @@ class PublicSources:
         params = {
             'action':'query','generator':'search','gsrsearch':term,'gsrnamespace':6,
             'gsrlimit':min(20,limit*3),'prop':'imageinfo','iiprop':'url|extmetadata|mime',
-            'iiextmetadatafilter':'ImageDescription|LicenseShortName|LicenseUrl|Artist',
+            'iiextmetadatafilter':'ImageDescription|ObjectName|LicenseShortName|LicenseUrl|Artist',
+            'iiextmetadatalanguage':'zh',
             'format':'json','formatversion':2,
         }
         data = self.json(COMMONS_API+'?'+urlencode(params))
@@ -229,7 +415,7 @@ class PublicSources:
                 continue
             title = re.sub(r'\.[a-z0-9]+$', '', str(page.get('title','')).removeprefix('File:'), flags=re.I)
             meta = {
-                '图片名称': title, '说明': value('ImageDescription'),
+                '图片名称': value('ObjectName') or title, '说明': value('ImageDescription'),
                 '许可': ' · '.join(filter(None,(license_name,value('LicenseUrl')))),
             }
             author = value('Artist')
@@ -288,10 +474,12 @@ def discover(record, limit, client, validate, keyword=''):
                 continue
             hashes.add(digest)
             meta = {**candidate.meta,'图片来源':candidate.source_url,'获取方式':'批量搜图审核'}
-            meta['图片名称'] = meta.get('图片名称') or record['name']
+            original_title=meta.get('图片名称') or ''
+            meta['图片名称']=candidate_title(original_title,record['name'],len(pictures)+1)
             pictures.append({
                 'id':digest,'ext':ext,'raw':raw,'source':candidate.source_url,
                 'provider':candidate.provider,'evidence':candidate.evidence,'meta':meta,
+                'original_title':original_title,
             })
 
     def commons(term):

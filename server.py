@@ -293,6 +293,88 @@ def start_image_search(project,records,limit,keyword):
                 job['running']=False
     threading.Thread(target=worker,daemon=True).start()
 
+def enrich_search_drafts(project,records):
+    previous=SEARCH_JOBS.get(project['root'])
+    if previous and previous['running']:
+        raise ValueError('当前项目已有搜图任务运行中')
+    work=[(record,draft) for record in records
+          if (draft:=search_draft(project,record['artifact_id'])) and draft['state']=='review']
+    if not work:
+        raise ValueError('没有待审核的候选图片')
+    job={'running':True,'items':{record['artifact_id']:'queued' for record,_ in work},
+         'error':'','kind':'enrich','fields_added':0,'titles_changed':0}
+    SEARCH_JOBS[project['root']]=job
+    extra_hosts=config()['download'].get('allowed_hosts',[])
+
+    def worker():
+        client=None
+        try:
+            client=image_search.PublicSources(extra_hosts)
+            fetched={}
+            for record,draft in work:
+                aid=record['artifact_id']
+                with LOCK:
+                    job['items'][aid]='searching'
+                fields_added=titles_changed=0
+                notes=[]
+                candidates=search_candidates(draft,record)
+                prior_titles={candidate['id']:candidate['meta'].get('图片名称','') for candidate in draft['candidates']}
+                client.request_deadline=time.monotonic()+image_search.ARTIFACT_SEARCH_SECONDS
+                for candidate in candidates.values():
+                    old_meta=candidate['meta']
+                    source=candidate['source']
+                    try:
+                        if source not in fetched:
+                            fetched[source]=client.details(source)
+                        fields=fetched[source]
+                    except (ValueError,OSError,TypeError,KeyError) as exc:
+                        fields={}
+                        notes.append(f'出处详情读取失败：{exc}')
+                    original=candidate['original_title']
+                    title=fields.get('图片名称','')
+                    if not image_search.HAN.search(original) and image_search.HAN.search(title):
+                        old_meta['图片名称']=title
+                    if old_meta['图片名称']!=prior_titles[candidate['id']]:
+                        titles_changed+=1
+                    added={key:value for key,value in fields.items()
+                           if key in IMAGE_META_FIELDS and key not in ('图片名称','图片来源')
+                           and value and not old_meta.get(key)}
+                    if added:
+                        old_meta.update(added)
+                        if any(key!='说明' for key in added):
+                            candidate['detail_url']=fields.get('文物详情页') or source
+                        fields_added+=len(added)
+                with LOCK:
+                    try:
+                        latest=search_draft(project,aid)
+                        if not latest or latest['revision']!=draft['revision']:
+                            job['items'][aid]=(latest or {}).get('state','skipped')
+                            continue
+                        updated=list(candidates.values())
+                        if updated!=draft['candidates'] or notes:
+                            E.save(search_directory(project,aid)/'draft.json',{
+                                **draft,'revision':secrets.token_hex(8),'candidates':updated,
+                                'warnings':list(dict.fromkeys([*notes,*draft['warnings']]))[:8],
+                            })
+                        job['items'][aid]='review'
+                        job['fields_added']+=fields_added
+                        job['titles_changed']+=titles_changed
+                    except OSError as exc:
+                        job['items'][aid]='failed'
+                        job['error']=f'{aid} 草稿保存失败：{exc}'
+        except Exception as exc:
+            with LOCK:
+                job['error']=str(exc)
+                for aid,status in job['items'].items():
+                    if status in ('queued','searching'):
+                        job['items'][aid]='failed'
+        finally:
+            if client:
+                client.close()
+            with LOCK:
+                job['running']=False
+    threading.Thread(target=worker,daemon=True).start()
+
 def image_search_queue(project,records):
     job=SEARCH_JOBS.get(project['root'],{'running':False,'items':{},'error':''})
     registry={record['artifact_id']:record for record in records}
@@ -313,7 +395,41 @@ def image_search_queue(project,records):
                 'warnings':draft['warnings'] if draft else [],
             })
     done=sum(status not in ('queued','searching') for status in recent.values())
-    return {'running':job['running'],'done':done,'total':len(recent),'batch_ids':list(recent),'rows':rows,'error':job['error']}
+    return {'running':job['running'],'done':done,'total':len(recent),'batch_ids':list(recent),'rows':rows,'error':job['error'],
+            'kind':job.get('kind','search'),'fields_added':job.get('fields_added',0),'titles_changed':job.get('titles_changed',0)}
+
+def search_candidates(draft,record):
+    result={}
+    for index,candidate in enumerate(draft['candidates'],1):
+        source_meta=candidate['meta']
+        title=source_meta.get('图片名称') or ''
+        meta={**source_meta,'图片名称':image_search.candidate_title(title,record['name'],index)}
+        original=candidate.get('original_title',title)
+        result[candidate['id']]={**candidate,'original_title':original,'meta':meta}
+    return result
+
+def search_detail_links(record,candidate):
+    links=[]
+    for url in dict.fromkeys([candidate['source'],candidate.get('detail_url'),*(record.get('urls') or [])]):
+        if not url:
+            continue
+        try:
+            target=urlsplit(url)
+            if target.scheme not in ('https','http') or not target.hostname or target.username or target.password:
+                continue
+            links.append(url)
+        except (TypeError,ValueError):
+            continue
+    return links
+
+def replacement_bytes(value):
+    if not isinstance(value,str) or len(value)>4*((image_search.IMAGE_LIMIT+2)//3):
+        raise ValueError('替换图片最大 20 MB')
+    try:
+        raw=base64.b64decode(value,validate=True)
+    except (TypeError,ValueError) as exc:
+        raise ValueError('无效的替换图片') from exc
+    return raw,validate_bytes(raw,image_search.IMAGE_LIMIT)
 
 def review_search_draft(project,record,data):
     aid=record['artifact_id']
@@ -330,7 +446,7 @@ def review_search_draft(project,record,data):
     if action!='accept':
         raise ValueError('未知的审核操作')
     directory=search_directory(project,aid)
-    candidates={candidate['id']:candidate for candidate in draft['candidates']}
+    candidates=search_candidates(draft,record)
     selected=data.get('selected')
     if not isinstance(selected,list) or not selected or len(selected)>len(candidates):
         raise ValueError('请选择至少一张候选图片')
@@ -351,16 +467,33 @@ def review_search_draft(project,record,data):
                 changes.setdefault(field,edit[old_key])
         if any(not isinstance(value,str) for value in changes.values()):
             raise ValueError('审核资料的图片字段值必须是文字')
-        raw=search_candidate_file(directory,cid).read_bytes()
-        if sha(raw)!=cid:
-            raise ValueError('候选图片已变更，请重新搜图')
-        meta=meta_from({**candidate['meta'],**changes})
+        replaced='replacement' in edit
+        if replaced:
+            raw,ext=replacement_bytes(edit['replacement'])
+            meta=meta_from(changes)
+        else:
+            raw=search_candidate_file(directory,cid).read_bytes()
+            if sha(raw)!=cid:
+                raise ValueError('候选图片已变更，请重新搜图')
+            ext=candidate['ext']
+            meta=meta_from({**candidate['meta'],**changes})
         meta['图片名称']=meta['图片名称'] or record['name']
         meta={key:value for key,value in meta.items() if value or key in changes}
-        meta['获取方式']='批量搜图审核'
-        if candidate['meta'].get('许可'):
-            meta['许可']=candidate['meta']['许可']
-        images.append({'bytes':raw,'ext':candidate['ext'],'meta':meta})
+        meta['获取方式']='批量搜图审核（人工替换）' if replaced else '批量搜图审核'
+        detail_url=edit.get('detail_url')
+        if detail_url:
+            if detail_url not in search_detail_links(record,candidate):
+                raise ValueError('无法核对所选文物详情页')
+            meta['文物详情页']=detail_url
+        elif not replaced and (candidate.get('detail_url') or candidate['provider'] in ('馆藏详情','Met 馆藏接口')):
+            meta['文物详情页']=candidate.get('detail_url') or candidate['source']
+        if not replaced:
+            if candidate['meta'].get('许可'):
+                meta['许可']=candidate['meta']['许可']
+            original=candidate.get('original_title')
+            if original and original!=meta['图片名称']:
+                meta['原始图片标题']=original
+        images.append({'bytes':raw,'ext':ext,'meta':meta})
     result=import_image_rows(record,E.folder(record),images,preserve_empty=True)
     E.save(directory/'draft.json',{
         'revision':secrets.token_hex(8),'state':'imported',
@@ -473,7 +606,8 @@ class Handler(BaseHTTPRequestHandler):
                 if u.path=='/api/search-queue':
                     return self.reply(image_search_queue(p,rs))
                 if u.path in ('/api/search-draft','/api/search-photo'):
-                    aid=item(rs,q.get('id',[''])[0])['artifact_id']
+                    record=item(rs,q.get('id',[''])[0])
+                    aid=record['artifact_id']
                     draft=search_draft(p,aid)
                     if not draft or draft['state']!='review':
                         raise ValueError('没有可审核的候选图片')
@@ -487,8 +621,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply(preview_jpeg(raw,(1800,1800),quality=88),ctype='image/jpeg')
                     return self.reply({
                         **draft,'candidates':[
-                            {**candidate,'thumbnail':package_thumbnail(search_candidate_file(directory,candidate['id']).read_bytes())}
-                            for candidate in draft['candidates']
+                            {**candidate,'detail_links':search_detail_links(record,candidate),
+                             'thumbnail':package_thumbnail(search_candidate_file(directory,candidate['id']).read_bytes())}
+                            for candidate in search_candidates(draft,record).values()
                         ],
                     })
                 if u.path=='/api/items':
@@ -523,7 +658,32 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=LIMIT:raise ValueError('请求为空或超过300MB')
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':raise ValueError('仅接受JSON请求')
             data=json.loads(self.rfile.read(n));action=urlsplit(self.path).path
+            if action=='/api/search-replacement-preview':
+                raw,_=replacement_bytes(data.get('data'))
+                return self.reply({'preview':'data:image/jpeg;base64,'+base64.b64encode(preview_jpeg(raw,(1600,1600))).decode('ascii')})
+            if action=='/api/search-source-details':
+                with LOCK:
+                    p,rs=setup(data.get('project'))
+                    record=item(rs,data['id'])
+                    draft=search_draft(p,record['artifact_id'])
+                    if not draft or draft['state']!='review' or data.get('revision')!=draft['revision']:
+                        raise ValueError('候选草稿已更新，请重新打开审核')
+                    candidate=search_candidates(draft,record).get(data['candidate'])
+                    url=data.get('url')
+                    if not candidate or url not in search_detail_links(record,candidate):
+                        raise ValueError('只能读取当前文物或候选图的参考页面')
+                client=image_search.PublicSources(config()['download'].get('allowed_hosts',[]))
+                try:
+                    values=client.details(url)
+                    return self.reply({'fields':{key:value for key,value in values.items()
+                                                 if key in IMAGE_META_FIELDS and key!='图片名称' and value}})
+                finally:
+                    client.close()
             with LOCK:
+                if action=='/api/search-enrich':
+                    p,rs=setup(data.get('project'))
+                    enrich_search_drafts(p,rs)
+                    return self.reply({'ok':True})
                 if action=='/api/search-start':
                     p,rs=setup(data.get('project'))
                     ids=data.get('ids')

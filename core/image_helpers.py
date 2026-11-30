@@ -53,7 +53,7 @@ IMAGE_META_SCHEMA = (
     {'key':'流传与入藏信息','label':'流传与入藏信息','multiline':True,'placeholder':'历次收藏、转让、捐赠或入藏经过'},
 )
 IMAGE_META_FIELDS = tuple(x['key'] for x in IMAGE_META_SCHEMA)
-OPTIONAL_META_FIELDS = ('许可','获取方式')
+OPTIONAL_META_FIELDS = ('许可','获取方式','原始图片标题','文物详情页')
 META_ALIASES = {k.casefold():k for k in (*IMAGE_META_FIELDS,*OPTIONAL_META_FIELDS)}
 META_ALIASES.update({'来源':'图片来源','source':'图片来源','url':'图片来源','馆藏':'馆藏信息','collection':'馆藏信息','版权':'许可','license':'许可','图注名称':'图片名称','title':'图片名称','caption':'说明','年代':'年代 / 制作时间','时期':'年代 / 制作时间','创作者':'制作者 / 创作者','制作者':'制作者 / 创作者','馆藏地点':'馆藏地点 / 地址','收藏地址':'馆藏地点 / 地址','出土地':'出土地 / 发现地','发现地':'出土地 / 发现地','出土时间':'出土 / 发现时间','发现时间':'出土 / 发现时间','考古背景':'发现 / 考古背景','入藏信息':'流传与入藏信息'})
 
