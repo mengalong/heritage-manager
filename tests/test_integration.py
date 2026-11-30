@@ -11,17 +11,20 @@ from docx.oxml.ns import qn
 import requests
 
 HERE=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(HERE))
+from core.image_helpers import IMAGE_META_FIELDS
 
 def pic(color,fmt='PNG'):
     b=io.BytesIO();Image.new('RGB',(120,80),color).save(b,fmt);return b.getvalue()
 
-def package_zip(manifest,files,extras=None):
+def package_zip(files):
     b=io.BytesIO()
     with zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z:
-        z.writestr('heritage-package.json',json.dumps(manifest,ensure_ascii=False))
         for name,raw in files.items():z.writestr(name,raw)
-        for name,raw in (extras or {}).items():z.writestr(name,raw)
     return base64.b64encode(b.getvalue()).decode()
+
+def metadata_json(**values):
+    return json.dumps({key:values.get(key,'') for key in IMAGE_META_FIELDS},ensure_ascii=False,indent=2).encode()
 
 def fixture(old):
     old.mkdir();doc=Document();doc.add_heading('测试手册（模拟数据）',0);doc.add_heading('01 测试文明',2)
@@ -79,6 +82,7 @@ def main():
             def items(**kw):return get('items',**kw).json()['items']
             def first():return items()[0]
             assert len(get('projects').json())==2 and len(first()['photos'])==1
+            fields=get('items').json()['image_fields'];assert [x['key'] for x in fields]==list(IMAGE_META_FIELDS) and '许可' not in [x['key'] for x in fields]
             assert len(items(project='ancient_china'))==1 and items(project='ancient_china')[0]['id']=='CN0001'
             aid='AM0001';f={'name':'test.png','data':base64.b64encode(pic('blue')).decode()}
             assert ss.post(url+'/api/upload',json={'project':'ancient_america','id':aid,'files':[f]}).status_code==403
@@ -93,28 +97,28 @@ def main():
             fallback=post('upload',id='AM0002',files=[{'name':'01.png','data':base64.b64encode(pic('orange')).decode()}]);assert fallback[0]['title']=='测试文物2'
             post('delete',id='AM0002',file=fallback[0]['name']);assert not items()[1]['photos']
             post('info',id='AM0002',info={'collection':'人工确认馆藏','urls':[],'met_ids':[]})
-            package_manifest={'schema_version':1,'artifact_id':'AM0002','artifact_name':'测试文物2','artifact':{'object_type':'陶碗','materials':'陶土','collection':'AI建议馆藏','findspot':'测试遗址','urls':['https://example.invalid/package'],'met_ids':[]},'images':[{'file':'images/01_遗址航拍图.png','title':'遗址航拍图','source':'测试资料包','description':'遗址整体环境。'},{'file':'images/02_陶碗.png','title':'陶碗正面','license':'测试专用'}]}
-            package_data=package_zip(package_manifest,{'images/01_遗址航拍图.png':pic('cyan'),'images/02_陶碗.png':pic('magenta')})
-            preview=post('package-preview',id='AM0002',data=package_data);assert preview['fields']['materials']=='陶土' and [x['title'] for x in preview['images']]==['遗址航拍图','陶碗正面']
-            imported=post('package-import',id='AM0002',data=package_data,overwrite=False);assert imported['new_images']==2 and imported['duplicates']==0
-            second=items()[1];assert second['info']['collection']=='人工确认馆藏' and second['info']['materials']=='陶土' and [x['meta']['图片名称'] for x in second['photos']]==['遗址航拍图','陶碗正面']
+            package_data=package_zip({'01_遗址航拍图.png':pic('cyan'),'01_遗址航拍图.json':metadata_json(**{'图片名称':'遗址航拍图','图片来源':'测试资料包','说明':'遗址整体环境。\n\n第二段说明保留。','文物类型':'遗址','出土地 / 发现地':'测试遗址'}),'02_陶碗.png':pic('magenta'),'02_陶碗.json':metadata_json(**{'图片名称':'陶碗正面','文物类型':'陶碗','材质':'陶土'})})
+            preview=post('package-preview',id='AM0002',data=package_data);assert [x['title'] for x in preview['images']]==['遗址航拍图','陶碗正面'] and preview['images'][0]['metadata_file']=='01_遗址航拍图.json'
+            imported=post('package-import',id='AM0002',data=package_data);assert imported['new_images']==2 and imported['duplicates']==0
+            second=items()[1];assert second['info']['collection']=='人工确认馆藏' and [x['meta']['图片名称'] for x in second['photos']]==['遗址航拍图','陶碗正面'] and second['photos'][0]['meta']['出土地 / 发现地']=='测试遗址' and second['photos'][0]['meta']['说明']=='遗址整体环境。\n\n第二段说明保留。' and second['photos'][1]['meta']['材质']=='陶土'
             for x in second['photos']:post('delete',id='AM0002',file=x['name'])
             assert not items()[1]['photos']
-            unsafe=package_zip(package_manifest,{'images/01_遗址航拍图.png':pic('cyan'),'images/02_陶碗.png':pic('magenta')},{'../越界.txt':b'bad'});post('package-preview',ok=False,id='AM0002',data=unsafe)
+            unsafe=package_zip({'01.png':pic('cyan'),'../01.json':metadata_json()});post('package-preview',ok=False,id='AM0002',data=unsafe)
+            incomplete=package_zip({'01.png':pic('cyan'),'01.json':json.dumps({'图片名称':'缺字段'},ensure_ascii=False).encode()});post('package-preview',ok=False,id='AM0002',data=incomplete)
             assert post('upload',id=aid,files=[f])[0]['new']==False
             assert 'error' in post('upload',id=aid,files=[{'name':'bad.jpg','data':base64.b64encode(b'not an image').decode()}])[0]
             assert len(first()['photos'])==2
             post('order',id=aid,file=fn,delta=-1);assert first()['photos'][0]['name']==fn
-            post('meta',id=aid,file=fn,meta={'图片名称':'局部细节图','图片来源':'核对测试','馆藏信息':'测试馆藏'});assert first()['photos'][0]['meta']['图片名称']=='局部细节图'
+            post('meta',id=aid,file=fn,meta={'图片名称':'局部细节图','图片来源':'核对测试','馆藏信息':'测试馆藏','说明':'局部纹饰细节。','文物类型':'陶器','制作者 / 创作者':'测试制作者','材质':'陶土','制作工艺':'手制、烧制','尺寸':'高 18 cm','保存状况':'基本完整','馆藏机构':'测试馆','馆藏地点 / 地址':'测试市测试路1号','馆藏编号':'TEST-001','出土地 / 发现地':'测试遗址一号探方','出土 / 发现时间':'1999年','发现 / 考古背景':'第三地层出土，由测试队发现。','流传与入藏信息':'2001年入藏测试馆。'});assert first()['photos'][0]['meta']['图片名称']=='局部细节图' and first()['photos'][0]['meta']['馆藏编号']=='TEST-001'
             assert get('photo',id=aid,file=fn,thumb='1').headers['Content-Type']=='image/jpeg'
             post('delete',id=aid,file=fn);assert len(first()['photos'])==1
             trash=get('trash',id=aid).json();assert trash;post('restore',id=aid,key=trash[0]['key'],file=fn);assert len(first()['photos'])==2
             # Replace original JPEG with PNG, retain stem/metadata, preserve original in trash.
             new=post('replace',id=aid,file='01.jpg',data=base64.b64encode(pic('green')).decode(),meta={'图片来源':'替换测试'})['name'];assert new=='01.png';assert len(first()['photos'])==2
             post('url',ok=False,id=aid,url='http://127.0.0.1:80/private',rights=True)
-            post('info',id=aid,info={'civilization':'测试新分类','period':'测试期','object_type':'陶器','creator':'测试制作者','materials':'陶土','techniques':'手制、烧制','dimensions':'高 18 cm','condition':'基本完整','collection':'测试馆','collection_location':'测试市测试路1号','accession_number':'TEST-001','findspot':'测试遗址一号探方','discovery_date':'1999年','discovery_context':'第三地层出土，由测试队发现。','provenance':'2001年入藏测试馆。','introduction':'这是一段用于生成手册的文物介绍。','urls':['https://example.invalid/test'],'met_ids':[],'notes':'TEST'})
-            saved=first()['info'];assert saved['introduction']=='这是一段用于生成手册的文物介绍。' and saved['findspot']=='测试遗址一号探方' and saved['accession_number']=='TEST-001'
-            artifact=json.loads(next((p/'manual_images').glob('AM0001_*')).joinpath('artifact.json').read_text());assert artifact['materials']=='陶土' and artifact['provenance']=='2001年入藏测试馆。'
+            post('info',id=aid,info={'civilization':'测试新分类','period':'测试期','collection':'测试馆','introduction':'这是一段用于生成手册的文物介绍。','urls':['https://example.invalid/test'],'met_ids':[],'notes':'TEST'})
+            saved=first()['info'];assert saved['introduction']=='这是一段用于生成手册的文物介绍。' and saved['collection']=='测试馆'
+            artifact=json.loads(next((p/'manual_images').glob('AM0001_*')).joinpath('artifact.json').read_text());assert artifact['collection']=='测试馆' and artifact['introduction']=='这是一段用于生成手册的文物介绍。'
             # Alternate Word source with intact bookmarks and re-numbered title.
             original=p/'documents/原始手册.docx';alt=p/'documents/另一个版本.docx';d=Document(original);h=next(x for x in d.paragraphs if x.style.name=='Heading 3');h.runs[0].text=h.runs[0].text.replace('01.1','88.1');d.save(alt)
             assert items(input='documents/另一个版本.docx')[0]['chapter']=='88.1';assert items()[0]['chapter']=='01.1'
@@ -123,7 +127,7 @@ def main():
             paragraphs=[x.text for x in gen.paragraphs];assert '这是一段用于生成手册的文物介绍。' in paragraphs and paragraphs.index('这是一段用于生成手册的文物介绍。')<paragraphs.index(caps[0])
             report=list(csv.DictReader((output/'网页测试_图片核对清单_v17.csv').open(encoding='utf-8-sig')));assert sum(x['状态']=='已嵌入' for x in report)==2
             assert zipfile.is_zipfile(output/'网页测试_文物图片及出处.zip');xlsx=output/'网页测试_文物资源索引.xlsx';html=(output/'网页测试_文物图鉴.html').read_text();assert xlsx.exists() and '出土地 / 发现地' in html and '测试遗址一号探方' in html
-            with zipfile.ZipFile(xlsx) as z:assert '文物档案' in z.read('xl/workbook.xml').decode() and '流传与入藏信息' in z.read('xl/sharedStrings.xml').decode()
+            with zipfile.ZipFile(xlsx) as z:assert '文物档案' in z.read('xl/workbook.xml').decode() and '图片档案' in z.read('xl/workbook.xml').decode() and '流传与入藏信息' in z.read('xl/sharedStrings.xml').decode()
             assert get('download',file='release/配图测试.docx').content==(output/'配图测试.docx').read_bytes();assert get('download',file='../manifest.json').status_code==400
             assert len(items(project='ancient_china')[0]['photos'])==0
             if args.browser:
@@ -133,8 +137,8 @@ def main():
                     if chromium:opts['executable_path']=chromium
                     browser=pw.chromium.launch(**opts);pg=browser.new_page(viewport={'width':1280,'height':900});errors=[];pg.on('pageerror',lambda e:errors.append(str(e)))
                     pg.goto(url);pg.get_by_role('heading',name='测试文物1',exact=True).wait_for(timeout=15000);pg.locator('#search').fill('测试文物2');pg.get_by_role('heading',name='测试文物2',exact=True).wait_for();pg.get_by_role('button',name='＋ 补充图片').click()
-                    pg.locator('#files').set_input_files({'name':'01_浏览器自动识别.png','mimeType':'image/png','buffer':pic('purple')});assert pg.locator('#photoTitle').input_value()=='浏览器自动识别';pg.locator('#source').fill('浏览器测试来源');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.wait_for_function("document.querySelector('article .status').textContent.includes('1 张')");pg.get_by_text('浏览器自动识别',exact=True).wait_for(timeout=10000)
-                    pg.get_by_role('button',name='编辑信息').click();pg.locator('#photoTitle').fill('保存后自动刷新名称');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.get_by_text('保存后自动刷新名称',exact=True).wait_for(timeout=10000);assert not errors,errors
+                    pg.locator('#files').set_input_files({'name':'01_浏览器自动识别.png','mimeType':'image/png','buffer':pic('purple')});assert pg.locator('[data-meta-key="图片名称"]').input_value()=='浏览器自动识别';pg.locator('[data-meta-key="图片来源"]').fill('浏览器测试来源');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.wait_for_function("document.querySelector('article .status').textContent.includes('1 张')");pg.get_by_text('浏览器自动识别',exact=True).wait_for(timeout=10000)
+                    pg.get_by_role('button',name='编辑信息').click();pg.locator('[data-meta-key="图片名称"]').fill('保存后自动刷新名称');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.get_by_text('保存后自动刷新名称',exact=True).wait_for(timeout=10000);pg.locator('figure img').click();pg.locator('#preview').wait_for(state='visible');pg.locator('#zoomIn').click();assert pg.locator('#zoomValue').text_content()=='125%';pg.get_by_text('浏览器测试来源',exact=True).wait_for();pg.locator('#closePreview').click();assert not errors,errors
                     pg.locator('#project').select_option('ancient_china');pg.locator('#search').fill('');pg.get_by_role('heading',name='测试中国文物',exact=True).wait_for();assert not errors,errors;browser.close()
             print('PASS: 旧项目安全复制、路径移动、跨项目隔离、上传、去重、排序、出处、回收恢复、跨格式替换、书签/版本选择、Word/Excel/HTML/ZIP构建、输出下载、访问校验'+('、浏览器交互' if args.browser else ''))
         finally:proc.terminate();proc.wait(timeout=15)
