@@ -12,7 +12,7 @@ from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from PIL import Image
 import requests
-from .image_helpers import sha, valid, metadata, read_csv, checked_image, after, norm_id, PUBLIC, EXTS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS
+from .image_helpers import sha, valid, metadata, read_csv, checked_image, after, norm_id, PUBLIC, EXTS, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS
 
 BASE=Path(__file__).resolve().parent
 MAN=BASE/'manifest.json'; ROOT=BASE/'manual_images'; OUT=BASE/'output'
@@ -290,8 +290,10 @@ def get_official(r,args,session):
     resp=session.get(url,headers={'Referer':page,'Accept':'image/*','User-Agent':'Mozilla/5.0'},timeout=45);resp.raise_for_status()
     # Preserve original image bytes and format.
     from io import BytesIO
-    with Image.open(BytesIO(resp.content)) as im:im.load();ext={'JPEG':'.jpg','PNG':'.png','WEBP':'.webp','TIFF':'.tiff','BMP':'.bmp','HEIF':'.heic','HEIC':'.heic'}.get(im.format,'.img')
-    if ext not in EXTS:raise ValueError('不支持的图片格式')
+    with Image.open(BytesIO(resp.content)) as im:
+        im.load()
+        ext=IMAGE_FORMAT_EXTENSIONS.get(im.format)
+    if not ext:raise ValueError('不支持的图片格式')
     with tempfile.TemporaryDirectory() as t:
         p=Path(t)/('official'+ext);p.write_bytes(resp.content)
         return copy_image(p,folder(r,True),{'图片来源':url,'馆藏信息':info,'许可':lic,'获取方式':'官方图片','说明':r.get('verification_note','')})[0]

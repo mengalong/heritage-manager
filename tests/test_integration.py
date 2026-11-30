@@ -17,6 +17,12 @@ from core.image_helpers import IMAGE_META_FIELDS
 def pic(color,fmt='PNG'):
     b=io.BytesIO();Image.new('RGB',(120,80),color).save(b,fmt);return b.getvalue()
 
+def mpo_picture():
+    buf=io.BytesIO()
+    image=Image.new('RGB',(120,80),'purple')
+    image.save(buf,format='MPO',save_all=True,append_images=[Image.new('RGB',image.size,'yellow')])
+    return buf.getvalue()
+
 def package_zip(files):
     b=io.BytesIO()
     with zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z:
@@ -105,6 +111,19 @@ def main():
             assert not items()[1]['photos']
             unsafe=package_zip({'01.png':pic('cyan'),'../01.json':metadata_json()});post('package-preview',ok=False,id='AM0002',data=unsafe)
             incomplete=package_zip({'01.png':pic('cyan'),'01.json':json.dumps({'图片名称':'缺字段'},ensure_ascii=False).encode()});post('package-preview',ok=False,id='AM0002',data=incomplete)
+            mpo=mpo_picture()
+            with Image.open(io.BytesIO(mpo)) as im:
+                assert im.format=='MPO' and im.n_frames==2
+            mpo_package=package_zip({'03_多图照片.jpg':mpo,'03_多图照片.json':metadata_json(**{'图片名称':'多图照片'})})
+            assert post('package-preview',id='AM0002',data=mpo_package)['images'][0]['title']=='多图照片'
+            assert post('package-import',id='AM0002',data=mpo_package)['new_images']==1
+            mpo_file=items()[1]['photos'][0]['name']
+            assert get('photo',id='AM0002',file=mpo_file).content==mpo
+            assert get('photo',id='AM0002',file=mpo_file,thumb='1').headers['Content-Type']=='image/jpeg'
+            post('delete',id='AM0002',file=mpo_file)
+            unsupported=package_zip({'04_不支持.jpg':pic('red','GIF'),'04_不支持.json':metadata_json()})
+            error=post('package-preview',ok=False,id='AM0002',data=unsupported)['error']
+            assert '04_不支持.jpg' in error and 'GIF' in error, error
             assert post('upload',id=aid,files=[f])[0]['new']==False
             assert 'error' in post('upload',id=aid,files=[{'name':'bad.jpg','data':base64.b64encode(b'not an image').decode()}])[0]
             assert len(first()['photos'])==2

@@ -26,7 +26,11 @@ from docx.text.paragraph import Paragraph
 
 BASE = Path(__file__).resolve().parent
 PUBLIC = 'The Met Open Access / Public Domain'
-EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp', '.heic', '.heif'}
+IMAGE_FORMAT_EXTENSIONS = {
+    'JPEG': '.jpg', 'MPO': '.jpg', 'PNG': '.png', 'WEBP': '.webp',
+    'TIFF': '.tif', 'BMP': '.bmp', 'HEIF': '.heic', 'HEIC': '.heic',
+}
+EXTS = set(IMAGE_FORMAT_EXTENSIONS.values()) | {'.jpeg', '.mpo', '.tiff', '.heif'}
 IMAGE_META_SCHEMA = (
     {'key':'图片名称','label':'图片名称（用于 Word 图注）','multiline':False,'placeholder':'如西墙壁画、人物局部'},
     {'key':'图片来源','label':'图片来源','multiline':False,'placeholder':'原始网址、出版物或拍摄者'},

@@ -8,7 +8,7 @@ from PIL import Image, ImageOps
 from docx import Document
 from core import engine as E
 from core.projects import APP, config, project, projects, create, project_lock
-from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_META_SCHEMA, IMAGE_META_FIELDS
+from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS
 
 LOCK=threading.RLock(); TOKEN=secrets.token_urlsafe(32); JOBS={}
 LIMIT=300*1024*1024
@@ -114,7 +114,11 @@ def parse_package(raw,r):
             if missing:raise ValueError(meta_info.filename+' 缺少字段：'+'、'.join(missing))
             if unknown:raise ValueError(meta_info.filename+' 包含未知字段：'+'、'.join(unknown))
             if any(not isinstance(meta[k],str) for k in IMAGE_META_FIELDS):raise ValueError(meta_info.filename+' 的字段值必须全部是文本')
-            image=z.read(image_info);ext=validate_bytes(image,PACKAGE_IMAGE_LIMIT)
+            image=z.read(image_info)
+            try:
+                ext=validate_bytes(image,PACKAGE_IMAGE_LIMIT)
+            except (ValueError, OSError, Image.DecompressionBombError) as exc:
+                raise ValueError(f'{image_info.filename}：{exc}') from exc
             meta=meta_from(meta)
             meta['图片名称']=meta['图片名称'] or inferred_image_name(image_info.filename,r['name']);meta['获取方式']='图片资料包导入'
             parsed.append({'file':image_info.filename,'metadata_file':meta_info.filename,'bytes':image,'size':len(image),'format':ext.lstrip('.').upper(),'ext':ext,'meta':meta})
@@ -138,10 +142,11 @@ def validate_bytes(raw,max_bytes=20*1024*1024):
     require_heif(raw)
     with Image.open(io.BytesIO(raw)) as im:
         if im.width*im.height>50_000_000:raise ValueError('图片像素过大')
-        fmt=im.format;im.verify()
+        fmt=im.format
+        ext=IMAGE_FORMAT_EXTENSIONS.get(fmt)
+        if not ext:raise ValueError(f'不支持的图片格式（{fmt or "未知"}）')
+        im.verify()
     with Image.open(io.BytesIO(raw)) as im:im.load()
-    ext={'JPEG':'.jpg','PNG':'.png','WEBP':'.webp','TIFF':'.tiff','BMP':'.bmp','HEIF':'.heic','HEIC':'.heic'}.get(fmt)
-    if not ext:raise ValueError('不支持的图片格式')
     return ext
 
 def append_photo(r,raw,m,*,validated_ext=None):
@@ -263,7 +268,8 @@ class Handler(BaseHTTPRequestHandler):
                         with Image.open(f) as im:
                             im=ImageOps.exif_transpose(im);im.thumbnail((500,380) if q.get('thumb',['0'])[0]=='1' else (1800,1800));buf=io.BytesIO();im.convert('RGB').save(buf,'JPEG',quality=86)
                         return self.reply(buf.getvalue(),ctype='image/jpeg')
-                    return self.reply(f.read_bytes(),ctype=mimetypes.guess_type(f.name)[0] or 'application/octet-stream')
+                    ctype='image/jpeg' if f.suffix.lower()=='.mpo' else mimetypes.guess_type(f.name)[0]
+                    return self.reply(f.read_bytes(),ctype=ctype or 'application/octet-stream')
                 if u.path=='/api/trash':
                     aid=q.get('id',[''])[0];item(rs,aid);d=p['paths']['trash']/aid
                     return self.reply([{'key':t.name,'files':[f.name for f in E.images(t)]} for t in sorted(d.iterdir()) if t.is_dir() and not t.is_symlink()] if d.is_dir() and not d.is_symlink() else [])
