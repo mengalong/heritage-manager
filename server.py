@@ -7,10 +7,12 @@ from urllib.parse import urlsplit, parse_qs, quote
 from PIL import Image, ImageOps
 from docx import Document
 from core import engine as E
+from core import image_search
 from core.projects import APP, config, project, projects, create, project_lock
 from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS
 
 LOCK=threading.RLock(); TOKEN=secrets.token_urlsafe(32); JOBS={}
+SEARCH_JOBS={}
 LIMIT=300*1024*1024
 PACKAGE_LIMIT=200*1024*1024
 PACKAGE_UNPACKED_LIMIT=1024*1024*1024
@@ -124,13 +126,16 @@ def parse_package(raw,r):
             parsed.append({'file':image_info.filename,'metadata_file':meta_info.filename,'bytes':image,'size':len(image),'format':ext.lstrip('.').upper(),'ext':ext,'meta':meta})
         return {'images':parsed}
 
-def package_thumbnail(raw):
+def preview_jpeg(raw,size,quality=78):
     with Image.open(io.BytesIO(raw)) as image:
-        image.thumbnail((320,240))
+        image.thumbnail(size)
         thumbnail=ImageOps.exif_transpose(image).convert('RGB')
         with io.BytesIO() as buf:
-            thumbnail.save(buf,'JPEG',quality=78)
-            return 'data:image/jpeg;base64,'+base64.b64encode(buf.getvalue()).decode('ascii')
+            thumbnail.save(buf,'JPEG',quality=quality)
+            return buf.getvalue()
+
+def package_thumbnail(raw):
+    return 'data:image/jpeg;base64,'+base64.b64encode(preview_jpeg(raw,(320,240))).decode('ascii')
 
 def package_summary(pkg,d):
     existing={sha(p.read_bytes()) for p in E.images(d)}
@@ -185,6 +190,172 @@ def append_photo(r,raw,m,*,validated_ext=None):
 
 def current_order(d):return [f.name for f in E.images(d)]
 def save_order(d,names):E.save(d/'.image_order.json',names)
+
+def import_image_rows(record,directory,images):
+    previous_order=current_order(directory)
+    created=[]
+    try:
+        for image in images:
+            file,new=append_photo(record,image['bytes'],image['meta'],validated_ext=image['ext'])
+            if new:
+                created.append(file)
+        if created:
+            save_order(directory,previous_order+[file.name for file in created])
+    except Exception:
+        for file in created:
+            file.unlink(missing_ok=True)
+            file.with_suffix('.json').unlink(missing_ok=True)
+        raise
+    return {'ok':True,'new_images':len(created),'duplicates':len(images)-len(created)}
+
+def search_directory(project,aid):
+    root=project['paths']['cache']/'image_search'
+    directory=root/component(aid)
+    if root.is_symlink() or directory.is_symlink():
+        raise ValueError('搜图草稿目录不能是符号链接')
+    return directory
+
+def search_draft(project,aid):
+    path=search_directory(project,aid)/'draft.json'
+    if path.is_symlink():
+        raise ValueError('搜图草稿不能是符号链接')
+    return E.load(path) if path.is_file() else None
+
+def search_candidate_file(directory,candidate_id):
+    if not isinstance(candidate_id,str) or not re.fullmatch(r'[0-9a-f]{64}',candidate_id):
+        raise ValueError('无效的候选图片编号')
+    path=directory/(candidate_id+'.image')
+    if path.is_symlink():
+        raise ValueError('候选图片不能是符号链接')
+    return path
+
+def save_search_draft(project,aid,state,pictures,warnings):
+    directory=search_directory(project,aid)
+    previous=search_draft(project,aid)
+    if not pictures and previous and previous['state']=='review' and state!='skipped':
+        previous['warnings']=['本次重试没有新候选，保留上次待审核结果。',*warnings]
+        E.save(directory/'draft.json',previous)
+        return 'review'
+    candidates=[]
+    for picture in pictures:
+        path=search_candidate_file(directory,picture['id'])
+        path.parent.mkdir(parents=True,exist_ok=True)
+        if not path.exists():
+            with path.open('xb') as out:
+                out.write(picture['raw'])
+        candidates.append({key:value for key,value in picture.items() if key!='raw'})
+    draft={'revision':secrets.token_hex(8),'state':state,'candidates':candidates,'warnings':warnings}
+    E.save(directory/'draft.json',draft)
+    retained={x['id'] for x in candidates}
+    for candidate in (previous or {}).get('candidates',[]):
+        if candidate['id'] not in retained:
+            search_candidate_file(directory,candidate['id']).unlink(missing_ok=True)
+    return state
+
+def start_image_search(project,records,limit,keyword):
+    previous=SEARCH_JOBS.get(project['root'])
+    if previous and previous['running']:
+        raise ValueError('当前项目已有搜图任务运行中')
+    job={'running':True,'items':{r['artifact_id']:'queued' for r in records},'error':''}
+    SEARCH_JOBS[project['root']]=job
+    extra_hosts=config()['download'].get('allowed_hosts',[])
+    def worker():
+        client=None
+        try:
+            client=image_search.PublicSources(extra_hosts)
+            for record in records:
+                aid=record['artifact_id']
+                with LOCK:
+                    job['items'][aid]='searching'
+                try:
+                    photos,warnings=image_search.discover(record,limit,client,validate_bytes,keyword)
+                    state='review' if photos else 'failed' if warnings else 'missing'
+                except Exception as exc:
+                    photos,warnings,state=[],[str(exc)],'failed'
+                with LOCK:
+                    try:
+                        job['items'][aid]=save_search_draft(project,aid,state,photos,warnings)
+                    except Exception as exc:
+                        job['items'][aid]='failed'
+                        job['error']=f'{aid} 草稿保存失败：{exc}'
+        except Exception as exc:
+            with LOCK:
+                job['error']=str(exc)
+                for aid,state in job['items'].items():
+                    if state in ('queued','searching'):
+                        job['items'][aid]='failed'
+        finally:
+            if client:
+                client.close()
+            with LOCK:
+                job['running']=False
+    threading.Thread(target=worker,daemon=True).start()
+
+def image_search_queue(project,records):
+    job=SEARCH_JOBS.get(project['root'],{'running':False,'items':{},'error':''})
+    rows=[]
+    for record in records:
+        aid=record['artifact_id']
+        draft=search_draft(project,aid)
+        current=job['items'].get(aid)
+        if current not in ('queued','searching'):
+            current=(draft or {}).get('state') or current
+        if current:
+            rows.append({
+                'id':aid,'name':record['name'],'state':current,
+                'count':len(draft['candidates']) if draft else 0,
+                'warnings':draft['warnings'] if draft else [],
+            })
+    done=sum(status not in ('queued','searching') for status in job['items'].values())
+    return {'running':job['running'],'done':done,'total':len(job['items']),'rows':rows,'error':job['error']}
+
+def review_search_draft(project,record,data):
+    aid=record['artifact_id']
+    job=SEARCH_JOBS.get(project['root'])
+    if job and job['items'].get(aid) in ('queued','searching'):
+        raise ValueError('该文物正在搜图，请稍后审核')
+    draft=search_draft(project,aid)
+    if not draft or draft['state']!='review' or data.get('revision')!=draft['revision']:
+        raise ValueError('候选草稿已更新，请重新打开审核')
+    action=data.get('action')
+    if action=='skip':
+        save_search_draft(project,aid,'skipped',[],[])
+        return {'ok':True}
+    if action!='accept':
+        raise ValueError('未知的审核操作')
+    directory=search_directory(project,aid)
+    candidates={candidate['id']:candidate for candidate in draft['candidates']}
+    selected=data.get('selected')
+    if not isinstance(selected,list) or not selected or len(selected)>len(candidates):
+        raise ValueError('请选择至少一张候选图片')
+    images=[]
+    seen=set()
+    for edit in selected:
+        cid=edit.get('id') if isinstance(edit,dict) else None
+        if not isinstance(cid,str) or cid not in candidates or cid in seen:
+            raise ValueError('选择中有未知或重复的候选图片')
+        seen.add(cid)
+        candidate=candidates[cid]
+        title=edit.get('title',candidate['meta'].get('图片名称',''))
+        description=edit.get('description',candidate['meta'].get('说明',''))
+        if not isinstance(title,str) or not isinstance(description,str):
+            raise ValueError('图片名称和说明必须是文字')
+        raw=search_candidate_file(directory,cid).read_bytes()
+        if sha(raw)!=cid:
+            raise ValueError('候选图片已变更，请重新搜图')
+        meta=meta_from({**candidate['meta'],'图片名称':title.strip() or record['name'],'说明':description})
+        meta['获取方式']='批量搜图审核'
+        if candidate['meta'].get('许可'):
+            meta['许可']=candidate['meta']['许可']
+        images.append({'bytes':raw,'ext':candidate['ext'],'meta':meta})
+    result=import_image_rows(record,E.folder(record),images)
+    E.save(directory/'draft.json',{
+        'revision':secrets.token_hex(8),'state':'imported',
+        'candidates':[],'warnings':[],
+    })
+    for cid in candidates:
+        search_candidate_file(directory,cid).unlink(missing_ok=True)
+    return result
 
 def trash_photo(f,root,aid):
     base=root/aid
@@ -279,11 +450,34 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.guard();u=urlsplit(self.path);q=parse_qs(u.query);pid=q.get('project',[None])[0]
             if u.path=='/':return self.reply((APP/'web/index.html').read_text(encoding='utf-8').replace('__TOKEN__',TOKEN),ctype='text/html; charset=utf-8')
+            if u.path=='/static/image-search.js':
+                return self.reply((APP/'web/image-search.js').read_bytes(),ctype='text/javascript; charset=utf-8')
             if u.path=='/api/projects':return self.reply([{'id':x['id'],'name':x['name']} for x in projects()])
             if u.path=='/api/job':
                 with LOCK:return self.reply(JOBS.get(q.get('id',[''])[0],{'state':'unknown','log':[]}))
             with LOCK:
                 p,rs=setup(pid)
+                if u.path=='/api/search-queue':
+                    return self.reply(image_search_queue(p,rs))
+                if u.path in ('/api/search-draft','/api/search-photo'):
+                    aid=item(rs,q.get('id',[''])[0])['artifact_id']
+                    draft=search_draft(p,aid)
+                    if not draft or draft['state']!='review':
+                        raise ValueError('没有可审核的候选图片')
+                    directory=search_directory(p,aid)
+                    if u.path=='/api/search-photo':
+                        cid=q.get('file',[''])[0]
+                        if (q.get('revision',[''])[0]!=draft['revision']
+                                or not any(candidate['id']==cid for candidate in draft['candidates'])):
+                            raise ValueError('候选图片已变更，请重新打开审核')
+                        raw=search_candidate_file(directory,cid).read_bytes()
+                        return self.reply(preview_jpeg(raw,(1800,1800),quality=88),ctype='image/jpeg')
+                    return self.reply({
+                        **draft,'candidates':[
+                            {**candidate,'thumbnail':package_thumbnail(search_candidate_file(directory,candidate['id']).read_bytes())}
+                            for candidate in draft['candidates']
+                        ],
+                    })
                 if u.path=='/api/items':
                     f,doc=input_doc(p,q.get('input',[None])[0]);rows,extras,unknown=E.assess(doc,rs)
                     data=[]
@@ -317,9 +511,31 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':raise ValueError('仅接受JSON请求')
             data=json.loads(self.rfile.read(n));action=urlsplit(self.path).path
             with LOCK:
+                if action=='/api/search-start':
+                    p,rs=setup(data.get('project'))
+                    ids=data.get('ids')
+                    limit=data.get('limit',5)
+                    keyword=data.get('keyword','')
+                    if (not isinstance(ids,list) or not 1<=len(ids)<=100
+                            or not all(isinstance(aid,str) for aid in ids) or len(set(ids))!=len(ids)):
+                        raise ValueError('请选择 1 至 100 个不同的缺图文物')
+                    if type(limit) is not int or not 1<=limit<=10:
+                        raise ValueError('每件候选数须为 1 至 10 的整数')
+                    if not isinstance(keyword,str) or len(keyword)>160 or (keyword.strip() and len(ids)!=1):
+                        raise ValueError('自定义检索词仅用于单件重搜，最多 160 字')
+                    _,doc=input_doc(p,data.get('input'))
+                    available={row['aid']:row['r'] for row in E.assess(doc,rs)[0]
+                               if row['status']=='正常' and not row['pics']}
+                    if any(aid not in available for aid in ids):
+                        raise ValueError('只能对当前原稿中关联正常的缺图文物搜图，请刷新列表')
+                    start_image_search(p,[available[aid] for aid in ids],limit,keyword.strip())
+                    return self.reply({'ok':True})
                 if busy():raise ValueError('构建运行中，请完成后再修改图片')
                 if action=='/api/create':return self.reply({'root':str(create(data['id'],data['name'],data.get('prefix','AR')))})
                 p,rs=setup(data.get('project'))
+                if action=='/api/search-review':
+                    with project_lock(p['root']):
+                        return self.reply(review_search_draft(p,item(E.load(E.MAN),data['id']),data))
                 if action in ('/api/build','/api/register','/api/repair','/api/check'):
                     f,_=input_doc(p,data.get('input'));extra=['-i',str(f)]
                     if action=='/api/build':
@@ -355,19 +571,7 @@ class Handler(BaseHTTPRequestHandler):
                         images=pkg['images']
                         if 'files' in data:
                             images=selected_package_images(images,data['files'])
-                        previous_order=current_order(d)
-                        created=[]
-                        try:
-                            for image in images:
-                                file,new=append_photo(r,image['bytes'],image['meta'],validated_ext=image['ext'])
-                                if new:
-                                    created.append(file)
-                            if created:
-                                save_order(d,previous_order+[file.name for file in created])
-                        except Exception:
-                            for file in created:file.unlink(missing_ok=True);file.with_suffix('.json').unlink(missing_ok=True);file.with_suffix('.txt').unlink(missing_ok=True)
-                            raise
-                        return self.reply({'ok':True,'new_images':len(created),'duplicates':len(images)-len(created)})
+                        return self.reply(import_image_rows(r,d,images))
                     if action=='/api/open-dir':
                         if sys.platform=='darwin':subprocess.Popen(['open',str(d)])
                         else:raise ValueError('本功能仅在Mac上自动打开Finder；请复制目录路径')

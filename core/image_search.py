@@ -127,12 +127,14 @@ class PublicSources:
                     url = urljoin(url, response.headers['Location'])
                     continue
                 response.raise_for_status()
+                kind = response.headers.get('Content-Type','')
+                byte_limit = IMAGE_LIMIT if 'image/*' in accept and kind.casefold().startswith('image/') else limit
                 content = bytearray()
                 for chunk in response.iter_content(65536):
                     content.extend(chunk)
-                    if len(content) > limit or time.monotonic() > deadline:
+                    if len(content) > byte_limit or time.monotonic() > deadline:
                         raise ValueError('响应过大或下载超时')
-                return url, response.headers.get('Content-Type', ''), bytes(content)
+                return url, kind, bytes(content)
         raise ValueError('来源跳转次数过多')
 
     def json(self, url):
@@ -293,21 +295,14 @@ def discover(record, limit, client, validate, keyword=''):
         add([Candidate(stored_url,source,'已登记的官方图片','原档案已登记该图片地址。',{
             '许可':record.get('license',''),'馆藏机构':record.get('collection',''),
         })])
+    pages = []
     for url in references:
-        if len(pictures) >= limit:
-            break
         parsed = urlsplit(url)
         met_id = MET_OBJECT.match(parsed.path) if parsed.hostname == 'www.metmuseum.org' else None
         if met_id:
             object_ids.append(int(met_id[1]))
-            continue
-        try:
-            candidates,title = client.reference(url)
-            if title:
-                titles.append(title)
-            add(candidates,quota=min(2,max(1,limit//2)))
-        except failures as error:
-            warnings.append(f'{parsed.hostname or "参考链接"}：{error}')
+        else:
+            pages.append((url,parsed.hostname))
     for object_id in list(dict.fromkeys(object_ids))[:3]:
         if len(pictures) >= limit:
             break
@@ -315,6 +310,16 @@ def discover(record, limit, client, validate, keyword=''):
             add(client.met(int(object_id)))
         except failures as error:
             warnings.append(f'Met 馆藏接口：{error}')
+    for url,host in pages:
+        if len(pictures) >= limit:
+            break
+        try:
+            candidates,title = client.reference(url)
+            if title:
+                titles.append(title)
+            add(candidates,quota=min(2,max(1,limit//2)))
+        except failures as error:
+            warnings.append(f'{host or "参考链接"}：{error}')
     terms = [] if keyword else search_terms(record['name'],titles)
     for term in terms:
         if len(pictures) >= limit:

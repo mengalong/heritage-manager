@@ -13,6 +13,7 @@ import requests
 HERE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
 from core.image_helpers import IMAGE_META_FIELDS
+from core.image_search import Candidate, REFERENCE_HOSTS, MEDIA_HOSTS, PublicSources, checked_url
 
 def pic(color,fmt='PNG'):
     b=io.BytesIO();Image.new('RGB',(120,80),color).save(b,fmt);return b.getvalue()
@@ -22,6 +23,63 @@ def mpo_picture():
     image=Image.new('RGB',(120,80),'purple')
     image.save(buf,format='MPO',save_all=True,append_images=[Image.new('RGB',image.size,'yellow')])
     return buf.getvalue()
+
+class FixtureSearchSources:
+    reference_hosts=media_hosts=REFERENCE_HOSTS|MEDIA_HOSTS
+
+    def __init__(self, extra_hosts=()):
+        pass
+
+    def close(self):
+        pass
+
+    def reference(self, url):
+        checked_url(url,self.reference_hosts)
+        return [],''
+
+    def met(self, object_id):
+        return []
+
+    def commons(self, term, limit):
+        if term not in ('测试文物2','备用检索名'):
+            return []
+        return [
+            Candidate('https://upload.wikimedia.org/'+color,'https://commons.wikimedia.org/wiki/File:'+color,
+                      '模拟开放来源','请核对归属',{'图片名称':color,'说明':'来源图注','许可':'CC BY 4.0'})
+            for color in ('cyan','purple','orange')
+        ]
+
+    def image(self, url):
+        return pic(url.rsplit('/',1)[-1])
+
+def verify_search_providers():
+    client=PublicSources()
+    try:
+        client.fetch=lambda url,*args: (
+            url,'text/html; charset=UTF-8',b'<title>Maiz - Museo Larco</title>'
+            b'<meta property="og:image" content="/object.webp"><meta property="og:description" content="Cultural object">'
+            b'<main><img src="/angle.jpg" alt="Left view"><img src="/logo.png" alt="logo"></main>')
+        pictures,title=client.reference('https://coleccion.museolarco.org/detail/7')
+        assert title=='Maiz' and len(pictures)==2 and pictures[0].meta['说明']=='Cultural object'
+        assert pictures[1].image_url=='https://coleccion.museolarco.org/angle.jpg'
+        client.json=lambda url: {'query':{'pages':[{
+            'title':'File:Artifact.jpg','index':1,
+            'imageinfo':[{'url':'https://upload.wikimedia.org/artifact.jpg','mime':'image/jpeg',
+                          'descriptionurl':'https://commons.wikimedia.org/wiki/File:Artifact.jpg',
+                          'extmetadata':{'ImageDescription':{'value':'<p>Front view</p>'},
+                                         'LicenseShortName':{'value':'CC BY 4.0'}}}],
+        }]}}
+        candidate,=client.commons('测试',3)
+        assert candidate.meta['图片名称']=='Artifact' and candidate.meta['说明']=='Front view'
+        assert candidate.meta['许可']=='CC BY 4.0' and candidate.source_url.endswith('/wiki/File:Artifact.jpg')
+        try:
+            checked_url('https://commons.wikimedia.org@127.0.0.1/test',client.media_hosts)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('不应允许伪装成可信域名的本机 URL')
+    finally:
+        client.close()
 
 def package_zip(files):
     b=io.BytesIO()
@@ -50,8 +108,9 @@ def fixture(old):
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--legacy-fixture',type=Path);ap.add_argument('--browser',action='store_true',help='额外测试真实浏览器；需要 playwright 与 Chromium');args=ap.parse_args()
+    verify_search_providers()
     with tempfile.TemporaryDirectory(prefix='heritage-test-') as td:
-        td=Path(td);app=td/'应用程序 with spaces';shutil.copytree(HERE,app,ignore=shutil.ignore_patterns('__pycache__','projects','.git'))
+        td=Path(td);app=td/'应用程序 with spaces';shutil.copytree(HERE,app,ignore=shutil.ignore_patterns('__pycache__','projects','deliverables','.git'))
         old=td/'旧项目';src_doc=fixture(old);before={p.relative_to(old):p.read_bytes() for p in old.rglob('*') if p.is_file()}
         def run(script,*params,ok=True):
             r=subprocess.run([sys.executable,str(app/script),*map(str,params)],cwd=td,text=True,capture_output=True,timeout=120)
@@ -69,7 +128,8 @@ def main():
         moved=td/'移动后的通用目录';app.rename(moved);app=moved;p=app/'projects/ancient_america';cn=app/'projects/ancient_china'
         assert '正常 3 / 3' in run('build.py','--project','ancient_america','--check');assert '正常 3 / 3' in run('build.py','--project-dir',p,'--check')
         # Original migrated project data is retained and all IDs stay unchanged.
-        proc=subprocess.Popen([sys.executable,str(app/'server.py'),'--port','0','--no-browser'],cwd=td,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+        server_stub='import sys,runpy; import server; server.image_search.PublicSources=runpy.run_path(sys.argv.pop(1))["FixtureSearchSources"]; server.main()'
+        proc=subprocess.Popen([sys.executable,'-c',server_stub,str(app/'tests/test_integration.py'),'--port','0','--no-browser'],cwd=app,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
         try:
             url=proc.stdout.readline().strip();assert url.startswith('http://127.0.0.1:'),url
             ss=requests.Session();ss.trust_env=False
@@ -77,8 +137,8 @@ def main():
             token=re.search(r"token='([^']+)'",page.text)[1];headers={'X-Heritage-Token':token,'Origin':url}
             def get(action,**params):
                 return ss.get(url+'/api/'+action,params={'project':'ancient_america',**params},timeout=30)
-            def post(action,ok=True,**data):
-                r=ss.post(url+'/api/'+action,json={'project':'ancient_america',**data},headers=headers,timeout=30);assert (r.status_code==200)==ok, r.text;return r.json()
+            def post(route,ok=True,**data):
+                r=ss.post(url+'/api/'+route,json={'project':'ancient_america',**data},headers=headers,timeout=30);assert (r.status_code==200)==ok, r.text;return r.json()
             def wait(j):
                 for _ in range(240):
                     r=get('job',id=j).json()
@@ -177,6 +237,41 @@ def main():
             with zipfile.ZipFile(xlsx) as z:assert '文物档案' in z.read('xl/workbook.xml').decode() and '图片档案' in z.read('xl/workbook.xml').decode() and '流传与入藏信息' in z.read('xl/sharedStrings.xml').decode()
             assert get('download',file='release/配图测试.docx').content==(output/'配图测试.docx').read_bytes();assert get('download',file='../manifest.json').status_code==400
             assert len(items(project='ancient_china')[0]['photos'])==0
+            assert 'text/javascript' in ss.get(url+'/static/image-search.js',timeout=10).headers['Content-Type']
+            assert ss.post(url+'/api/search-start',json={'ids':['AM0002']},timeout=10).status_code==403
+            post('search-start',ok=False,ids=['AM0001'])
+            post('search-start',ok=False,ids=['AM0002'],limit=11)
+            def wait_search():
+                for _ in range(80):
+                    queue=get('search-queue').json()
+                    if not queue['running']:
+                        return {row['id']:row for row in queue['rows']}
+                    time.sleep(.05)
+                raise AssertionError('搜图任务超时')
+            post('search-start',ids=['AM0002','AM0003'],limit=3)
+            queue=wait_search()
+            assert queue['AM0002']['state']=='review' and queue['AM0002']['count']==3
+            assert queue['AM0003']['state']=='missing' and not items()[1]['photos']
+            assert not get('search-queue',project='ancient_china').json()['rows']
+            draft=get('search-draft',id='AM0002').json()
+            one,two,three=draft['candidates']
+            assert three['thumbnail'].startswith('data:image/jpeg;base64,')
+            assert get('search-photo',id='AM0002',revision=draft['revision'],file=two['id']).headers['Content-Type']=='image/jpeg'
+            post('search-review',ok=False,id='AM0002',revision='stale',action='accept',selected=[{'id':two['id']}])
+            saved=post('search-review',id='AM0002',revision=draft['revision'],action='accept',selected=[
+                {'id':three['id'],'title':'经人工审核的第三张','description':'人工修改第一段。\n\n第二段。'},{'id':one['id']},
+            ])
+            assert saved['new_images']==2 and wait_search()['AM0002']['state']=='imported'
+            approved=items()[1]['photos']
+            assert [photo['meta']['图片名称'] for photo in approved]==['经人工审核的第三张','cyan']
+            assert approved[0]['meta']['说明']=='人工修改第一段。\n\n第二段。' and approved[0]['meta']['许可']=='CC BY 4.0'
+            assert approved[0]['meta']['图片来源'].endswith('/wiki/File:orange')
+            for photo in approved:post('delete',id='AM0002',file=photo['name'])
+            post('search-start',ids=['AM0003'],limit=1,keyword='备用检索名')
+            assert wait_search()['AM0003']['count']==1
+            draft=get('search-draft',id='AM0003').json()
+            post('search-review',id='AM0003',action='skip',revision=draft['revision'])
+            assert wait_search()['AM0003']['state']=='skipped' and not items()[2]['photos']
             if args.browser:
                 from playwright.sync_api import sync_playwright
                 with sync_playwright() as pw:
@@ -187,7 +282,7 @@ def main():
                     pg.locator('#files').set_input_files({'name':'01_浏览器自动识别.png','mimeType':'image/png','buffer':pic('purple')});assert pg.locator('[data-meta-key="图片名称"]').input_value()=='浏览器自动识别';pg.locator('[data-meta-key="图片来源"]').fill('浏览器测试来源');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.wait_for_function("document.querySelector('article .status').textContent.includes('1 张')");pg.get_by_text('浏览器自动识别',exact=True).wait_for(timeout=10000)
                     pg.get_by_role('button',name='编辑信息').click();pg.locator('[data-meta-key="图片名称"]').fill('保存后自动刷新名称');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.get_by_text('保存后自动刷新名称',exact=True).wait_for(timeout=10000);pg.locator('figure img').click();pg.locator('#preview').wait_for(state='visible');pg.locator('#zoomIn').click();assert pg.locator('#zoomValue').text_content()=='125%';pg.get_by_text('浏览器测试来源',exact=True).wait_for();pg.locator('#closePreview').click();assert not errors,errors
                     pg.locator('#project').select_option('ancient_china');pg.locator('#search').fill('');pg.get_by_role('heading',name='测试中国文物',exact=True).wait_for();assert not errors,errors;browser.close()
-            print('PASS: 旧项目安全复制、路径移动、跨项目隔离、上传、去重、排序、出处、回收恢复、跨格式替换、书签/版本选择、Word/Excel/HTML/ZIP构建、输出下载、访问校验'+('、浏览器交互' if args.browser else ''))
+            print('PASS: 旧项目安全复制、路径移动、跨项目隔离、上传、去重、排序、出处、回收恢复、跨格式替换、书签/版本选择、Word/Excel/HTML/ZIP构建、输出下载、访问校验、批量搜图候选审核'+('、浏览器交互' if args.browser else ''))
         finally:proc.terminate();proc.wait(timeout=15)
         if args.legacy_fixture:
             legacy=args.legacy_fixture.resolve();new=td/'真实底表测试副本';run('migrate_project.py','--source',legacy,'--target',new)
