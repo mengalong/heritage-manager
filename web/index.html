@@ -21,6 +21,8 @@
 .search-row form input{min-width:0}
 .search-review-list{max-height:55vh}
 .search-review-list textarea{min-height:5em}
+.search-review-list .meta-fields{gap:4px 12px}
+.search-review-list details{margin:10px 0}
 .search-selection{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}
 .search-pick-list{max-height:30vh;overflow:auto;margin:8px 0;padding:0;list-style:none}
 .search-pick-list li{padding:6px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -106,7 +108,7 @@
 </dialog>
 <dialog id="imageSearchReview" class="wide" aria-labelledby="imageSearchReviewTitle">
   <h2 id="imageSearchReviewTitle"></h2>
-  <p>请核对图像、归属和来源。可以修改名称与说明，再按当前顺序导入保留的图片。</p>
+  <p>请核对图像、归属和来源。展开「其他图片字段」可补填年代、馆藏等资料，确认后按当前顺序入库。</p>
   <p id="imageSearchReviewCount" role="status"></p>
   <ol id="imageSearchCandidates" class="package-images search-review-list"></ol>
   <p id="imageSearchReviewError" class="msg" role="status"></p>
@@ -126,11 +128,21 @@ const pid=()=>$('project').value;const txt=(tag,value,cls)=>{let e=document.crea
 async function api(route,data){let options=data===undefined?{cache:'no-store'}:{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Heritage-Token':token},body:JSON.stringify(data)};let res=await fetch(route,options);let obj=await res.json();if(!res.ok)throw Error(obj.error||'请求失败');return obj}
 const post=(r,d)=>api('/api/'+r,{project:pid(),input:$('sourceDoc').value,...d});const query=(r,d={})=>'/api/'+r+'?'+new URLSearchParams({project:pid(),...d});const photo=(a,f,t)=>query('photo',{id:a.id,file:f.name,thumb:t?'1':'0'});
 async function listProjects(prefer){let p=await api('/api/projects');$('project').replaceChildren();p.forEach(x=>{let o=txt('option',x.name);o.value=x.id;$('project').append(o)});if(prefer&&p.some(x=>x.id===prefer))$('project').value=prefer;$('sourceDoc').replaceChildren();await load()}
+function createImageMetaField(field,value=''){
+  const label=txt('label',field.label);
+  if(field.multiline)label.className='wide';
+  const input=document.createElement(field.multiline?'textarea':'input');
+  input.dataset.metaKey=field.key;
+  input.placeholder=field.placeholder||'';
+  input.value=value;
+  input.maxLength=field.multiline?12000:4000;
+  label.append(input);
+  return {label,input};
+}
 function renderImageFields(){
   $('fields').replaceChildren();
   for(let field of state.image_fields||[]){
-    let label=txt('label',field.label);if(field.multiline)label.className='wide';
-    let input=document.createElement(field.multiline?'textarea':'input');input.dataset.metaKey=field.key;input.placeholder=field.placeholder||'';label.append(input);$('fields').append(label)
+    $('fields').append(createImageMetaField(field).label);
   }
 }
 const metaControl=key=>[...document.querySelectorAll('#fields [data-meta-key]')].find(x=>x.dataset.metaKey===key);

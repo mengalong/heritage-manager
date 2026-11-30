@@ -206,11 +206,7 @@ async function openSearchReview(row) {
   try {
     const draft = await api(query('search-draft',{id:row.id}));
     if (!$('imageSearchDialog').open || $('imageSearchReview').open) return;
-    const original = draft.candidates.map(candidate => ({
-      ...candidate,
-      title:candidate.meta['图片名称'] || '',
-      description:candidate.meta['说明'] || '',
-    }));
+    const original = draft.candidates.map(candidate => ({...candidate,changes:{}}));
     searchReview = {row,revision:draft.revision,original,selected:[...original]};
     $('imageSearchReviewTitle').textContent = '审核 · ' + row.name;
     $('imageSearchReviewError').textContent = '';
@@ -221,14 +217,20 @@ async function openSearchReview(row) {
   }
 }
 
-function editCandidateField(candidate,key,label,multiline=false) {
-  const field = txt('label',label);
-  const control = document.createElement(multiline ? 'textarea' : 'input');
-  control.value = candidate[key];
-  control.maxLength = multiline ? 12000 : 4000;
-  control.oninput = () => {candidate[key] = control.value};
-  field.append(control);
-  return field;
+function renderCandidateFields(candidate,container) {
+  const details = document.createElement('details');
+  const extra = txt('div','','meta-fields');
+  details.append(txt('summary','其他图片字段（可编辑）'),extra);
+  details.open = !!candidate.detailsOpen;
+  details.ontoggle = () => {candidate.detailsOpen = details.open};
+
+  for (const field of state.image_fields || []) {
+    const {label,input} = createImageMetaField(field,candidate.changes[field.key] ?? candidate.meta[field.key]);
+    input.oninput = () => {candidate.changes[field.key] = input.value};
+    const primary = field.key === '图片名称' || field.key === '说明';
+    (primary ? container : extra).append(label);
+  }
+  if (extra.children.length) container.append(details);
 }
 
 function renderSearchReview() {
@@ -241,16 +243,16 @@ function renderSearchReview() {
     const card = txt('li','','package-image');
     const photo = document.createElement('img');
     photo.src = candidate.thumbnail;
-    photo.alt = candidate.title;
+    photo.alt = (candidate.changes['图片名称'] ?? candidate.meta['图片名称']) || row.name;
     photo.loading = 'lazy';
     const preview = document.createElement('button');
     preview.setAttribute('aria-label','放大第 ' + (index+1) + ' 张候选图片');
     preview.append(photo);
-    preview.onclick = () => showPhotoPreview(
-      {...candidate.meta,'图片名称':candidate.title,'说明':candidate.description},
-      candidate.title || row.name,row.id + ' · ' + row.name,
-      query('search-photo',{id:row.id,revision,file:candidate.id}),
-    );
+    preview.onclick = () => {
+      const meta = {...candidate.meta,...candidate.changes};
+      showPhotoPreview(meta,meta['图片名称'] || row.name,row.id + ' · ' + row.name,
+        query('search-photo',{id:row.id,revision,file:candidate.id}));
+    };
     const body = txt('div','');
     body.append(txt('p',(index+1) + '. ' + candidate.provider,'tag'),txt('p',candidate.evidence));
     const source = txt('a','打开出处网页','link');
@@ -259,7 +261,7 @@ function renderSearchReview() {
     source.rel = 'noopener noreferrer';
     body.append(source);
     if (candidate.meta['许可']) body.append(txt('p',candidate.meta['许可'],'foot'));
-    body.append(editCandidateField(candidate,'title','图片名称'),editCandidateField(candidate,'description','图片说明',true));
+    renderCandidateFields(candidate,body);
     const controls = txt('div','','actions');
     const up = btn('上移',() => moveSearchCandidate(index,-1));
     const down = btn('下移',() => moveSearchCandidate(index,1));
@@ -300,7 +302,7 @@ async function saveSearchReview(action) {
   try {
     const result = await post('search-review',{
       id:row.id,revision,action,
-      selected:selected.map(({id,title,description}) => ({id,title,description})),
+      selected:selected.map(({id,changes}) => ({id,meta:changes})),
     });
     $('imageSearchReview').close();
     await load();

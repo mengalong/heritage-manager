@@ -49,7 +49,8 @@ class FixtureSearchSources:
             return []
         return [
             Candidate('https://upload.wikimedia.org/'+color,'https://commons.wikimedia.org/wiki/File:'+color,
-                      '模拟开放来源','请核对归属',{'图片名称':color,'说明':'来源图注','许可':'CC BY 4.0'})
+                      '模拟开放来源','请核对归属',{'图片名称':color,'说明':'来源图注',
+                                              '馆藏机构':'来源馆藏','材质':'待核实材质','许可':'CC BY 4.0'})
             for color in ('cyan','purple','orange')
         ]
 
@@ -274,14 +275,24 @@ def main():
             assert three['thumbnail'].startswith('data:image/jpeg;base64,')
             assert get('search-photo',id='AM0002',revision=draft['revision'],file=two['id']).headers['Content-Type']=='image/jpeg'
             post('search-review',ok=False,id='AM0002',revision='stale',action='accept',selected=[{'id':two['id']}])
+            for invalid in ({'年代 / 制作时间':1880},{'许可':'人工覆盖'}):
+                post('search-review',ok=False,id='AM0002',revision=draft['revision'],action='accept',
+                     selected=[{'id':three['id'],'meta':invalid}])
+            assert not items()[1]['photos']
+            (Path(items()[1]['directory'])/'source.txt').write_text('材质：目录默认材质\n',encoding='utf-8')
+            corrected={'图片名称':'经人工审核的第三张','说明':'人工修改第一段。\n\n第二段。',
+                       '馆藏机构':'审核馆藏','材质':'','年代 / 制作时间':'西周',
+                       '图片来源':'https://example.invalid/verified-source','出土地 / 发现地':'新补充的出土地',
+                       '发现 / 考古背景':'出土记录第一段。\n\n第二段。'}
             saved=post('search-review',id='AM0002',revision=draft['revision'],action='accept',selected=[
-                {'id':three['id'],'title':'经人工审核的第三张','description':'人工修改第一段。\n\n第二段。'},{'id':one['id']},
+                {'id':three['id'],'meta':corrected},{'id':one['id']},
             ])
             assert saved['new_images']==2 and wait_search()['AM0002']['state']=='imported'
             approved=items()[1]['photos']
             assert [photo['meta']['图片名称'] for photo in approved]==['经人工审核的第三张','cyan']
-            assert approved[0]['meta']['说明']=='人工修改第一段。\n\n第二段。' and approved[0]['meta']['许可']=='CC BY 4.0'
-            assert approved[0]['meta']['图片来源'].endswith('/wiki/File:orange')
+            assert all(approved[0]['meta'][field]==value for field,value in corrected.items())
+            assert approved[0]['meta']['许可']=='CC BY 4.0'
+            assert approved[1]['meta']['馆藏机构']=='来源馆藏' and approved[1]['meta']['图片来源'].endswith('/wiki/File:cyan')
             for photo in approved:post('delete',id='AM0002',file=photo['name'])
             existing_draft=get('search-draft',id='AM0001').json()
             candidate=existing_draft['candidates'][0]

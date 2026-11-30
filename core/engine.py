@@ -105,22 +105,23 @@ def images(p):
         if not isinstance(names,list) or not all(isinstance(n,str) for n in names) or len(set(names))!=len(names):raise ValueError('图片排序文件格式错误')
         lookup={x.name:x for x in natural};return [lookup[n] for n in names if n in lookup]+[x for x in natural if x.name not in names]
     return natural
-def write_meta(p,meta):
-    with p.open('x',encoding='utf-8') as f:json.dump({k:str(v) for k,v in meta.items() if v!=''},f,ensure_ascii=False,indent=2)
-def copy_image(src,dest,meta,*,fill_missing_meta=True):
+def write_meta(p,meta,*,preserve_empty=False):
+    with p.open('x',encoding='utf-8') as f:
+        json.dump({k:str(v) for k,v in meta.items() if preserve_empty or v!=''},f,ensure_ascii=False,indent=2)
+def copy_image(src,dest,meta,*,fill_missing_meta=True,preserve_empty=False):
     if not valid(src): raise ValueError(f'图片无效：{src}')
     digest=sha(src.read_bytes())
     for p in images(dest):
         if sha(p.read_bytes())==digest:
             if fill_missing_meta and meta and not any(p.with_suffix(suffix).exists() for suffix in ('.json','.txt')):
-                write_meta(p.with_suffix('.json'),meta)
+                write_meta(p.with_suffix('.json'),meta,preserve_empty=preserve_empty)
             return p,False
     n=1
     used={int(p.stem) for p in dest.iterdir() if p.stem.isdigit()}
     while n in used:n+=1
     p=dest/f'{n:02d}{src.suffix.lower()}'
     with p.open('xb') as f:f.write(src.read_bytes())
-    if meta:write_meta(p.with_suffix('.json'),meta)
+    if meta:write_meta(p.with_suffix('.json'),meta,preserve_empty=preserve_empty)
     return p,True
 
 def record_meta(p,common=None):

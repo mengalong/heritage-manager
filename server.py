@@ -183,20 +183,22 @@ def validate_bytes(raw,max_bytes=20*1024*1024):
     with Image.open(io.BytesIO(raw)) as im:im.load()
     return ext
 
-def append_photo(r,raw,m,*,validated_ext=None):
+def append_photo(r,raw,m,*,validated_ext=None,preserve_empty=False):
     ext=validated_ext or validate_bytes(raw);d=E.folder(r,True)
     with tempfile.TemporaryDirectory() as t:
-        p=Path(t)/('upload'+ext);p.write_bytes(raw);return E.copy_image(p,d,m,fill_missing_meta=validated_ext is None)
+        p=Path(t)/('upload'+ext);p.write_bytes(raw)
+        return E.copy_image(p,d,m,fill_missing_meta=validated_ext is None,preserve_empty=preserve_empty)
 
 def current_order(d):return [f.name for f in E.images(d)]
 def save_order(d,names):E.save(d/'.image_order.json',names)
 
-def import_image_rows(record,directory,images):
+def import_image_rows(record,directory,images,*,preserve_empty=False):
     previous_order=current_order(directory)
     created=[]
     try:
         for image in images:
-            file,new=append_photo(record,image['bytes'],image['meta'],validated_ext=image['ext'])
+            file,new=append_photo(record,image['bytes'],image['meta'],validated_ext=image['ext'],
+                                  preserve_empty=preserve_empty)
             if new:
                 created.append(file)
         if created:
@@ -340,19 +342,26 @@ def review_search_draft(project,record,data):
             raise ValueError('选择中有未知或重复的候选图片')
         seen.add(cid)
         candidate=candidates[cid]
-        title=edit.get('title',candidate['meta'].get('图片名称',''))
-        description=edit.get('description',candidate['meta'].get('说明',''))
-        if not isinstance(title,str) or not isinstance(description,str):
-            raise ValueError('图片名称和说明必须是文字')
+        changes=edit.get('meta',{})
+        if not isinstance(changes,dict) or any(key not in IMAGE_META_FIELDS for key in changes):
+            raise ValueError('审核资料包含未知或不可编辑的图片字段')
+        changes=changes.copy()
+        for old_key,field in (('title','图片名称'),('description','说明')):
+            if old_key in edit:
+                changes.setdefault(field,edit[old_key])
+        if any(not isinstance(value,str) for value in changes.values()):
+            raise ValueError('审核资料的图片字段值必须是文字')
         raw=search_candidate_file(directory,cid).read_bytes()
         if sha(raw)!=cid:
             raise ValueError('候选图片已变更，请重新搜图')
-        meta=meta_from({**candidate['meta'],'图片名称':title.strip() or record['name'],'说明':description})
+        meta=meta_from({**candidate['meta'],**changes})
+        meta['图片名称']=meta['图片名称'] or record['name']
+        meta={key:value for key,value in meta.items() if value or key in changes}
         meta['获取方式']='批量搜图审核'
         if candidate['meta'].get('许可'):
             meta['许可']=candidate['meta']['许可']
         images.append({'bytes':raw,'ext':candidate['ext'],'meta':meta})
-    result=import_image_rows(record,E.folder(record),images)
+    result=import_image_rows(record,E.folder(record),images,preserve_empty=True)
     E.save(directory/'draft.json',{
         'revision':secrets.token_hex(8),'state':'imported',
         'candidates':[],'warnings':[],
