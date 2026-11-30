@@ -4,6 +4,7 @@ Optional: --legacy-fixture /path/to/real-v1.7.2-source (read-only; copied for te
 """
 import argparse, base64, csv, io, json, re, shutil, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
+from unittest.mock import patch
 from PIL import Image
 from docx import Document
 from docx.oxml import OxmlElement
@@ -14,6 +15,7 @@ HERE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
 from core.image_helpers import IMAGE_META_FIELDS
 from core.image_search import Candidate, REFERENCE_HOSTS, MEDIA_HOSTS, PublicSources, checked_url
+from core import image_search
 
 def pic(color,fmt='PNG'):
     b=io.BytesIO();Image.new('RGB',(120,80),color).save(b,fmt);return b.getvalue()
@@ -72,6 +74,9 @@ def verify_search_providers():
         candidate,=client.commons('测试',3)
         assert candidate.meta['图片名称']=='Artifact' and candidate.meta['说明']=='Front view'
         assert candidate.meta['许可']=='CC BY 4.0' and candidate.source_url.endswith('/wiki/File:Artifact.jpg')
+        with patch.object(image_search,'ARTIFACT_SEARCH_SECONDS',0):
+            pictures,notes=image_search.discover({'name':'测试文物2'},3,FixtureSearchSources(),None)
+            assert not pictures and any('时间上限' in note for note in notes)
         try:
             checked_url('https://commons.wikimedia.org@127.0.0.1/test',client.media_hosts)
         except ValueError:

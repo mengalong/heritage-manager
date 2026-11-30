@@ -26,6 +26,7 @@ MEDIA_HOSTS = {
     'collectionapi.metmuseum.org', 'www.museolarco.org',
 }
 IMAGE_LIMIT = 20 * 1024 * 1024
+ARTIFACT_SEARCH_SECONDS = 45
 MET_OBJECT = re.compile(r'/art/collection/search/(\d+)(?:/|$)')
 PLACE_TITLE = re.compile(
     r'^(?:pre[- ]hispanic|ancient|historic|sacred|archaeological|pre[- ]columbian|lines)', re.I
@@ -98,6 +99,8 @@ class Candidate:
 
 
 def checked_url(url, hosts):
+    if not isinstance(url,str) or not url or len(url)>8192:
+        raise ValueError('无效的来源地址')
     parsed = urlsplit(url)
     if (parsed.scheme != 'https' or parsed.hostname not in hosts or parsed.username
             or parsed.password or parsed.port not in (None, 443)):
@@ -109,6 +112,7 @@ class PublicSources:
     def __init__(self, extra_hosts=()):
         self.reference_hosts = REFERENCE_HOSTS | set(extra_hosts)
         self.media_hosts = self.reference_hosts | MEDIA_HOSTS
+        self.request_deadline = float('inf')
         self.session = requests.Session()
         self.session.trust_env = False
         self.session.headers['User-Agent'] = 'HeritageManager/1.8 (https://github.com/mengalong/heritage-manager; personal heritage archive)'
@@ -117,11 +121,15 @@ class PublicSources:
         self.session.close()
 
     def fetch(self, url, hosts, limit, accept):
-        deadline = time.monotonic()+20
+        deadline = min(time.monotonic()+20,self.request_deadline)
         for _ in range(3):
+            remaining = deadline-time.monotonic()
+            if remaining <= 0:
+                raise ValueError('下载超时')
             checked_url(url, hosts)
             proxies = requests.utils.get_environ_proxies(url)
-            with self.session.get(url, headers={'Accept': accept}, timeout=(5, 8), proxies=proxies,
+            with self.session.get(url, headers={'Accept': accept},
+                                  timeout=(min(5,remaining),min(8,remaining)), proxies=proxies,
                                   stream=True, allow_redirects=False) as response:
                 if response.is_redirect:
                     url = urljoin(url, response.headers['Location'])
@@ -248,11 +256,21 @@ def discover(record, limit, client, validate, keyword=''):
     pictures, warnings, titles = [], [], []
     urls_seen, hashes = set(), set()
     failures = (requests.RequestException, ValueError, OSError, TypeError, KeyError, Image.DecompressionBombError)
+    deadline = time.monotonic()+ARTIFACT_SEARCH_SECONDS
+    client.request_deadline = deadline
+
+    def can_search():
+        if len(pictures) >= limit:
+            return False
+        if time.monotonic() >= deadline:
+            warnings.append('该文物已达到单次搜索时间上限，可单件重搜。')
+            return False
+        return True
 
     def add(candidates, quota=None):
         before = len(pictures)
         for candidate in candidates:
-            if len(pictures) >= limit or (quota is not None and len(pictures)-before >= quota):
+            if not can_search() or (quota is not None and len(pictures)-before >= quota):
                 break
             url = candidate.image_url
             if url in urls_seen:
@@ -284,13 +302,13 @@ def discover(record, limit, client, validate, keyword=''):
             warnings.append(f'Wikimedia Commons：{error}')
             return False
 
-    if keyword:
+    if keyword and can_search():
         commons(keyword)
 
     object_ids = list(record.get('met_ids') or [])
     stored_url = record.get('image_url')
     references = (record.get('urls') or [])[:4]
-    if stored_url:
+    if stored_url and can_search():
         source = next((url for url in references if urlsplit(url).hostname in client.reference_hosts),stored_url)
         add([Candidate(stored_url,source,'已登记的官方图片','原档案已登记该图片地址。',{
             '许可':record.get('license',''),'馆藏机构':record.get('collection',''),
@@ -304,14 +322,14 @@ def discover(record, limit, client, validate, keyword=''):
         else:
             pages.append((url,parsed.hostname))
     for object_id in list(dict.fromkeys(object_ids))[:3]:
-        if len(pictures) >= limit:
+        if not can_search():
             break
         try:
             add(client.met(int(object_id)))
         except failures as error:
             warnings.append(f'Met 馆藏接口：{error}')
     for url,host in pages:
-        if len(pictures) >= limit:
+        if not can_search():
             break
         try:
             candidates,title = client.reference(url)
@@ -322,7 +340,7 @@ def discover(record, limit, client, validate, keyword=''):
             warnings.append(f'{host or "参考链接"}：{error}')
     terms = [] if keyword else search_terms(record['name'],titles)
     for term in terms:
-        if len(pictures) >= limit:
+        if not can_search():
             break
         if not commons(term):
             break
