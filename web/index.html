@@ -11,6 +11,10 @@
 #preview.preview-expanded #previewLayout{display:block}
 #preview.preview-expanded #viewer{height:100%;min-height:0;border-radius:0}
 #preview.preview-expanded #previewInfo{display:none}
+.package-images{display:grid;gap:8px;list-style:none;padding:0;margin:8px 0;max-height:45vh;overflow:auto}
+.package-image{display:grid;grid-template-columns:minmax(76px,25%) minmax(0,1fr);align-items:start;gap:12px;padding:8px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.package-image img{width:100%;height:104px;object-fit:contain;background:#f1f0eb;border-radius:4px}
+.package-image details p{white-space:pre-wrap}
 </style></head><body><header><div><h1>Heritage Manager</h1><small>历史文化遗产资料管理 · V1.8.2</small></div><div class="actions"><select id="project" aria-label="研究项目"></select><button id="newProject">新建项目</button></div></header><main><div id="globalmsg" class="msg"></div><div class="actions" style="margin-bottom:8px"><strong>当前原稿</strong><select id="sourceDoc" aria-label="原始Word" style="max-width:min(650px,70vw)"></select><button id="check">检查关联</button><button id="outputsButton">查看生成成果</button></div><div class="bar"><input id="search" placeholder="搜索文物名称、ID、章节…"><select id="group"><option value="">全部文明</option></select><select id="filter"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select><button id="reload">刷新</button><button id="register">注册 / 修复书签</button><button class="primary" id="build">生成手册</button></div><div class="stats" id="stats"></div><div id="items"></div><p class="foot">仅在本机运行。图片保存到项目资源库；Word 与离线索引需重新构建。照片身份及使用许可由资料提供者核实。</p></main>
 <dialog id="edit" class="wide"><h2 id="editTitle"></h2><p id="editSub" class="tag"></p><div id="uploadArea"><div class="drop" id="drop">拖拽图片到这里，或选择本地文件 / 粘贴剪贴板图片（支持 HEIC/HEIF）<input type="file" id="files" multiple accept="image/*,.tif,.tiff,.heic,.heif,.HEIC,.HEIF"></div><p id="selected"></p><label>直接图片 URL（可信官方域名）<input id="url" placeholder="https://…"></label><label><input type="checkbox" id="rights"> 已确认有权使用 URL 图片</label></div><div id="fields" class="meta-fields"></div><div class="msg" id="editMsg"></div><div class="actions"><button id="closeEdit">取消</button><button class="primary" id="saveEdit">保存</button></div></dialog>
 <dialog id="preview" aria-labelledby="previewTitle">
@@ -43,14 +47,21 @@
   <hr>
   <label>选择返回的 ZIP（最大 200MB）<input type="file" id="packageFile" accept=".zip,application/zip"></label>
   <div class="actions"><button id="previewPackage">解析并预览</button></div>
-  <pre id="packageResult" hidden></pre>
+  <div id="packageResult" hidden>
+    <div class="actions">
+      <p id="packageCount" aria-live="polite"></p>
+      <button id="resetPackageImages">恢复原列表</button>
+    </div>
+    <ol id="packageImages" class="package-images" aria-label="待导入图片"></ol>
+  </div>
   <div id="packageMsg" class="msg"></div>
   <div class="actions"><button id="closePackage">关闭</button><button id="importPackage" class="primary" disabled>确认导入</button></div>
 </dialog>
 <dialog id="outputsDialog"><h2>生成成果</h2><p>下载 Word、Excel、HTML、ZIP 及核对清单；静态 HTML 仍是只读图鉴。</p><div id="outputFiles"></div><button onclick="document.getElementById('outputsDialog').close()">关闭</button></dialog>
 <dialog id="trashDialog"><h2>回收图片</h2><div id="trashList"></div><button onclick="document.getElementById('trashDialog').close()">关闭</button></dialog><div id="toast"></div>
 <script>
-const $=id=>document.getElementById(id), token='__TOKEN__';let records=[], state={}, mode='upload', current=null, currentPhoto=null, chosen=[], infoItem=null, packageItem=null, packageReady=false;let generation=0;
+const $=id=>document.getElementById(id), token='__TOKEN__';let records=[], state={}, mode='upload', current=null, currentPhoto=null, chosen=[], infoItem=null, packageItem=null;let generation=0;
+let packageDraft=null, packageBusy=false;
 const pid=()=>$('project').value;const txt=(tag,value,cls)=>{let e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e};const btn=(label,fn,cls)=>{let b=txt('button',label,cls);b.onclick=fn;return b};const toast=m=>{$('toast').textContent=m;$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',4500)};
 async function api(route,data){let options=data===undefined?{cache:'no-store'}:{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Heritage-Token':token},body:JSON.stringify(data)};let res=await fetch(route,options);let obj=await res.json();if(!res.ok)throw Error(obj.error||'请求失败');return obj}
 const post=(r,d)=>api('/api/'+r,{project:pid(),input:$('sourceDoc').value,...d});const query=(r,d={})=>'/api/'+r+'?'+new URLSearchParams({project:pid(),...d});const photo=(a,f,t)=>query('photo',{id:a.id,file:f.name,thumb:t?'1':'0'});
@@ -76,17 +87,6 @@ function b64(f){return new Promise((resolve,reject)=>{let r=new FileReader();r.o
 let zoom=1,panX=0,panY=0,dragStart=null;
 function applyZoom(){zoom=Math.max(.2,Math.min(8,zoom));$('full').style.transform=`translate(calc(-50% + ${panX}px),calc(-50% + ${panY}px)) scale(${zoom})`;$('zoomValue').textContent=Math.round(zoom*100)+'%'}
 function resetZoom(){zoom=1;panX=panY=0;applyZoom()}
-function openPreview(x,p){let meta=p.meta||{},imageName=meta['图片名称']||x.name;$('previewTitle').textContent=imageName;$('previewArtifact').textContent=`${x.id} · ${x.name} · ${p.name}`;$('previewFacts').replaceChildren();for(let field of state.image_fields||[]){if(meta[field.key])$('previewFacts').append(txt('dt',field.label),txt('dd',meta[field.key]))}if(!$('previewFacts').children.length)$('previewFacts').append(txt('dd','尚未填写图片档案'));$('full').src=photo(x,p,false);resetZoom();$('preview').showModal()}
-$('zoomIn').onclick=()=>{zoom*=1.25;applyZoom()};$('zoomOut').onclick=()=>{zoom/=1.25;applyZoom()};$('zoomReset').onclick=resetZoom;$('closePreview').onclick=()=>$('preview').close();
-$('viewer').onwheel=e=>{e.preventDefault();zoom*=e.deltaY<0?1.15:1/1.15;applyZoom()};
-$('viewer').onpointerdown=e=>{dragStart={x:e.clientX-panX,y:e.clientY-panY};$('viewer').setPointerCapture(e.pointerId);$('viewer').classList.add('dragging')};
-$('viewer').onpointermove=e=>{if(!dragStart)return;panX=e.clientX-dragStart.x;panY=e.clientY-dragStart.y;applyZoom()};
-$('viewer').onpointerup=$('viewer').onpointercancel=e=>{dragStart=null;$('viewer').classList.remove('dragging');try{$('viewer').releasePointerCapture(e.pointerId)}catch(_){}};
-$('preview').addEventListener('close',()=>{exitPreviewFullscreen();$('full').removeAttribute('src');resetZoom()});
-$('saveEdit').onclick=async()=>{let b=$('saveEdit');b.disabled=true;$('editMsg').textContent='';try{let meta=collectMeta(),d={id:current.id,meta};if(mode==='meta'){await post('meta',{...d,file:currentPhoto.name});currentPhoto.meta=meta}else if(mode==='replace'){if(chosen.length!==1)throw Error('请选择一张替换图片');await post('replace',{...d,file:currentPhoto.name,data:await b64(chosen[0])})}else{if(chosen.length){if(chosen.length>20||chosen.some(f=>f.size>20*1024*1024)||chosen.reduce((n,f)=>n+f.size,0)>55*1024*1024)throw Error('普通批量上传每批最多20张、总大小55MB；更大批量请使用图片资料包');let results=await post('upload',{...d,files:await Promise.all(chosen.map(async f=>({name:f.name,title:chosen.length===1?meta['图片名称']||inferredName(f.name):inferredName(f.name),data:await b64(f)})))});let errors=results.filter(x=>x.error);if(errors.length){await load();throw Error(errors.map(x=>x.input+': '+x.error).join('\n'))}}if($('url').value.trim())await post('url',{...d,url:$('url').value.trim(),rights:$('rights').checked});else if(!chosen.length)throw Error('请选择图片或填写URL')}$('edit').close();render();await load();toast('已保存；重新构建即可更新手册')}catch(e){$('editMsg').textContent=e.message}finally{b.disabled=false}};
-async function openTrash(x){try{let rows=await api(query('trash',{id:x.id}));$('trashList').replaceChildren();for(let r of rows)for(let f of r.files){let line=txt('p',r.key+' / '+f+' ');line.append(btn('恢复',async()=>{try{await post('restore',{id:x.id,key:r.key,file:f});await load();toast('已恢复，原回收副本保留')}catch(e){toast(e.message)}}));$('trashList').append(line)}if(!rows.length)$('trashList').append(txt('p','暂无回收图片'));$('trashDialog').showModal()}catch(e){toast(e.message)}}
-async function poll(j,log,button){log.hidden=false;button.disabled=true;try{while(true){let x=await api('/api/job?id='+encodeURIComponent(j));log.textContent=x.log.join('\n')+'\n状态：'+x.state;log.scrollTop=log.scrollHeight;if(x.state!=='running')break;await new Promise(r=>setTimeout(r,800))}await load()}finally{button.disabled=false}}
-$('build').onclick=()=>$('buildDialog').showModal();$('startBuild').onclick=async()=>{try{let j=await post('build',{offline:$('offline').checked,rights:$('buildRights').checked,index:$('indexOnly').checked,prefix:$('prefix').value,output:$('outdir').value,word:$('word').value});await poll(j.job,$('log'),$('startBuild'))}catch(e){toast(e.message)}};
 function setPreviewExpanded(expanded){
   $('preview').classList.toggle('preview-expanded',expanded);
   $('previewFullscreen').textContent=expanded?'退出全屏':'全屏';
@@ -118,6 +118,17 @@ $('preview').addEventListener('cancel',event=>{
     exitPreviewFullscreen();
   }
 });
+function openPreview(x,p){let meta=p.meta||{},imageName=meta['图片名称']||x.name;$('previewTitle').textContent=imageName;$('previewArtifact').textContent=`${x.id} · ${x.name} · ${p.name}`;$('previewFacts').replaceChildren();for(let field of state.image_fields||[]){if(meta[field.key])$('previewFacts').append(txt('dt',field.label),txt('dd',meta[field.key]))}if(!$('previewFacts').children.length)$('previewFacts').append(txt('dd','尚未填写图片档案'));$('full').src=photo(x,p,false);resetZoom();$('preview').showModal()}
+$('zoomIn').onclick=()=>{zoom*=1.25;applyZoom()};$('zoomOut').onclick=()=>{zoom/=1.25;applyZoom()};$('zoomReset').onclick=resetZoom;$('closePreview').onclick=()=>$('preview').close();
+$('viewer').onwheel=e=>{e.preventDefault();zoom*=e.deltaY<0?1.15:1/1.15;applyZoom()};
+$('viewer').onpointerdown=e=>{dragStart={x:e.clientX-panX,y:e.clientY-panY};$('viewer').setPointerCapture(e.pointerId);$('viewer').classList.add('dragging')};
+$('viewer').onpointermove=e=>{if(!dragStart)return;panX=e.clientX-dragStart.x;panY=e.clientY-dragStart.y;applyZoom()};
+$('viewer').onpointerup=$('viewer').onpointercancel=e=>{dragStart=null;$('viewer').classList.remove('dragging');try{$('viewer').releasePointerCapture(e.pointerId)}catch(_){}};
+$('preview').addEventListener('close',()=>{exitPreviewFullscreen();$('full').removeAttribute('src');resetZoom()});
+$('saveEdit').onclick=async()=>{let b=$('saveEdit');b.disabled=true;$('editMsg').textContent='';try{let meta=collectMeta(),d={id:current.id,meta};if(mode==='meta'){await post('meta',{...d,file:currentPhoto.name});currentPhoto.meta=meta}else if(mode==='replace'){if(chosen.length!==1)throw Error('请选择一张替换图片');await post('replace',{...d,file:currentPhoto.name,data:await b64(chosen[0])})}else{if(chosen.length){if(chosen.length>20||chosen.some(f=>f.size>20*1024*1024)||chosen.reduce((n,f)=>n+f.size,0)>55*1024*1024)throw Error('普通批量上传每批最多20张、总大小55MB；更大批量请使用图片资料包');let results=await post('upload',{...d,files:await Promise.all(chosen.map(async f=>({name:f.name,title:chosen.length===1?meta['图片名称']||inferredName(f.name):inferredName(f.name),data:await b64(f)})))});let errors=results.filter(x=>x.error);if(errors.length){await load();throw Error(errors.map(x=>x.input+': '+x.error).join('\n'))}}if($('url').value.trim())await post('url',{...d,url:$('url').value.trim(),rights:$('rights').checked});else if(!chosen.length)throw Error('请选择图片或填写URL')}$('edit').close();render();await load();toast('已保存；重新构建即可更新手册')}catch(e){$('editMsg').textContent=e.message}finally{b.disabled=false}};
+async function openTrash(x){try{let rows=await api(query('trash',{id:x.id}));$('trashList').replaceChildren();for(let r of rows)for(let f of r.files){let line=txt('p',r.key+' / '+f+' ');line.append(btn('恢复',async()=>{try{await post('restore',{id:x.id,key:r.key,file:f});await load();toast('已恢复，原回收副本保留')}catch(e){toast(e.message)}}));$('trashList').append(line)}if(!rows.length)$('trashList').append(txt('p','暂无回收图片'));$('trashDialog').showModal()}catch(e){toast(e.message)}}
+async function poll(j,log,button){log.hidden=false;button.disabled=true;try{while(true){let x=await api('/api/job?id='+encodeURIComponent(j));log.textContent=x.log.join('\n')+'\n状态：'+x.state;log.scrollTop=log.scrollHeight;if(x.state!=='running')break;await new Promise(r=>setTimeout(r,800))}await load()}finally{button.disabled=false}}
+$('build').onclick=()=>$('buildDialog').showModal();$('startBuild').onclick=async()=>{try{let j=await post('build',{offline:$('offline').checked,rights:$('buildRights').checked,index:$('indexOnly').checked,prefix:$('prefix').value,output:$('outdir').value,word:$('word').value});await poll(j.job,$('log'),$('startBuild'))}catch(e){toast(e.message)}};
 $('register').onclick=()=>$('regDialog').showModal();$('startReg').onclick=async()=>{try{let id=$('repairId').value.trim(),j=await post(id?'repair':'register',{id,heading:$('heading').value,accept:$('acceptName').checked,source:$('regSource').value});await poll(j.job,$('regLog'),$('startReg'))}catch(e){toast(e.message)}};$('newProject').onclick=()=>$('createDialog').showModal();$('createSave').onclick=async()=>{try{await post('create',{id:$('newId').value,name:$('newName').value,prefix:$('newPrefix').value});$('createDialog').close();await listProjects($('newId').value)}catch(e){$('createMsg').textContent=e.message}};$('search').oninput=$('group').onchange=$('filter').onchange=render;$('reload').onclick=load;$('project').onchange=()=>{$('sourceDoc').replaceChildren();$('outdir').value='';load()};$('sourceDoc').onchange=load;listProjects().catch(e=>$('globalmsg').textContent=e.message);
 
 function packagePrompt(item,maxImages){
@@ -167,23 +178,120 @@ function refreshPackagePrompt(){
 }
 function openPackage(item){
   packageItem=item;
-  packageReady=false;
   $('packageTitle').textContent=item.id+' · '+item.name;
   const limit=$('packageMaxImages');
   limit.value=limit.defaultValue;
   refreshPackagePrompt();
   $('packageFile').value='';
-  $('packageResult').hidden=true;
-  $('packageResult').textContent='';
-  $('packageMsg').textContent='';
-  $('importPackage').disabled=true;
+  resetPackagePreview();
   $('packageDialog').showModal();
 }
 $('packageMaxImages').oninput=refreshPackagePrompt;
 $('copyPackagePrompt').onclick=async()=>{try{await navigator.clipboard.writeText($('packagePrompt').value);toast('提示词已复制')}catch(e){$('packagePrompt').select();document.execCommand('copy');toast('提示词已复制')}};
-$('packageFile').onchange=()=>{packageReady=false;$('importPackage').disabled=true;$('packageResult').hidden=true;$('packageMsg').textContent=''};$('closePackage').onclick=()=>$('packageDialog').close();
-$('previewPackage').onclick=async()=>{let b=$('previewPackage'),f=$('packageFile').files[0];if(!f){$('packageMsg').textContent='请选择 ZIP 文件';return}if(f.size>200*1024*1024){$('packageMsg').textContent='ZIP 文件不能超过200MB';return}b.disabled=true;$('packageMsg').textContent='';try{let result=await post('package-preview',{id:packageItem.id,data:await b64(f)}),lines=[`图片：${result.images.length} 张`,'',...result.images.map((x,i)=>`${i+1}. ${x.file} + ${x.metadata_file}\n   ${x.title} · 已填 ${x.filled_fields}/${state.image_fields.length} 项 · ${x.format} · ${(x.size/1024).toFixed(0)} KB${x.duplicate?' · 已存在，将跳过去重':''}`)];$('packageResult').textContent=lines.join('\n');$('packageResult').hidden=false;packageReady=true;$('importPackage').disabled=false}catch(e){packageReady=false;$('importPackage').disabled=true;$('packageMsg').textContent=e.message}finally{b.disabled=false}};
-$('importPackage').onclick=async()=>{let b=$('importPackage'),f=$('packageFile').files[0];if(!packageReady||!f)return;b.disabled=true;$('packageMsg').textContent='';try{let result=await post('package-import',{id:packageItem.id,data:await b64(f)});$('packageDialog').close();await load();toast(`资料包已导入：新增 ${result.new_images} 张，重复 ${result.duplicates} 张`)}catch(e){$('packageMsg').textContent=e.message}finally{b.disabled=false}};
+function updatePackageControls(){
+  $('packageFile').disabled=packageBusy;
+  $('previewPackage').disabled=packageBusy;
+  $('closePackage').disabled=packageBusy;
+  $('importPackage').disabled=packageBusy||!packageDraft?.selected.length;
+  $('resetPackageImages').disabled=packageBusy||!packageDraft;
+  $('packageImages').inert=packageBusy;
+}
+function resetPackagePreview(){
+  packageDraft=null;
+  $('packageMsg').textContent='';
+  renderPackageImages();
+}
+function renderPackageImages(){
+  $('packageResult').hidden=!packageDraft;
+  const list=$('packageImages');
+  list.replaceChildren();
+  if(packageDraft){
+    const {original,selected}=packageDraft;
+    $('packageCount').textContent=`待导入 ${selected.length} / ${original.length} 张`;
+    selected.forEach((image,index)=>{
+      const row=txt('li','','package-image');
+      const thumb=document.createElement('img');
+      thumb.src=image.thumbnail;
+      thumb.alt=image.title;
+      thumb.loading='lazy';
+      const body=txt('div','');
+      body.append(txt('strong',`${index+1}. ${image.title}`),txt('p',image.file+' + '+image.metadata_file,'tag'));
+      body.append(txt('p',`${image.format} · ${(image.size/1024).toFixed(0)} KB · 已填 ${image.filled_fields}/${state.image_fields.length} 项${image.duplicate?' · 已存在，导入时跳过':''}`));
+      if(image.description){
+        const details=document.createElement('details');
+        details.append(txt('summary','图片说明'),txt('p',image.description));
+        body.append(details);
+      }
+      const controls=txt('div','','actions');
+      const up=btn('上移',()=>movePackageImage(index,-1));
+      const down=btn('下移',()=>movePackageImage(index,1));
+      up.disabled=index===0;
+      down.disabled=index===selected.length-1;
+      controls.append(up,down,btn('移除',()=>{
+        selected.splice(index,1);
+        renderPackageImages();
+      },'danger'));
+      body.append(controls);
+      row.append(thumb,body);
+      list.append(row);
+    });
+  }
+  updatePackageControls();
+}
+function movePackageImage(index,offset){
+  const {selected}=packageDraft;
+  const target=index+offset;
+  [selected[index],selected[target]]=[selected[target],selected[index]];
+  renderPackageImages();
+  const controls=$('packageImages').children[target].querySelectorAll('button');
+  const next=controls[offset<0?0:1];
+  (next.disabled?controls[offset<0?1:0]:next).focus();
+}
+$('resetPackageImages').onclick=()=>{
+  packageDraft.selected=[...packageDraft.original];
+  renderPackageImages();
+};
+$('packageFile').onchange=resetPackagePreview;
+$('closePackage').onclick=()=>$('packageDialog').close();
+$('packageDialog').addEventListener('cancel',event=>{if(packageBusy)event.preventDefault()});
+$('packageDialog').addEventListener('close',resetPackagePreview);
+$('previewPackage').onclick=async()=>{
+  const file=$('packageFile').files[0];
+  resetPackagePreview();
+  if(!file){$('packageMsg').textContent='请选择 ZIP 文件';return}
+  if(file.size>200*1024*1024){$('packageMsg').textContent='ZIP 文件不能超过200MB';return}
+  packageBusy=true;
+  updatePackageControls();
+  $('packageMsg').textContent='正在解析图片资料包…';
+  try{
+    const {images}=await post('package-preview',{id:packageItem.id,data:await b64(file)});
+    packageDraft={file,original:images,selected:[...images]};
+    $('packageMsg').textContent='';
+  }catch(error){
+    $('packageMsg').textContent=error.message;
+  }finally{
+    packageBusy=false;
+    renderPackageImages();
+  }
+};
+$('importPackage').onclick=async()=>{
+  if(packageBusy||!packageDraft?.selected.length)return;
+  const {file,selected}=packageDraft;
+  packageBusy=true;
+  updatePackageControls();
+  $('packageMsg').textContent='正在导入选中的图片…';
+  try{
+    const result=await post('package-import',{id:packageItem.id,data:await b64(file),files:selected.map(image=>image.file)});
+    $('packageDialog').close();
+    await load();
+    toast(`资料包已导入：新增 ${result.new_images} 张，重复 ${result.duplicates} 张`);
+  }catch(error){
+    $('packageMsg').textContent=error.message;
+  }finally{
+    packageBusy=false;
+    updatePackageControls();
+  }
+};
 
 function openInfo(x){infoItem=x;$('infoTitle').textContent=x.id+' · '+x.name;let m=x.info||{};for(let [id,v] of [['infoGroup',x.group],['infoPeriod',m.period],['infoCollection',m.collection],['infoIntroduction',m.introduction],['infoUrls',x.urls.join('\n')],['infoImage',m.image_url],['infoMet',Array.isArray(m.met_ids)?m.met_ids.join(','):''],['infoNotes',m.notes]])$(id).value=v||'';$('infoMsg').textContent='';$('infoDialog').showModal()}
 $('infoSave').onclick=async()=>{let b=$('infoSave');b.disabled=true;try{await post('info',{id:infoItem.id,info:{civilization:$('infoGroup').value,period:$('infoPeriod').value,collection:$('infoCollection').value,introduction:$('infoIntroduction').value,urls:$('infoUrls').value.split(/\r?\n/).filter(x=>x.trim()),image_url:$('infoImage').value,met_ids:$('infoMet').value.split(/[,，\s]+/).filter(Boolean),notes:$('infoNotes').value}});$('infoDialog').close();await load();toast('基础信息已保存')}catch(e){$('infoMsg').textContent=e.message}finally{b.disabled=false}};

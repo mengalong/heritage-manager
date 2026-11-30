@@ -124,9 +124,38 @@ def parse_package(raw,r):
             parsed.append({'file':image_info.filename,'metadata_file':meta_info.filename,'bytes':image,'size':len(image),'format':ext.lstrip('.').upper(),'ext':ext,'meta':meta})
         return {'images':parsed}
 
+def package_thumbnail(raw):
+    with Image.open(io.BytesIO(raw)) as image:
+        image.thumbnail((320,240))
+        thumbnail=ImageOps.exif_transpose(image).convert('RGB')
+        with io.BytesIO() as buf:
+            thumbnail.save(buf,'JPEG',quality=78)
+            return 'data:image/jpeg;base64,'+base64.b64encode(buf.getvalue()).decode('ascii')
+
 def package_summary(pkg,d):
     existing={sha(p.read_bytes()) for p in E.images(d)}
-    return {'images':[{'file':x['file'],'metadata_file':x['metadata_file'],'title':x['meta']['图片名称'],'description':x['meta']['说明'],'filled_fields':sum(bool(x['meta'].get(k)) for k in IMAGE_META_FIELDS),'format':x['format'],'size':x['size'],'duplicate':sha(x['bytes']) in existing} for x in pkg['images']]}
+    result=[]
+    for image in pkg['images']:
+        meta=image['meta']
+        result.append({
+            'file':image['file'],'metadata_file':image['metadata_file'],
+            'title':meta['图片名称'],'description':meta['说明'],
+            'filled_fields':sum(bool(meta.get(key)) for key in IMAGE_META_FIELDS),
+            'format':image['format'],'size':image['size'],
+            'duplicate':sha(image['bytes']) in existing,
+            'thumbnail':package_thumbnail(image['bytes']),
+        })
+    return {'images':result}
+
+def selected_package_images(images,files):
+    by_name={image['file']:image for image in images}
+    if not isinstance(files,list) or not files or len(files)>len(by_name):
+        raise ValueError('请选择至少一张要导入的图片')
+    if not all(isinstance(name,str) and name in by_name for name in files):
+        raise ValueError('图片选择中包含不在资料包里的文件')
+    if len(set(files))!=len(files):
+        raise ValueError('图片选择中包含重复文件')
+    return [by_name[name] for name in files]
 
 def save_meta(p,m):
     dst=p.with_suffix('.json')
@@ -323,16 +352,22 @@ class Handler(BaseHTTPRequestHandler):
                     if action in ('/api/package-preview','/api/package-import'):
                         pkg=parse_package(package_bytes(data.get('data','')),r)
                         if action=='/api/package-preview':return self.reply(package_summary(pkg,d))
+                        images=pkg['images']
+                        if 'files' in data:
+                            images=selected_package_images(images,data['files'])
+                        previous_order=current_order(d)
                         created=[]
                         try:
-                            new_count=0
-                            for image in pkg['images']:
-                                file,new=append_photo(r,image['bytes'],image['meta'],validated_ext=image['ext']);new_count+=new
-                                if new:created.append(file)
-                            return self.reply({'ok':True,'new_images':new_count,'duplicates':len(pkg['images'])-new_count})
+                            for image in images:
+                                file,new=append_photo(r,image['bytes'],image['meta'],validated_ext=image['ext'])
+                                if new:
+                                    created.append(file)
+                            if created:
+                                save_order(d,previous_order+[file.name for file in created])
                         except Exception:
                             for file in created:file.unlink(missing_ok=True);file.with_suffix('.json').unlink(missing_ok=True);file.with_suffix('.txt').unlink(missing_ok=True)
                             raise
+                        return self.reply({'ok':True,'new_images':len(created),'duplicates':len(images)-len(created)})
                     if action=='/api/open-dir':
                         if sys.platform=='darwin':subprocess.Popen(['open',str(d)])
                         else:raise ValueError('本功能仅在Mac上自动打开Finder；请复制目录路径')

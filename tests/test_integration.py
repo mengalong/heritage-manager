@@ -109,6 +109,34 @@ def main():
             second=items()[1];assert second['info']['collection']=='人工确认馆藏' and [x['meta']['图片名称'] for x in second['photos']]==['遗址航拍图','陶碗正面'] and second['photos'][0]['meta']['出土地 / 发现地']=='测试遗址' and second['photos'][0]['meta']['说明']=='遗址整体环境。\n\n第二段说明保留。' and second['photos'][1]['meta']['材质']=='陶土'
             for x in second['photos']:post('delete',id='AM0002',file=x['name'])
             assert not items()[1]['photos']
+            selection_package=package_zip({
+                f'{i:02d}.{ext}':data
+                for i,color in enumerate(('cyan','magenta','orange'),1)
+                for ext,data in (('png',pic(color)),('json',metadata_json(**{'图片名称':f'候选图片{i}'})))
+            })
+            preview=post('package-preview',id='AM0002',data=selection_package)['images']
+            for candidate in preview:
+                prefix,image_data=candidate['thumbnail'].split(',',1)
+                assert prefix=='data:image/jpeg;base64'
+                with Image.open(io.BytesIO(base64.b64decode(image_data))) as im:
+                    assert im.format=='JPEG' and max(im.size)<=320
+            assert not items()[1]['photos']
+            prior=post('upload',id='AM0002',files=[
+                {'name':f'{name}.png','data':base64.b64encode(pic(color)).decode()}
+                for name,color in (('先删除','navy'),('原有图片','teal'))
+            ])
+            post('delete',id='AM0002',file=prior[0]['name'])
+            for invalid in ([],['99.png'],['01.png','01.png']):
+                post('package-import',ok=False,id='AM0002',data=selection_package,files=invalid)
+            assert len(items()[1]['photos'])==1
+            assert post('package-import',id='AM0002',data=selection_package,files=['03.png','01.png'])['new_images']==2
+            photos=items()[1]['photos']
+            assert [photo['meta']['图片名称'] for photo in photos]==['原有图片','候选图片3','候选图片1']
+            wait(post('build',offline=True,prefix='资料包顺序')['job'])
+            handbook=Document(p/'output/资料包顺序_图像补充版.docx')
+            captions=[paragraph.text.split('  ',1)[-1] for paragraph in handbook.paragraphs if paragraph.text.startswith('图 01.2-')]
+            assert captions==['原有图片','候选图片3','候选图片1'],captions
+            for photo in photos:post('delete',id='AM0002',file=photo['name'])
             unsafe=package_zip({'01.png':pic('cyan'),'../01.json':metadata_json()});post('package-preview',ok=False,id='AM0002',data=unsafe)
             incomplete=package_zip({'01.png':pic('cyan'),'01.json':json.dumps({'图片名称':'缺字段'},ensure_ascii=False).encode()});post('package-preview',ok=False,id='AM0002',data=incomplete)
             mpo=mpo_picture()
