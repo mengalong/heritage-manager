@@ -69,6 +69,10 @@ progress{width:100%;accent-color:var(--green)}
 #galleryStatus:not(:empty){margin-top:8px;color:var(--green)}
 .archive-panel{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
 .archive-panel details{margin:8px 0}
+.sign-entry+.sign-entry{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.recognition-panel{margin-top:6px}
+.recognition-status:empty{display:none}
+.recognition-form textarea{min-height:10rem}
 .facts{margin:7px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:6px 11px}
 .facts dt{font-size:13px;color:var(--muted)}
 .facts dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -115,6 +119,9 @@ dialog.viewer-dialog{width:min(96vw,1160px)}
 #viewerArchiveEditor form>.actions{justify-content:flex-end;border-top:1px solid var(--line);padding-top:8px}
 .viewer-dialog.editing-archive .photo-thumbs{display:flex;overflow:auto}
 .viewer-dialog.editing-archive .photo-thumbs button{flex:0 0 78px}
+@media(min-width:721px){
+  #photoDetails{max-height:calc(90dvh - 96px);overflow:auto;overscroll-behavior:contain;padding-inline-end:4px}
+}
 @media(max-width:720px){
   .viewer-layout,.visit-layout{grid-template-columns:minmax(0,1fr)}
   .visit-layout{gap:10px}

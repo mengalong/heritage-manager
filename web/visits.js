@@ -362,13 +362,99 @@
     const sign = elem('details');
     sign.append(elem('summary','展签与识别原文'));
     if (!signs.length) sign.append(elem('p','本次记录暂无展签。','muted'));
-    for (const photo of signs) sign.append(button('查看展签原图',()=>showViewer(photo,context,artifact)),
-      elem('p',photo.analysis.text || '这张展签暂无识别文字。','notes'));
+    for (const photo of signs) {
+      const entry=elem('div','','sign-entry');
+      entry.append(button('查看展签原图',()=>showViewer(photo,context,artifact)),recognitionPanel(photo));
+      sign.append(entry);
+    }
     panel.append(more,elem('h3','文物说明'),elem('p',artifact.description || '暂无说明，可在编辑档案中补充。',artifact.description?'notes':'muted'),sign);
     return panel;
   }
   const archiveValue = (artifact,key) => artifact[key] && ['start','end'].includes(key) && Number(artifact[key])<0
     ? '公元前'+Math.abs(Number(artifact[key]))+'年' : artifact[key];
+
+  const recognitionText = photo => photo?.meta.ocr_correction ?? photo?.analysis.text ?? '';
+  const hasRecognition = photo => photo.role==='展签' || photo.analysis.text || photo.analysis.error
+    || Object.hasOwn(photo.meta,'ocr_correction');
+
+  function recognitionPanel(photo) {
+    const panel=elem('div','','recognition-panel');
+    panel.dataset.recognitionPhoto=photo.id;
+    const status=elem('p','','recognition-status muted');
+    status.setAttribute('role','status');
+
+    function showText(message='') {
+      const corrected=Object.hasOwn(photo.meta,'ocr_correction');
+      const text=recognitionText(photo);
+      const controls=elem('div','','actions');
+      controls.append(button('校订文字',edit));
+      if (corrected) controls.append(elem('small','已校订','muted'));
+      status.textContent=message;
+      panel.replaceChildren(controls,elem('p',text || (!corrected && photo.analysis.error) || '暂无文字。','notes'));
+      if (corrected && photo.analysis.text) {
+        const raw=elem('details');
+        raw.append(elem('summary','查看识别原文'),elem('p',photo.analysis.text,'notes'));
+        panel.append(raw);
+      }
+      panel.append(status);
+    }
+
+    function edit() {
+      const form=elem('form','','recognition-form');
+      const label=elem('label','展签文字');
+      const field=document.createElement('textarea');
+      field.rows=8;
+      field.value=recognitionText(photo);
+      label.append(field);
+      const actions=elem('div','','actions');
+      const cancel=button('取消',()=>showText());
+      const save=elem('button','保存校订','primary');
+      save.type='submit';
+      actions.append(cancel,save);
+      if (Object.hasOwn(photo.meta,'ocr_correction')) actions.append(button('恢复识别原文',()=>persist(null)));
+      const error=elem('p','','error');
+      error.setAttribute('role','alert');
+      form.append(label,error,actions);
+      panel.replaceChildren(form);
+      field.focus();
+      form.onsubmit=event=>{event.preventDefault();persist(field.value);};
+
+      async function persist(value) {
+        if (save.disabled) return;
+        const root=panel.closest('#photoDetails,#reviewGroups,#visitContent,#libraryContent');
+        const buttons=[...actions.querySelectorAll('button')];
+        buttons.forEach(control=>{control.disabled=true;});
+        field.readOnly=true;
+        error.textContent='';
+        try {
+          await api('save-photo',{id:photo.id,ocr_correction:value});
+        } catch (reason) {
+          error.textContent=reason.message;
+          buttons.forEach(control=>{control.disabled=false;});
+          field.readOnly=false;
+          return;
+        }
+        if (value===null) delete photo.meta.ocr_correction;
+        else photo.meta.ocr_correction=value;
+        const message=value===null ? '已恢复识别原文。' : '展签文字已保存。';
+        showText(message);
+        try {
+          await reloadArchive();
+          if ($('visitReview').open) renderReview();
+          const target=[...(root?.querySelectorAll('[data-recognition-photo]') || [])]
+            .find(item=>item.dataset.recognitionPhoto===photo.id);
+          if (!target) return;
+          for (let detail=target.closest('details');detail;detail=detail.parentElement.closest('details')) detail.open=true;
+          target.querySelector('.recognition-status').textContent=message;
+          if (target.getClientRects().length) target.querySelector('button').focus({preventScroll:true});
+        } catch (reason) {
+          pageError(reason);
+        }
+      }
+    }
+    showText();
+    return panel;
+  }
 
   function openVisitEditor(visit=null) {
     editingVisit = visit?.id;
@@ -628,9 +714,9 @@
           draft.anchor=photo.id===draft.anchor ? '' : photo.id;
           renderReview();
         }));
-        if(photo.analysis.text || photo.analysis.error) {
+        if(sign || hasRecognition(photo)) {
           const detail=elem('details','','review-ocr');
-          detail.append(elem('summary','查看识别文字'),elem('p',photo.analysis.text||photo.analysis.error,'notes'));
+          detail.append(elem('summary','查看展签文字'),recognitionPanel(photo));
           card.append(detail);
         }
         grid.append(card);
@@ -732,7 +818,7 @@
     const draft=$('visitReview').open ? review : current.draft;
     const fields=draftFields(group);
     const anchor=current.photos.find(photo=>photo.id===group.anchor);
-    const description=fields.description ?? (anchor?.analysis.text || '').split('\n')
+    const description=fields.description ?? recognitionText(anchor).split('\n')
       .filter(line=>line.trim() && line.trim()!==group.name.trim()).join('\n');
     openArtifactEditor({...fields,name:group.name,description},
       {mode,id:group.id,draft,visit:current.visit.id});
@@ -1000,9 +1086,9 @@
     for(const [label,value] of [['照片说明',photo.description],['备注',photo.meta.notes]]){
       if(value)info.append(elem('h3',label),elem('p',value,'notes'));
     }
-    if(photo.analysis.text || photo.analysis.error){
+    if(hasRecognition(photo) || context.draft?.groups.some(group=>group.anchor===photo.id)){
       const raw=elem('details');
-      raw.append(elem('summary','此图识别文字'),elem('p',photo.analysis.text || photo.analysis.error,'notes'));
+      raw.append(elem('summary','此图展签文字'),recognitionPanel(photo));
       info.append(raw);
     }
     const linked=catalogData.items.filter(item=>photo.artifacts.includes(item.id));

@@ -80,6 +80,10 @@ def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec='milliseconds')
 
 
+def recognition_text(photo):
+    return photo.get('meta',{}).get('ocr_correction',photo.get('analysis',{}).get('text',''))
+
+
 def digest(path):
     with path.open('rb') as file:
         return hashlib.file_digest(file, 'sha256').hexdigest()
@@ -286,7 +290,7 @@ class VisitLibrary:
     @staticmethod
     def draft_era(group,photos):
         fields = group['fields']
-        detected = era_suggestion(photos.get(group['anchor'],{}).get('analysis',{}).get('text',''))
+        detected = era_suggestion(recognition_text(photos.get(group['anchor'],{})))
         if fields.get('period') and fields['period']==detected.get('period') and not {'start','end'} & fields.keys():
             return {key:detected[key] for key in ('start','end') if key in detected}
         if any(key in fields for key in ('period','era_raw','start','end')):
@@ -572,7 +576,7 @@ class VisitLibrary:
                 group = groups[gid]
                 fields = {**self.draft_era(group,photos),**group['fields'],'name':group['name']}
                 if 'description' not in fields:
-                    anchor = photos.get(group['anchor'],{}).get('analysis',{}).get('text','')
+                    anchor = recognition_text(photos.get(group['anchor'],{}))
                     fields['description'] = '\n'.join(line for line in anchor.splitlines()
                                                        if line.strip() and line.strip()!=group['name'])
                 self.archive_group(db,vid,group,fields,None,now)
@@ -600,12 +604,21 @@ class VisitLibrary:
     def save_photo(self,data):
         pid = data['id']
         with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT * FROM photos WHERE id=?',(pid,)).fetchone()
             if not row:
                 raise ValueError('照片不存在')
             meta = json.loads(row['meta'])
             if 'notes' in data:
                 meta['notes'] = text(data['notes'],12000)
+            if 'ocr_correction' in data:
+                correction = data['ocr_correction']
+                if correction is None:
+                    meta.pop('ocr_correction',None)
+                elif isinstance(correction,str) and len(correction)<=120000:
+                    meta['ocr_correction'] = correction
+                else:
+                    raise ValueError('展签文字须为不超过 120000 字符的文本')
             db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
                        (text(data.get('name',row['name']),500),text(data.get('role',row['role']),80),
                         text(data.get('description',row['description']),12000),json.dumps(meta,ensure_ascii=False),pid))

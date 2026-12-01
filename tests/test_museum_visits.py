@@ -186,13 +186,26 @@ server.main()
             ])
             assert draft['suggested_eras']['quick-a']['start']=='386'
             assert all(group['updated_at'] for group in draft['groups'])
+            correction='测试造像\n北魏（405—406年）\n\n  人工校订说明  \n'
+            post('save-photo',id=third,ocr_correction=correction)
+            corrected=get('detail',id=vid)
+            corrected_photo=next(photo for photo in corrected['photos'] if photo['id']==third)
+            assert corrected_photo['meta']['ocr_correction']==correction
+            assert '386—534' in corrected_photo['analysis']['text']
+            assert corrected['suggested_eras']['quick-a']['start']=='405'
+            post('save-photo',ok=False,id=third,ocr_correction=['无效'])
+            post('save-photo',id=third,ocr_correction=None)
+            restored=get('detail',id=vid)
+            restored_photo=next(photo for photo in restored['photos'] if photo['id']==third)
+            assert 'ocr_correction' not in restored_photo['meta'] and restored['suggested_eras']['quick-a']['start']=='386'
+            post('save-photo',id=third,ocr_correction=correction)
             prior=get('detail',id=vid)
             post('confirm-groups',ok=False,visit=vid,revision=draft['revision'],ids=['quick-a','quick-empty'])
             assert get('detail',id=vid)==prior
             confirmed=post('confirm-groups',visit=vid,revision=draft['revision'],ids=['quick-a','quick-b'])
             groups={artifact['name']:artifact for artifact in confirmed['artifacts']}
-            assert groups['测试造像']['period']=='北魏' and groups['测试造像']['end']=='534'
-            assert groups['测试造像']['description'].endswith('展签说明') and groups['测试附图']['description']=='手工说明'
+            assert groups['测试造像']['period']=='北魏' and groups['测试造像']['end']=='406'
+            assert groups['测试造像']['description'].endswith('人工校订说明') and groups['测试附图']['description']=='手工说明'
             assert groups['测试造像']['confirmed_at']==groups['测试附图']['confirmed_at']
             assert groups['测试造像']['updated_at']==groups['测试造像']['confirmed_at']
             assert [group['id'] for group in confirmed['draft']['groups']]==['quick-empty']
