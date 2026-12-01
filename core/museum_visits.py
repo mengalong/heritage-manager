@@ -294,6 +294,13 @@ class VisitLibrary:
     def catalog(self, filters):
         with self.db() as db:
             rows = self.artifact_rows(db)
+            saved_fields = list(rows)
+            for draft in db.execute('SELECT groups FROM drafts'):
+                saved_fields.extend(group.get('fields',{}) for group in json.loads(draft['groups']))
+            saved_periods = {}
+            for fields in saved_fields:
+                if period := fields.get('period'):
+                    saved_periods.setdefault(fields.get('scheme',''),set()).add(period)
             cover = {}
             for row in db.execute("""SELECT l.artifact,l.photo FROM links l JOIN photos p ON l.photo=p.id
                 ORDER BY CASE p.role WHEN '全景' THEN 0 WHEN '展签' THEN 2 ELSE 1 END,p.position"""):
@@ -306,7 +313,8 @@ class VisitLibrary:
                        for key,value in filters.items() if key in FACETS):
                     continue
                 matches.append({**row,'cover':cover.get(row['id'])})
-        return {'items':order_artifacts(matches),'options':options,'pinned':self.pinned(),'fields':ARTIFACT_FIELDS,'schemes':SCHEMES}
+        return {'items':order_artifacts(matches),'options':options,'pinned':self.pinned(),'fields':ARTIFACT_FIELDS,
+                'schemes':SCHEMES,'saved_periods':{scheme:sorted(periods) for scheme,periods in saved_periods.items()}}
 
     def artifact_detail(self, aid):
         with self.db() as db:

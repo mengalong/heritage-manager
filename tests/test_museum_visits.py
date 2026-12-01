@@ -112,9 +112,10 @@ server.main()
             assert all(path.is_file() for path in source.iterdir())
             draft=post('save-groups',visit=vid,revision=0,groups=[
                 {'id':'group-a','name':'测试鼎','photos':[first,second],'anchor':first},
-                {'id':'group-b','name':'测试陶盆','photos':[third]},
+                {'id':'group-b','name':'测试陶盆','photos':[third],'fields':{'period':'北魏'}},
             ])
             assert draft['revision']==1
+            assert get('catalog')['saved_periods']=={'':['北魏']}
             post('save-groups',ok=False,visit=vid,revision=0,groups=[])
             aid=post('confirm',visit=vid,group='group-a',revision=1,fields={
                 'name':'测试鼎','scheme':'中国通史','period':'西周','phase':'早期','kind':'鼎',
@@ -133,7 +134,8 @@ server.main()
             move(archived,pending,ok=False,detail=detail)
             state=move(archived,pending)
             pottery=post('confirm',visit=vid,group='group-b',revision=state['draft']['revision'],fields={
-                'name':'测试陶盆','culture':'仰韶文化','arch_type':'半坡类型','material':'陶'})['id']
+                'name':'测试陶盆','period':'北魏','culture':'仰韶文化','arch_type':'半坡类型','material':'陶'})['id']
+            assert get('catalog',period='西周')['saved_periods']=={'中国通史':['西周'],'':['北魏']}
             assert [x['id'] for x in get('catalog',period='西周',kind='鼎',material='青铜')['items']]==[aid]
             assert [x['id'] for x in get('catalog',culture='仰韶文化',arch_type='半坡类型',material='陶')['items']]==[pottery]
             assert not get('catalog',period='西周',material='陶')['items']

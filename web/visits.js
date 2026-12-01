@@ -621,6 +621,7 @@
 
   function openArtifactEditor(artifact,group=null) {
     archiveEdit={artifact,group};
+    const editor=archiveEdit;
     const confirming=group?.mode==='confirm';
     $('archiveEditTitle').textContent=confirming ? '确认归档' : group ? '编辑文物档案 · 待确认' : '编辑文物档案';
     $('archiveEditError').textContent='';
@@ -629,6 +630,8 @@
     existing.replaceChildren(new Option('新建文物档案',''),...catalogData.items.map(item=>new Option(
       [item.name,item.period,item.collection].filter(Boolean).join(' · '),item.id)));
     const fields=$('archiveEditFields');
+    const periodChoices=document.createElement('select');
+    periodChoices.setAttribute('aria-label','选择历史时期');
     fields.replaceChildren(...catalogData.fields.map(([key,label])=>{
       const multiline=['description','notes','context','provenance'].includes(key);
       const field=elem('label',label,multiline?'full-row':'');
@@ -637,26 +640,54 @@
       input.value=artifact[key] || '';
       if(key==='name')input.required=true;
       if(['start','end'].includes(key))input.placeholder='公元前用负数，例如 -900';
-      if(['scheme','period','phase'].includes(key)){
+      if(key==='period'){
+        const row=elem('div','','period-field');
+        field.append(input);
+        row.append(field,periodChoices);
+        periodChoices.onchange=()=>{
+          if (periodChoices.value) input.value=periodChoices.value;
+          periodChoices.selectedIndex=0;
+        };
+        return row;
+      }
+      if(['scheme','phase'].includes(key)){
         const list=document.createElement('datalist');
         list.id='archive-options-'+key;
-        const fill=()=>{
-          const values=key==='scheme'?Object.keys(catalogData.schemes):key==='phase'?['早期','中期','晚期']
-            : catalogData.schemes[fields.querySelector('[name=scheme]')?.value || artifact.scheme] || [...new Set(Object.values(catalogData.schemes).flat())];
-          list.replaceChildren(...values.map(value=>new Option(value,value)));
-        };
+        const values=key==='scheme' ? Object.keys(catalogData.schemes) : ['早期','中期','晚期'];
+        list.replaceChildren(...values.map(value=>new Option(value,value)));
         input.setAttribute('list',list.id);
-        input.onfocus=fill;
         field.append(input,list);
       } else field.append(input);
       return field;
     }));
+    const schemeField=fields.querySelector('[name=scheme]');
+    const fillPeriods=()=>{
+      const scheme=schemeField.value.trim();
+      const presets=new Map(Object.entries(catalogData.schemes));
+      const saved=new Map(Object.entries(catalogData.saved_periods || {}));
+      const choices=new Set([
+        ...(saved.get(scheme) || []),...(saved.get('') || []),
+        ...(presets.get(scheme) || [...presets.values()].flat()),...[...saved.values()].flat(),
+      ]);
+      const placeholder=new Option('选择时期','');
+      placeholder.disabled=true;
+      periodChoices.replaceChildren(placeholder,...[...choices].map(value=>new Option(value,value)));
+      periodChoices.value='';
+    };
+    schemeField.oninput=fillPeriods;
+    fillPeriods();
     existing.onchange=()=>{
       fields.hidden=Boolean(existing.value);
       fields.querySelector('[name=name]').required=!existing.value;
     };
     fields.hidden=false;
     $('artifactEditor').showModal();
+    api('catalog').then(data=>{
+      if (archiveEdit!==editor || !$('artifactEditor').open) return;
+      if (JSON.stringify(catalogData.saved_periods)===JSON.stringify(data.saved_periods)) return;
+      catalogData.saved_periods=data.saved_periods;
+      fillPeriods();
+    }).catch(()=>{});
   }
 
   $('artifactForm').onsubmit=async event=>{

@@ -75,6 +75,9 @@ progress{width:100%;accent-color:var(--green)}
 .edit-fields,.facet-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px}
 .facet-filters{grid-template-columns:repeat(auto-fit,minmax(136px,1fr))}
 .edit-fields label.full-row{grid-column:1/-1}
+.period-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px;margin:8px 0}
+.period-field label{margin:0}
+.period-field select{width:auto;max-width:7em}
 .library-list img{width:100%;height:145px;object-fit:contain;background:#efede6;border-radius:4px}
 .review-group{margin:8px 0}
 .review-group .heading>input{width:min(100%,300px)}
@@ -112,4 +115,4 @@ dialog.viewer-dialog{width:min(96vw,1160px)}
   .visit-directory{position:static;max-height:none;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto}
   .visit-jumps{grid-column:1/-1;max-height:10rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
 }
-@media(max-width:560px){.source-row{grid-template-columns:55px minmax(0,1fr)}.source-row img{width:55px;height:47px}.source-row>.actions{grid-column:2}}
+@media(max-width:560px){.source-row{grid-template-columns:55px minmax(0,1fr)}.source-row img{width:55px;height:47px}.source-row>.actions{grid-column:2}.period-field{grid-column:1/-1}}
