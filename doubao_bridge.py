@@ -205,6 +205,15 @@ def attach_images(page, files):
         chooser.set_files(files[0], timeout=25000)
         for file in files[1:]:
             open_file_chooser(page).set_files(file, timeout=25000)
+    from playwright.sync_api import TimeoutError
+
+    for file in files:
+        card = page.get_by_test_id('attachment-image-card').and_(page.get_by_label(file.name, exact=True))
+        try:
+            card.wait_for(state='visible', timeout=20000)
+        except TimeoutError as exc:
+            reject_auth_gate(page)
+            raise BridgeError('upload', f'没有看到照片 {file.name} 的附件卡片。') from exc
 
 
 def send_prompt(page, prompt):
@@ -237,6 +246,11 @@ def extract_reply(text, batch_id):
     return None
 
 
+def has_conversation_id(url):
+    parts = urlsplit(url).path.strip('/').split('/')
+    return len(parts) >= 2 and parts[0] in ('chat', 'work') and not parts[-1].startswith('local_')
+
+
 def wait_for_reply(page, batch_id, timeout):
     deadline = time.monotonic() + timeout
     stop = page.get_by_role('button', name=STOP_LABEL)
@@ -256,7 +270,10 @@ def wait_for_reply(page, batch_id, timeout):
             return {**reply, 'conversation_url': page.url}
         previous = reply
         page.wait_for_timeout(1000)
-    raise BridgeError('reply', '未拿到本批完整 JSON。可在豆包查看任务状态，或运行 read 继续取回结果。',
+    if has_conversation_id(page.url):
+        raise BridgeError('reply', '未拿到本批完整 JSON。可在豆包查看任务状态，或运行 read 继续取回结果。',
+                          batch_id=batch_id, conversation_url=page.url)
+    raise BridgeError('delivery', '网页没有返回可重开的会话。本次是否提交成功需要在豆包任务列表中确认。',
                       batch_id=batch_id, conversation_url=page.url)
 
 
@@ -300,8 +317,8 @@ def login(profile):
 def read(conversation_url, batch_id, profile, timeout, headed):
     current = urlsplit(conversation_url)
     expected = urlsplit(HOME_URL)
-    if (current.scheme, current.netloc) != (expected.scheme, expected.netloc) or not current.path.startswith(('/chat/', '/work/')):
-        raise BridgeError('reply', '会话链接须是豆包对话页。')
+    if (current.scheme, current.netloc) != (expected.scheme, expected.netloc) or not has_conversation_id(conversation_url):
+        raise BridgeError('reply', '请提供豆包返回的正式会话链接。')
     if not re.fullmatch(r'[0-9a-f]{32}', batch_id):
         raise BridgeError('reply', '批次编号格式无效。')
     with browser(profile, headed) as page:

@@ -21,6 +21,7 @@ WORK_PAGE = """
 <div role="option" id="choose" hidden>上传文件或图片</div>
 <input type="file" multiple accept="image/jpeg" hidden>
 <div class="ProseMirror" contenteditable="true" style="min-height:30px"></div>
+<div id="attachments"></div>
 <p id="uploading" hidden>上传中</p>
 <button data-testid="chat_input_send_button" aria-label="发送" disabled>发送</button>
 <button id="stop" hidden>停止生成</button>
@@ -48,6 +49,13 @@ choose.onclick = () => {
 files.onchange = () => {
   get('#uploading').hidden = false;
   setTimeout(() => {
+    get('#attachments').replaceChildren(...Array.from(files.files, file => {
+      const card = document.createElement('button');
+      card.dataset.testid = 'attachment-image-card';
+      card.setAttribute('aria-label', file.name);
+      card.textContent = file.name;
+      return card;
+    }));
     get('#uploading').hidden = true;
     send.disabled = false;
   }, 700);
@@ -55,9 +63,11 @@ files.onchange = () => {
 send.onclick = () => {
   const batchId = editor.textContent.match(/批次编号：([0-9a-f]+)/)[1];
   const pending = editor.textContent.includes('测试续读');
+  const temporary = editor.textContent.includes('测试临时会话');
   const answer = {batch_id: batchId, result: {names: Array.from(files.files, file => file.name)}};
   get('#stop').hidden = false;
-  history.pushState(null, '', '/chat/task');
+  history.pushState(null, '', temporary ? '/chat/local_test' : '/chat/task');
+  if (temporary) return;
   localStorage.setItem('taskResult', JSON.stringify(answer));
   localStorage.setItem('submissions', String(Number(localStorage.getItem('submissions') || '0') + 1));
   if (!pending) {
@@ -140,6 +150,13 @@ class BrowserBridgeTests(unittest.TestCase):
                     with bridge.browser(profile, headed=False) as page:
                         page.goto(base + '/chat/')
                         self.assertEqual(page.evaluate("localStorage.getItem('submissions')"), '2')
+                    with self.assertRaises(bridge.BridgeError) as failure:
+                        bridge.recognize(photos, profile, instructions='测试临时会话', timeout=2)
+                    self.assertEqual(failure.exception.stage, 'delivery')
+                    self.assertTrue(failure.exception.details['send_clicked'])
+                    with self.assertRaises(bridge.BridgeError) as cannot_resume:
+                        bridge.read(base + '/chat/local_test', details['batch_id'], profile, 10, False)
+                    self.assertIn('正式会话', str(cannot_resume.exception))
                 with patch.object(bridge, 'HOME_URL', base + '/guest/'):
                     with self.assertRaises(bridge.BridgeError) as failure:
                         bridge.recognize(photos, profile, timeout=5)
