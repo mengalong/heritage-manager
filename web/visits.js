@@ -147,16 +147,18 @@
       content.append(section);
     }
     if (galleryMode!=='photos') {
-      const ungrouped = new Map(pending(current).map(photo=>[photo.id,photo]));
+      const ungrouped = new Map(current.photos.filter(photo=>!photo.artifacts.length).map(photo=>[photo.id,photo]));
       if (galleryMode==='objects') {
+        const available = new Map(current.photos.map(photo=>[photo.id,photo]));
         const suggestions = elem('section','','gallery-section');
         suggestions.append(elem('h2','建议分组 · 待确认'));
         for (const group of current.draft.groups) {
           const photos = [];
           for (const id of group.photos) {
-            const photo = ungrouped.get(id);
+            const photo = available.get(id);
             if (!photo) continue;
             photos.push(photo);
+            available.delete(id);
             ungrouped.delete(id);
           }
           if (!photos.length) continue;
@@ -172,9 +174,10 @@
         }
         if (suggestions.childElementCount>1) content.append(suggestions);
       }
-      const scenes = current.photos.filter(photo=>!photo.artifacts.length && photo.role==='环境照');
+      const loose = [...ungrouped.values()];
+      const scenes = loose.filter(photo=>photo.role==='环境照');
       const pendingLabel = galleryMode==='objects' ? '未分组照片' : '待确认照片';
-      for (const [label,photos] of [['参观现场',scenes],[pendingLabel,[...ungrouped.values()]]]) {
+      for (const [label,photos] of [['参观现场',scenes],[pendingLabel,loose.filter(photo=>photo.role!=='环境照')]]) {
         if (!photos.length) continue;
         const section = elem('section','','gallery-section');
         section.append(elem('h2',label),photoGrid(photos,current));
@@ -353,13 +356,13 @@
   };
 
   const pending = data => data.photos.filter(photo=>!photo.artifacts.length && photo.role!=='环境照');
-  let review, archiveEdit, viewer;
-  const reviewedSelection = new Set();
+  let review, archiveEdit, viewer, reviewBusy=false;
+  const reviewedSelection = new Map();
 
   function showAnalysisStatus() {
     const job = current.analysis, active=job?.state==='running';
     $('analyseVisit').disabled = active || !pending(current).length;
-    $('showReview').disabled = !pending(current).length;
+    $('showReview').disabled = !current.photos.length;
     const state = {running:'正在识别',done:'识别结束',failed:'识别失败',interrupted:'识别已中断'};
     $('analysisStatus').textContent = job ? state[job.state]+' · '+job.done+' / '+job.total+' 张' +
       (job.error ? ' · '+job.error : '') : '';
@@ -380,56 +383,90 @@
     if (!current) return;
     review = structuredClone(current.draft);
     reviewedSelection.clear();
+    $('groupDestination').value='';
     $('reviewError').textContent = '';
     renderReview();
     $('visitReview').showModal();
-    if (groupId) {
-      const group = [...$('reviewGroups').children].find(panel=>panel.dataset.groupId===groupId);
-      group?.querySelector('input').focus({preventScroll:true});
-      group?.scrollIntoView({block:'start'});
-    }
+    if (groupId) focusReviewGroup('draft:'+groupId);
+  }
+
+  function focusReviewGroup(ref) {
+    const group = [...$('reviewGroups').children].find(panel=>panel.dataset.groupId===ref);
+    group?.querySelector('input')?.focus({preventScroll:true});
+    group?.scrollIntoView({block:'start'});
   }
 
   function groupChoices(target){
     const previous=target.value;
-    target.replaceChildren(new Option('待确认',''),...review.groups.map((group,index)=>
-      new Option(group.name || '未命名分组 '+(index+1),group.id)));
+    const placeholder = new Option('选择目标分组','');
+    placeholder.disabled = true;
+    target.replaceChildren(placeholder,new Option('移出所选分组','ungrouped'));
+    for (const [label,options] of [
+      ['待确认分组',review.groups.map((group,index)=>new Option(group.name || '未命名分组 '+(index+1),'draft:'+group.id))],
+      ['已归档文物',current.artifacts.map(artifact=>new Option(artifact.name,'artifact:'+artifact.id))],
+    ]) {
+      if (!options.length) continue;
+      const section=document.createElement('optgroup');
+      section.label=label;
+      section.append(...options);
+      target.append(section);
+    }
+    target.value='';
     if ([...target.options].some(option=>option.value===previous)) target.value=previous;
   }
 
-  function updateReviewSelection() {
-    $('moveGroupPhotos').disabled = !reviewedSelection.size;
-    $('reviewStatus').textContent = '已选 '+reviewedSelection.size+' 张。可选中整组移动，也可选部分照片拆分。';
+  function updateReviewSelection(message='') {
+    $('moveGroupPhotos').disabled = reviewBusy || !reviewedSelection.size || !$('groupDestination').value;
+    const count=new Set([...reviewedSelection.values()].map(item=>item.photo)).size;
+    $('reviewStatus').textContent = message || ('已选 '+count+' 张。选择目标组后，点击「移动并保存」。');
   }
+  $('groupDestination').onchange = () => updateReviewSelection();
+  $('visitReview').oncancel = event => { if (reviewBusy) event.preventDefault(); };
 
-  function renderReview() {
-    const container=$('reviewGroups'), lookup=new Map(pending(current).map(photo=>[photo.id,photo]));
+  function renderReview(message='') {
+    const container=$('reviewGroups'), lookup=new Map(current.photos.map(photo=>[photo.id,photo]));
     const used=new Set(review.groups.flatMap(group=>group.photos));
+    const loose = current.photos.filter(photo=>!photo.artifacts.length && !used.has(photo.id)).map(photo=>photo.id);
+    const sections = [
+      {ref:'ungrouped',name:'未分组照片',photos:loose},
+      ...review.groups.map(draft=>({ref:'draft:'+draft.id,draft,photos:draft.photos})),
+      ...current.artifacts.map(artifact=>({ref:'artifact:'+artifact.id,name:artifact.name,archived:true,
+        photos:current.photos.filter(photo=>photo.artifacts.includes(artifact.id)).map(photo=>photo.id)})),
+    ];
     container.replaceChildren();
     groupChoices($('groupDestination'));
-    for (const group of [{id:'',name:'待确认照片',photos:[...lookup.keys()].filter(id=>!used.has(id))},...review.groups]) {
+    for (const group of sections) {
       const photos=group.photos.map(id=>lookup.get(id)).filter(Boolean);
-      if (!group.id && !photos.length) continue;
+      if (group.ref==='ungrouped' && !photos.length) continue;
       const panel=elem('section','','box review-group');
-      panel.dataset.groupId=group.id;
+      panel.dataset.groupId=group.ref;
       const head=elem('div','','heading');
       const actions=elem('div','','actions');
-      if (group.id) {
+      const draft=group.draft;
+      if (draft) {
         const name=document.createElement('input');
-        name.value=group.name;
+        name.value=draft.name;
         name.placeholder='文物或遗迹名称';
         name.setAttribute('aria-label','文物或遗迹名称');
-        name.oninput=()=>{group.name=name.value;groupChoices($('groupDestination'));};
+        name.oninput=()=>{draft.name=name.value;groupChoices($('groupDestination'));updateReviewSelection();};
         head.append(name);
-        actions.append(button('确认归档',()=>confirmGroup(group),'primary'),
-          button('拆回待确认',()=>{
-            review.groups=review.groups.filter(item=>item!==group);
-            renderReview();
-          }));
+        actions.append(button('确认归档',()=>confirmGroup(draft),'primary'),
+          button('拆分组',()=>runReviewUpdate(async()=>{
+            await saveDraft(review.groups.filter(item=>item!==draft));
+            reviewedSelection.clear();
+            renderReview('已拆开分组并保存。');
+          })));
         actions.firstChild.disabled=!photos.length;
-      } else head.append(elem('h3',group.name));
+      } else {
+        const title=elem('div');
+        title.append(elem('h3',group.name));
+        if (group.archived) title.append(elem('small','已归档','muted'));
+        head.append(title);
+      }
+      const selectionKey=photo=>JSON.stringify([group.ref,photo.id]);
+      const selectPhoto=photo=>reviewedSelection.set(selectionKey(photo),{photo:photo.id,source:group.ref});
       const toggle=button('选择整组',()=>{
-        for(const photo of photos) reviewedSelection.add(photo.id);
+        photos.forEach(selectPhoto);
         renderReview();
       });
       toggle.disabled=!photos.length;
@@ -444,17 +481,18 @@
         card.append(controls);
         const check=document.createElement('input');
         check.type='checkbox';
-        check.checked=reviewedSelection.has(photo.id);
+        check.checked=reviewedSelection.has(selectionKey(photo));
         const label=elem('label','','checkbox');
-        label.append(check,document.createTextNode(photo.id===group.anchor ? '展签 · 选择照片' : '选择照片'));
+        const sign=photo.id===draft?.anchor || photo.role==='展签';
+        label.append(check,document.createTextNode(sign ? '展签 · 选择照片' : '选择照片'));
         check.onchange=()=>{
-          if(check.checked) reviewedSelection.add(photo.id);
-          else reviewedSelection.delete(photo.id);
+          if(check.checked) selectPhoto(photo);
+          else reviewedSelection.delete(selectionKey(photo));
           updateReviewSelection();
         };
         controls.append(label);
-        if (group.id) controls.append(button(photo.id===group.anchor ? '取消展签标记' : '设为展签',()=>{
-          group.anchor=photo.id===group.anchor ? '' : photo.id;
+        if (draft) controls.append(button(photo.id===draft.anchor ? '取消展签标记' : '设为展签',()=>{
+          draft.anchor=photo.id===draft.anchor ? '' : photo.id;
           renderReview();
         }));
         if(photo.analysis.text || photo.analysis.error) {
@@ -468,48 +506,65 @@
       else panel.append(elem('p','可将选中的照片移到此分组。','muted'));
       container.append(panel);
     }
-    updateReviewSelection();
+    updateReviewSelection(message);
   }
 
   $('newGroup').onclick = () => {
     const group={id:crypto.randomUUID(),name:'',anchor:'',photos:[],fields:{}};
     review.groups.push(group);
     renderReview();
-    $('groupDestination').value=group.id;
-    $('reviewGroups').lastElementChild.querySelector('input').focus();
-  };
-  $('moveGroupPhotos').onclick = () => {
-    const target=review.groups.find(group=>group.id===$('groupDestination').value);
-    for (const group of review.groups) {
-      group.photos=group.photos.filter(id=>!reviewedSelection.has(id));
-      if (reviewedSelection.has(group.anchor)) group.anchor='';
-    }
-    if (target) target.photos.push(...reviewedSelection);
-    reviewedSelection.clear();
-    renderReview();
+    $('groupDestination').value='draft:'+group.id;
+    updateReviewSelection();
+    focusReviewGroup('draft:'+group.id);
   };
 
-  async function saveDraft() {
-    review = await api('save-groups',{visit:current.visit.id,...review});
+  $('moveGroupPhotos').onclick = () => runReviewUpdate(async()=>{
+    const target=$('groupDestination').value;
+    const moves=[...reviewedSelection.values()];
+    const data=await api('move-photos',{visit:current.visit.id,...review,target,moves});
+    showDetail(data);
+    review=structuredClone(current.draft);
+    reviewedSelection.clear();
+    const count=new Set(moves.map(item=>item.photo)).size;
+    renderReview('已调整 '+count+' 张照片的归属并保存。');
+  });
+
+  async function runReviewUpdate(action) {
+    if (reviewBusy) return;
+    reviewBusy=true;
+    $('closeReview').disabled=true;
+    $('reviewControls').inert=true;
+    $('reviewGroups').inert=true;
+    $('reviewError').textContent='';
+    try { await action(); }
+    catch (error) { $('reviewError').textContent=error.message; }
+    finally {
+      reviewBusy=false;
+      $('closeReview').disabled=false;
+      $('reviewControls').inert=false;
+      $('reviewGroups').inert=false;
+      $('moveGroupPhotos').disabled = !reviewedSelection.size || !$('groupDestination').value;
+    }
+  }
+
+  async function saveDraft(groups=review.groups) {
+    review = await api('save-groups',{visit:current.visit.id,revision:review.revision,groups});
     current.draft=structuredClone(review);
     renderDetail();
-    $('reviewError').textContent='';
   }
-  $('saveGroups').onclick = async () => {
-    $('saveGroups').disabled=true;
-    try { await saveDraft();$('reviewStatus').textContent='分组草稿已保存。'; }
-    catch (error) { $('reviewError').textContent=error.message; }
-    finally { $('saveGroups').disabled=false; }
-  };
-  async function confirmGroup(group) {
-    try {
+  $('saveGroups').onclick = () => runReviewUpdate(async()=>{
+    await saveDraft();
+    renderReview('分组草稿已保存。');
+  });
+  function confirmGroup(group) {
+    return runReviewUpdate(async()=>{
       await saveDraft();
       const anchor=current.photos.find(photo=>photo.id===group.anchor);
       const description=group.fields.description || (anchor?.analysis.text || '').split('\n')
         .filter(line=>line.trim() && line.trim()!==group.name.trim()).join('\n');
       openArtifactEditor({...group.fields,name:group.name,description},
         {id:group.id,revision:review.revision,visit:current.visit.id});
-    } catch (error) { $('reviewError').textContent=error.message; }
+    });
   }
 
   function openArtifactEditor(artifact,group=null) {
@@ -560,13 +615,13 @@
     try {
       if(group)await api('confirm',{visit:group.visit,group:group.id,revision:group.revision,artifact:data.existing,fields:data});
       else await api('save-artifact',{id:artifact.id,fields:data});
-      $('artifactEditor').close();
       await reloadArchive();
+      $('artifactEditor').close();
       if(group && $('visitReview').open) {
         review=structuredClone(current.draft);
         reviewedSelection.clear();
         renderReview();
-        $('reviewStatus').textContent='本组已归档。';
+        $('reviewStatus').textContent='本组已归档，可以继续调整照片。';
       }
     } catch(error){$('archiveEditError').textContent=error.message;}
     finally{if(submit)submit.disabled=false;}

@@ -56,6 +56,12 @@ CREATE TABLE IF NOT EXISTS links (
  PRIMARY KEY(artifact,photo)
 );
 CREATE INDEX IF NOT EXISTS links_by_photo ON links(photo);
+CREATE TABLE IF NOT EXISTS visit_artifacts (
+ visit TEXT NOT NULL REFERENCES visits(id), artifact TEXT NOT NULL REFERENCES artifacts(id),
+ PRIMARY KEY(visit,artifact)
+);
+INSERT OR IGNORE INTO visit_artifacts
+ SELECT DISTINCT p.visit,l.artifact FROM links l JOIN photos p ON p.id=l.photo;
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS analysis_jobs (
  visit TEXT PRIMARY KEY REFERENCES visits(id), state TEXT NOT NULL,
@@ -249,7 +255,7 @@ class VisitLibrary:
         with self.db() as db:
             visit = dict(self.require_visit(db,vid))
             photos = self.photo_rows(db,vid)
-            ids = {aid for photo in photos for aid in photo['artifacts']}
+            ids = {row['artifact'] for row in db.execute('SELECT artifact FROM visit_artifacts WHERE visit=?',(vid,))}
             artifacts = order_artifacts([row for row in self.artifact_rows(db) if row['id'] in ids])
             draft = self.draft(db,vid)
             job = db.execute('SELECT * FROM analysis_jobs WHERE visit=?',(vid,)).fetchone()
@@ -341,33 +347,91 @@ class VisitLibrary:
 
     def save_groups(self,data):
         vid = data['visit']
-        groups = data['groups']
-        if not isinstance(groups,list):
-            raise ValueError('分组格式无效')
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.require_visit(db,vid)
             draft = self.draft(db,vid)
             if data.get('revision') != draft['revision']:
                 raise ValueError('分组已更新，请刷新后重新操作')
-            available = {row['id'] for row in self.photo_rows(db,vid) if not row['artifacts']}
-            used = set()
-            ids = set()
-            cleaned = []
-            for group in groups:
-                members = group.get('photos',[])
-                gid = text(group.get('id',''),64)
-                if not gid or gid in ids or not isinstance(members,list) or len(members)!=len(set(members)):
-                    raise ValueError('分组或照片重复')
-                if any(pid not in available or pid in used for pid in members):
-                    raise ValueError('照片已归档或不属于本次参观')
-                used.update(members)
-                ids.add(gid)
-                anchor = group.get('anchor','')
-                cleaned.append({'id':gid,'name':text(group.get('name',''),160),'photos':members,
-                                'anchor':anchor if anchor in members else '',
-                                'fields':self.clean_fields(group.get('fields',{}),require_name=False)})
+            available = {row['id'] for row in self.photo_rows(db,vid)}
+            cleaned = self.clean_groups(data['groups'],available)
             return self.write_draft(db,vid,draft['revision'],cleaned)
+
+    def clean_groups(self,groups,available):
+        if not isinstance(groups,list) or any(not isinstance(group,dict) for group in groups):
+            raise ValueError('分组格式无效')
+        used = set()
+        ids = set()
+        cleaned = []
+        for group in groups:
+            members = group.get('photos',[])
+            gid = text(group.get('id',''),64)
+            if not gid or gid in ids or not isinstance(members,list) or any(not isinstance(pid,str) for pid in members):
+                raise ValueError('分组或照片格式无效')
+            if len(members)!=len(set(members)) or any(pid not in available or pid in used for pid in members):
+                raise ValueError('照片重复或不属于本次参观')
+            used.update(members)
+            ids.add(gid)
+            anchor = group.get('anchor','')
+            cleaned.append({'id':gid,'name':text(group.get('name',''),160),'photos':members.copy(),
+                            'anchor':anchor if anchor in members else '',
+                            'fields':self.clean_fields(group.get('fields',{}),require_name=False)})
+        return cleaned
+
+    def move_photos(self,data):
+        vid = data['visit']
+        moves = data.get('moves')
+        target = data.get('target')
+        if not isinstance(target,str) or not isinstance(moves,list) or not moves:
+            raise ValueError('请选择要移动的照片和目标分组')
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.require_visit(db,vid)
+            draft = self.draft(db,vid)
+            if draft['revision'] != data.get('revision'):
+                raise ValueError('分组已更新，请刷新后重新操作')
+            photos = {row['id']:row for row in self.photo_rows(db,vid)}
+            groups = self.clean_groups(data['groups'],photos)
+            pending = {'draft:'+group['id']:group for group in groups}
+            pending_by_photo = {pid:key for key,group in pending.items() for pid in group['photos']}
+            archived = {'artifact:'+row['artifact']:row['artifact']
+                        for row in db.execute('SELECT artifact FROM visit_artifacts WHERE visit=?',(vid,))}
+            if target != 'ungrouped' and target not in pending and target not in archived:
+                raise ValueError('目标分组不存在')
+            selected = {}
+            for move in moves:
+                if not isinstance(move,dict) or not isinstance(move.get('photo'),str) or not isinstance(move.get('source'),str):
+                    raise ValueError('照片移动格式无效')
+                pid, source = move['photo'], move['source']
+                if pid not in photos:
+                    raise ValueError('照片不属于本次参观')
+                sources = {'artifact:'+aid for aid in photos[pid]['artifacts']}
+                if pid in pending_by_photo:
+                    sources.add(pending_by_photo[pid])
+                if source not in (sources or {'ungrouped'}):
+                    raise ValueError('照片归属已变化，请刷新后重新操作')
+                selected.setdefault(pid,set()).add(source)
+
+            target_draft = pending.get(target)
+            target_artifact = archived.get(target)
+            for pid,sources in selected.items():
+                original = pending_by_photo.get(pid)
+                if original and original != target and (original in sources or target_draft is not None):
+                    group = pending[original]
+                    group['photos'].remove(pid)
+                    if group['anchor'] == pid:
+                        group['anchor'] = ''
+                        if target_artifact:
+                            db.execute("UPDATE photos SET role='展签' WHERE id=? AND role=''",(pid,))
+                for source in sources - {target}:
+                    if source in archived:
+                        db.execute('DELETE FROM links WHERE artifact=? AND photo=?',(archived[source],pid))
+                if target_draft is not None and original != target:
+                    target_draft['photos'].append(pid)
+                if target_artifact:
+                    db.execute('INSERT OR IGNORE INTO links VALUES (?,?)',(target_artifact,pid))
+            self.write_draft(db,vid,draft['revision'],groups)
+        return self.detail(vid)
 
     @staticmethod
     def clean_fields(data,require_name=True):
@@ -412,6 +476,7 @@ class VisitLibrary:
                 fields = self.clean_fields(data.get('fields',{}))
                 aid = uuid4().hex
                 db.execute('INSERT INTO artifacts VALUES (?,?)',(aid,json.dumps(fields,ensure_ascii=False)))
+            db.execute('INSERT OR IGNORE INTO visit_artifacts VALUES (?,?)',(vid,aid))
             for pid in group['photos']:
                 db.execute('INSERT OR IGNORE INTO links VALUES (?,?)',(aid,pid))
             if group['anchor']:
@@ -444,17 +509,18 @@ class VisitLibrary:
             available = {row['id'] for row in db.execute('SELECT id FROM artifacts')}
             if not photo or not set(ids).issubset(available):
                 raise ValueError('照片或文物档案不存在')
+            vid = photo['visit']
             db.execute('DELETE FROM links WHERE photo=?',(pid,))
             db.executemany('INSERT INTO links VALUES (?,?)',[(aid,pid) for aid in ids])
+            db.executemany('INSERT OR IGNORE INTO visit_artifacts VALUES (?,?)',[(vid,aid) for aid in ids])
+            draft = self.draft(db,vid)
             if ids:
-                vid = photo['visit']
-                draft = self.draft(db,vid)
                 for group in draft['groups']:
                     if pid in group['photos']:
                         group['photos'].remove(pid)
                     if group.get('anchor') == pid:
                         group['anchor'] = ''
-                self.write_draft(db,vid,draft['revision'],draft['groups'])
+            self.write_draft(db,vid,draft['revision'],draft['groups'])
         return {'ok':True}
 
     def project_images(self, data):
@@ -541,6 +607,7 @@ class VisitLibrary:
                     errors.seek(0)
                     raise ValueError(errors.read().decode(errors='replace').strip() or '本机识别未完成，可重新运行')
             with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
                 latest = self.draft(db,vid)
                 if latest['revision'] == draft['revision']:
                     previous = draft['groups'] if automatic else []

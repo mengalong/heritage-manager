@@ -59,11 +59,11 @@
     <div class="actions"><button type="button" data-close="importDialog">取消</button><button id="startImport" class="primary">复制到资料库</button></div>
   </dialog>
   <dialog id="visitReview" class="wide" aria-labelledby="reviewTitle">
-    <div class="heading"><h2 id="reviewTitle">核对分组</h2><button type="button" data-close="visitReview">关闭</button></div>
-    <div class="actions">
-      <button id="newGroup">新增分组</button><button id="saveGroups">保存分组草稿</button>
+    <div class="heading"><h2 id="reviewTitle">核对分组</h2><button id="closeReview" type="button" data-close="visitReview">关闭</button></div>
+    <div class="actions" id="reviewControls">
+      <button id="newGroup">新增分组</button><button id="saveGroups">保存名称与展签</button>
       <label class="checkbox">将已选照片移到 <select id="groupDestination" aria-label="照片目标分组"></select></label>
-      <button id="moveGroupPhotos">移动</button>
+      <button id="moveGroupPhotos">移动并保存</button>
     </div>
     <p id="reviewStatus" role="status" class="muted"></p>
     <p id="reviewError" role="alert" class="error"></p>

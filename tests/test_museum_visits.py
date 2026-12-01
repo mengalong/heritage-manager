@@ -119,7 +119,20 @@ server.main()
             aid=post('confirm',visit=vid,group='group-a',revision=1,fields={
                 'name':'测试鼎','scheme':'中国通史','period':'西周','phase':'早期','kind':'鼎',
                 'material':'青铜','description':'展签核对说明'})['id']
-            pottery=post('confirm',visit=vid,group='group-b',revision=2,fields={
+            archived='artifact:'+aid
+            pending='draft:group-b'
+
+            def move(source,target,pid=third,ok=True,detail=None,extra=()):
+                detail=detail if detail is not None else get('detail',id=vid)
+                return post('move-photos',ok=ok,visit=vid,**detail['draft'],target=target,
+                            moves=[{'photo':pid,'source':source},*extra])
+
+            state=move(pending,archived)
+            assert state['draft']['groups'][0]['photos']==[]
+            assert next(photo for photo in get('detail',id=vid)['photos'] if photo['id']==third)['artifacts']==[aid]
+            move(archived,pending,ok=False,detail=detail)
+            state=move(archived,pending)
+            pottery=post('confirm',visit=vid,group='group-b',revision=state['draft']['revision'],fields={
                 'name':'测试陶盆','culture':'仰韶文化','arch_type':'半坡类型','material':'陶'})['id']
             assert [x['id'] for x in get('catalog',period='西周',kind='鼎',material='青铜')['items']]==[aid]
             assert [x['id'] for x in get('catalog',culture='仰韶文化',arch_type='半坡类型',material='陶')['items']]==[pottery]
@@ -128,6 +141,26 @@ server.main()
             repeat=get('detail',id=other)['photos'][0]['id']
             post('set-links',photo=repeat,artifacts=[aid])
             assert len(get('artifact',id=aid)['records'])==2
+            pottery_group='artifact:'+pottery
+            before=get('detail',id=vid)
+            move(pottery_group,archived,ok=False,extra=[{'photo':repeat,'source':archived}])
+            assert get('detail',id=vid)==before
+            state=move(pottery_group,archived,pid=second)
+            assert next(photo for photo in state['photos'] if photo['id']==second)['artifacts']==[aid]
+            state=move(pottery_group,'ungrouped')
+            assert pottery in {artifact['id'] for artifact in state['artifacts']}
+            assert not any(pottery in photo['artifacts'] for photo in state['photos'])
+            state=move('ungrouped',pottery_group)
+            assert next(photo for photo in state['photos'] if photo['id']==third)['artifacts']==[pottery]
+            # A provisional assignment can coexist with the confirmed association that was not moved.
+            post('set-links',photo=second,artifacts=[aid,pottery])
+            before=get('detail',id=vid)
+            before['draft']['groups'].append({'id':'group-c','name':'待核对'})
+            state=move(pottery_group,'draft:group-c',pid=second,detail=before)
+            assert next(photo for photo in state['photos'] if photo['id']==second)['artifacts']==[aid]
+            assert state['draft']['groups'][0]['photos']==[second]
+            state=move('draft:group-c',archived,pid=second)
+            assert state['draft']['groups'][0]['photos']==[]
             post('set-pinned',fields=['period','culture','collection'])
             assert get('catalog')['pinned']==['period','culture','collection']
             post('save-photo',id=second,name='鼎足局部',role='局部',description='照片说明')
@@ -146,7 +179,7 @@ server.main()
             paragraphs=[p.text for p in Document(output/'足迹验证_图像补充版.docx').paragraphs]
             assert any('鼎足局部' in paragraph for paragraph in paragraphs),paragraphs
             assert '通史展' in (output/'足迹验证_文物图鉴.html').read_text(encoding='utf8')
-            print('PASS: 目录预览、拍摄时间回退、部分失败、跨参观去重、分组归档、一图多件、跨馆组合筛选、图鉴选入及 Word/HTML 构建')
+            print('PASS: 目录预览、时间回退、去重、归档与跨组移动、多文物关联、跨馆筛选、图鉴选入及 Word/HTML 构建')
         finally:
             proc.terminate()
             proc.wait(timeout=15)
