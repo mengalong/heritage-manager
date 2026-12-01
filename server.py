@@ -601,10 +601,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.guard();u=urlsplit(self.path);q=parse_qs(u.query);pid=q.get('project',[None])[0]
-            if u.path=='/':return self.reply((APP/'web/index.html').read_text(encoding='utf-8').replace('__TOKEN__',TOKEN),ctype='text/html; charset=utf-8')
-            if u.path=='/visits':
-                return self.reply((APP/'web/visits.html').read_text(encoding='utf-8').replace('__TOKEN__',TOKEN),ctype='text/html; charset=utf-8')
-            if u.path in ('/static/visits.js','/static/visits.css'):
+            if u.path in ('/','/visits'):
+                template='index.html' if u.path=='/' else 'visits.html'
+                page=(APP/'web'/template).read_text(encoding='utf-8')
+                return self.reply(page.replace('__TOKEN__',TOKEN).replace('__VERSION__',E.VERSION),ctype='text/html; charset=utf-8')
+            if u.path in ('/static/visits.js','/static/visits.css','/static/site-header.css'):
                 path=APP/'web'/u.path.rsplit('/',1)[1]
                 kind='text/css' if path.suffix=='.css' else 'text/javascript'
                 return self.reply(path.read_bytes(),ctype=kind+'; charset=utf-8')

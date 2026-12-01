@@ -143,9 +143,7 @@ function showSearchProgress() {
 function drawSearchQueue() {
   showSearchProgress();
   const pending = searchQueue?.rows.filter(row => row.pending ?? (row.state === 'review')).length || 0;
-  const inbox = $('projectSearchTasks');
-  inbox.hidden = pending === 0;
-  inbox.textContent = '搜图任务 · ' + pending + ' 件待审核';
+  $('projectSearchCount').textContent = pending ? ' · ' + pending + ' 件待审核' : '';
   if ($('imageSearchPage').hidden) return;
   updateSearchStart();
   const list = $('imageSearchQueue');
@@ -514,9 +512,10 @@ function moveSearchCandidate(index,offset) {
 function updateSearchReviewControls() {
   $('imageSearchCandidates').inert = searchReviewBusy;
   $('imageSearchAccept').disabled = searchReviewBusy || !searchReview?.selected.length;
-  for (const id of ['imageSearchReviewClose','imageSearchRestore','imageSearchSkip','project','showSearchTasks','newProject']) {
+  for (const id of ['imageSearchReviewClose','imageSearchRestore','imageSearchSkip','project','newProject']) {
     $(id).disabled = searchReviewBusy;
   }
+  $('showSearchTasks').disabled = searchReviewBusy || !pid();
 }
 
 async function saveSearchReview(action) {
@@ -552,6 +551,8 @@ function setSearchView(view) {
   $('artifactHome').hidden = view !== 'catalog';
   $('imageSearchPage').hidden = view !== 'tasks';
   $('imageSearchReviewPage').hidden = view !== 'review';
+  if (view === 'catalog') $('showSearchTasks').removeAttribute('aria-current');
+  else $('showSearchTasks').setAttribute('aria-current','page');
   if (view !== 'review') {
     searchReview = null;
     $('imageSearchCandidates').replaceChildren();
@@ -586,7 +587,12 @@ function openSearchTasks(configure=false) {
 }
 
 $('batchSearch').onclick = () => openSearchTasks(true);
-$('showSearchTasks').onclick = $('projectSearchTasks').onclick = () => openSearchTasks();
+$('showSearchTasks').onclick = () => openSearchTasks();
+$('showWorkshop').onclick = event => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (!searchReviewBusy) setSearchView('catalog');
+};
 $('imageSearchConfigure').onclick = () => setSearchSettings($('imageSearchSettings').hidden);
 $('imageSearchStart').onclick = () => startSearch([...searchSelection]);
 $('imageSearchEnrich').onclick = enrichCandidates;

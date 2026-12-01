@@ -14,12 +14,7 @@ label{display:grid;gap:4px;margin:8px 0}
 label.checkbox{display:flex;align-items:center;gap:7px}
 input[type=checkbox]{accent-color:var(--green)}
 a{color:var(--green)}
-.site-header{padding:18px max(4vw,12px);display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;background:#193e35;color:#fff}
-.site-header strong{font-size:22px}
-.site-header nav{display:flex;gap:16px}
-.site-header a{color:#e5f1ea;text-decoration:none}
-.site-header a[aria-current]{text-decoration:underline;text-underline-offset:5px}
-main{max-width:1400px;margin:auto;padding:18px max(2vw,12px)}
+main{max-width:var(--site-width);margin:auto;padding:18px var(--site-gutter)}
 h1,h2,h3,p,figure{margin:0}
 h1{font-size:25px}
 h2{font-size:20px}
