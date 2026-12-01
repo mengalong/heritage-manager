@@ -39,7 +39,7 @@ summary{cursor:pointer;color:var(--green)}
 .doubao-jobs{margin:8px 0;padding:8px 12px;background:var(--panel);border-radius:var(--radius);font-size:14px}
 .doubao-job{gap:5px 12px;padding:6px 0}
 .doubao-job + .doubao-job{border-top:1px solid var(--line)}
-#doubaoDirectory{display:block;overflow-wrap:anywhere;margin:8px 0;color:var(--muted)}
+#doubaoDirectory,#doubaoInputDirectory{display:block;overflow-wrap:anywhere;margin:4px 0 8px;color:var(--muted)}
 #doubaoPrompt{line-height:1.6}
 #doubaoPhotos small{font-size:13px}
 #doubaoResult details{margin:10px 0;padding:8px 10px;background:var(--editable);border-radius:var(--radius)}

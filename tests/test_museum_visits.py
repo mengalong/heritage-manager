@@ -291,8 +291,16 @@ server.main()
             post('create-doubao-job',ok=False,visit=doubao_visit,photos=[photo1,first])
             job=post('create-doubao-job',visit=doubao_visit,photos=[photo2,photo1])
             directory=Path(job['directory'])
-            assert sorted(path.name for path in directory.iterdir())==['P001.jpg','P002.jpg']
-            assert all(str(directory/path) in job['prompt'] for path in ('P001.jpg','P002.jpg','result.json'))
+            assert not list(directory.iterdir())
+            originals=(app/'文博足迹'/'原图').resolve()
+            with sqlite3.connect(app/'文博足迹'/'档案.sqlite3') as db:
+                originals_by_id=dict(db.execute("""SELECT p.id,a.path FROM photos p
+                                                   JOIN assets a ON p.asset=a.hash WHERE p.visit=?""",(doubao_visit,)))
+            paths=[(app/'文博足迹'/originals_by_id[identifier]).resolve() for identifier in (photo1,photo2)]
+            original_bytes=[path.read_bytes() for path in paths]
+            assert Path(job['input_directory'])==originals
+            assert [Path(photo['path']) for photo in job['photos']]==paths
+            assert all(str(path) in job['prompt'] for path in (*paths,directory/'result.json'))
             assert '豆包整理验收' in job['prompt'] and 'collection（馆藏机构）' in job['prompt']
             assert '补充图.png' not in job['prompt']
 
@@ -331,20 +339,35 @@ server.main()
             assert by_id[photo1]['meta']['doubao_label_text']=='三羊铜罍\n商代'
             assert by_id[photo2]['name']=='器物全景' and by_id[photo2]['description']=='照片说明'
             assert not by_id[photo3]['role']
-            assert (directory/'result.json').exists()
-            for _ in range(20):
-                if not list(directory.glob('P*.jpg')):
-                    break
-                time.sleep(.05)
-            assert not list(directory.glob('P*.jpg'))
+            assert [path.name for path in directory.iterdir()]==['result.json']
+            assert [path.read_bytes() for path in paths]==original_bytes
             post('confirm-groups',visit=doubao_visit,revision=autoloaded['draft']['revision'],ids=[loaded_group['id']])
 
             archived_task=post('create-doubao-job',visit=doubao_visit,photos=[photo1,photo2,photo3])
+            legacy_folder=Path(archived_task['directory'])
+            with sqlite3.connect(app/'文博足迹'/'档案.sqlite3') as db:
+                request=json.loads(db.execute('SELECT request FROM doubao_jobs WHERE id=?',(archived_task['id'],)).fetchone()[0])
+                for row in request['photos']:
+                    original=app/'文博足迹'/row.pop('library_path')
+                    row['file']=row['id']+'.jpg'
+                    with Image.open(original) as picture:
+                        picture.convert('RGB').save(legacy_folder/row['file'],'JPEG')
+                db.execute('UPDATE doubao_jobs SET request=? WHERE id=?',
+                           (json.dumps(request,ensure_ascii=False),archived_task['id']))
+            legacy_job=get('doubao-job',visit=doubao_visit,id=archived_task['id'])
+            assert legacy_job['input_directory']==legacy_job['directory']
+            assert str(legacy_folder/'P001.jpg') in legacy_job['prompt']
             reply(archived_task,[sample],['P003'])
             candidate=completed(archived_task,'done')
             assert candidate['candidates']==1 and candidate['unassigned']==1 and candidate['applied']==0
             assert '已归档' in candidate['result']['groups'][0]['candidate_reason']
             assert get('detail',id=doubao_visit)['artifacts'][0]['name']=='三羊铜罍'
+            for _ in range(20):
+                if not list(legacy_folder.glob('P*.jpg')):
+                    break
+                time.sleep(.05)
+            assert not list(legacy_folder.glob('P*.jpg'))
+            assert [path.read_bytes() for path in paths]==original_bytes
 
             changing=post('create-doubao-job',visit=doubao_visit,photos=[photo3])
             current_draft=get('detail',id=doubao_visit)['draft']

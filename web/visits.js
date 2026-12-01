@@ -743,6 +743,10 @@
     $('doubaoError').textContent='';
     $('doubaoTaskStatus').textContent=doubaoStatus(job);
     $('doubaoDirectory').textContent=job.directory;
+    $('doubaoInputDirectory').textContent=job.input_directory;
+    const separateFolders=Boolean(job.input_directory && job.input_directory!==job.directory);
+    $('doubaoInputScope').hidden=!separateFolders;
+    $('doubaoOutputLabel').textContent=separateFolders?'保存结果的目录':'读取照片和保存结果的目录';
     $('doubaoPrompt').value=job.prompt;
     $('doubaoPromptPanel').hidden=job.state==='done';
     $('doubaoCopyStatus').textContent='';

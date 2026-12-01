@@ -5,7 +5,6 @@ import io
 import json
 import os
 import re
-import shutil
 import sqlite3
 import stat
 import subprocess
@@ -761,25 +760,25 @@ class VisitLibrary:
             if len(selected)!=len(wanted):
                 raise ValueError('照片选择包含其他参观的照片')
             revision = self.draft(db,vid)['revision']
+        pictures = []
+        for index,photo in enumerate(selected,1):
+            source,_ = self.photo_path(photo['id'])
+            pictures.append({'id':f'P{index:03d}','library_path':str(source.relative_to(self.root)),
+                             'photo':photo['id'],'original':photo['original'],'captured':photo['captured']})
+        request = {'visit':{key:visit[key] for key in ('venue','exhibition','date')},'photos':pictures}
         job = uuid4().hex
         directory = self.file('豆包任务/'+job)
         directory.mkdir(parents=True)
-        pictures = []
         try:
-            for index,photo in enumerate(selected,1):
-                key = f'P{index:03d}'
-                name = key+'.jpg'
-                source,_ = self.photo_path(photo['id'])
-                (directory / name).write_bytes(self.jpeg(source))
-                pictures.append({'id':key,'file':name,'photo':photo['id'],
-                                 'original':photo['original'],'captured':photo['captured']})
-            request = {'visit':{key:visit[key] for key in ('venue','exhibition','date')},'photos':pictures}
             with self.db() as db:
                 db.execute("""INSERT INTO doubao_jobs (id,visit,created_at,request,revision,state)
                               VALUES (?,?,?,?,?,'waiting')""",
                            (job,vid,timestamp(),json.dumps(request,ensure_ascii=False),revision))
         except (OSError,ValueError,sqlite3.Error):
-            shutil.rmtree(directory,ignore_errors=True)
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
             raise
         return self.doubao_job(vid,job)
 
@@ -790,9 +789,13 @@ class VisitLibrary:
                 raise ValueError('豆包任务不存在')
         directory = self.file('豆包任务/'+row['id'])
         request = json.loads(row['request'])
-        return {**self.doubao_summary(row),'directory':str(directory),
-                'prompt':visit_doubao.task_prompt(job,request['visit'],request['photos'],directory),
-                'result':json.loads(row['result']),'photos':request['photos']}
+        photos = [{**photo,'path':str(self.file(photo['library_path']) if 'library_path' in photo
+                                      else self.file(f"豆包任务/{row['id']}/{photo['file']}"))}
+                  for photo in request['photos']]
+        input_directory = self.file('原图') if any('library_path' in photo for photo in photos) else directory
+        return {**self.doubao_summary(row),'directory':str(directory),'input_directory':str(input_directory),
+                'prompt':visit_doubao.task_prompt(job,request['visit'],photos,directory),
+                'result':json.loads(row['result']),'photos':photos}
 
     def watch_doubao_jobs(self,stop):
         while not stop.wait(2):
@@ -837,9 +840,13 @@ class VisitLibrary:
                 continue
             if self.apply_doubao_result(row,pictures,result):
                 for photo in pictures:
+                    # Earlier jobs exported JPEGs. Those are the only image files this job owns.
+                    filename = photo.get('file','')
+                    if 'library_path' in photo or not re.fullmatch(r'P\d+\.jpg', filename):
+                        continue
                     try:
-                        (directory / photo['file']).unlink(missing_ok=True)
-                    except OSError:
+                        self.file(f"豆包任务/{row['id']}/{filename}").unlink(missing_ok=True)
+                    except (OSError,ValueError):
                         pass
 
     def apply_doubao_result(self,row,pictures,result):
