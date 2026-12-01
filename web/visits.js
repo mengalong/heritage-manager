@@ -347,7 +347,7 @@
     heading.append(elem('h3','文物属性'));
     if (controls) {
       const tools = elem('div','','actions');
-      tools.append(button('展示设置',openPinned),button('编辑档案',()=>openArtifactEditor(artifact)),
+      tools.append(button('展示设置',openPinned),button('编辑档案',()=>openArtifactEditor(artifact),'edit-archive'),
         button('加入图鉴项目',()=>openTransfer(artifact,context)));
       heading.append(tools);
     }
@@ -608,7 +608,7 @@
       panel.append(head);
       const grid=elem('div','','photo-grid');
       for (const photo of photos) {
-        const card=photoCard(photo);
+        const card=photoCard(photo,current,group.artifact);
         const controls=elem('div','','review-photo-controls');
         controls.append(card.firstElementChild);
         card.append(controls);
@@ -739,7 +739,8 @@
   }
 
   function openArtifactEditor(artifact,group=null) {
-    archiveEdit={artifact,group};
+    const inline=!group && $('visitViewer').open;
+    archiveEdit={artifact,group,inline};
     const editor=archiveEdit;
     const confirming=group?.mode==='confirm';
     $('archiveEditTitle').textContent=confirming ? '确认归档' : group ? '编辑文物档案 · 待确认' : '编辑文物档案';
@@ -800,21 +801,68 @@
       fields.querySelector('[name=name]').required=!existing.value;
     };
     fields.hidden=false;
-    $('artifactEditor').showModal();
+    if (inline) {
+      $('viewerArchiveEditor').append($('artifactForm'));
+      $('viewerArchiveEditor').hidden=false;
+      $('photoDetails').hidden=true;
+      $('visitViewer').classList.add('editing-archive');
+      $('visitViewer').scrollTop=0;
+      $('archiveEditTitle').focus({preventScroll:true});
+      applyZoom();
+    } else {
+      $('artifactEditor').showModal();
+    }
     api('catalog').then(data=>{
-      if (archiveEdit!==editor || !$('artifactEditor').open) return;
+      if (archiveEdit!==editor || !(inline ? $('visitViewer').open : $('artifactEditor').open)) return;
       if (JSON.stringify(catalogData.saved_periods)===JSON.stringify(data.saved_periods)) return;
       catalogData.saved_periods=data.saved_periods;
       fillPeriods();
     }).catch(()=>{});
   }
 
+  function closeArtifactEditor(force=false) {
+    if (!archiveEdit || (archiveEdit.saving && !force)) return;
+    if (archiveEdit.inline) {
+      $('artifactEditor').append($('artifactForm'));
+      $('viewerArchiveEditor').hidden=true;
+      $('photoDetails').hidden=false;
+      $('visitViewer').classList.remove('editing-archive');
+      if ($('visitViewer').open) {
+        applyZoom();
+        $('photoDetails').querySelector('.edit-archive')?.focus({preventScroll:true});
+      }
+    } else {
+      $('artifactEditor').close();
+    }
+    archiveEdit=null;
+  }
+  $('cancelArtifactEdit').onclick=()=>closeArtifactEditor();
+  $('visitViewer').addEventListener('cancel',event=>{
+    if (!archiveEdit?.inline) return;
+    event.preventDefault();
+    closeArtifactEditor();
+  });
+  $('visitViewer').addEventListener('close',()=>{
+    if (archiveEdit?.inline) closeArtifactEditor(true);
+  });
+  $('artifactEditor').addEventListener('cancel',event=>{
+    if (archiveEdit?.saving) event.preventDefault();
+  });
+  $('artifactEditor').addEventListener('close',()=>{
+    if (!$('artifactEditor').open && !archiveEdit?.inline) archiveEdit=null;
+  });
+
   $('artifactForm').onsubmit=async event=>{
     event.preventDefault();
-    const submit=event.submitter;
-    if(submit)submit.disabled=true;
+    const edit=archiveEdit;
+    if (!edit || edit.saving) return;
+    edit.saving=true;
+    $('saveArtifactEdit').disabled=true;
+    $('cancelArtifactEdit').disabled=true;
+    $('archiveEditFields').inert=true;
+    $('closeVisitViewer').disabled=edit.inline;
     const data=Object.fromEntries(new FormData(event.target));
-    const {artifact,group}=archiveEdit;
+    const {artifact,group}=edit;
     try {
       if(group?.mode==='draft') {
         const groups=group.draft.groups.map(item=>item.id===group.id ? {...item,name:data.name,fields:data} : item);
@@ -835,9 +883,15 @@
           renderReview(group ? '本组已归档，可以继续调整照片。' : '文物档案已保存。');
         }
       }
-      $('artifactEditor').close();
+      if (archiveEdit===edit) closeArtifactEditor(true);
     } catch(error){$('archiveEditError').textContent=error.message;}
-    finally{if(submit)submit.disabled=false;}
+    finally{
+      edit.saving=false;
+      $('saveArtifactEdit').disabled=false;
+      $('cancelArtifactEdit').disabled=false;
+      $('archiveEditFields').inert=false;
+      $('closeVisitViewer').disabled=false;
+    }
   };
 
   async function reloadArchive() {

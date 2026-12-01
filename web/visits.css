@@ -109,10 +109,18 @@ dialog.viewer-dialog{width:min(96vw,1160px)}
 .photo-thumbs img{display:block;width:100%;height:54px;object-fit:contain;background:#eeece7}
 #photoDetails{min-width:0}
 #photoDetails .notes{margin:3px 0 7px}
+#viewerArchiveEditor{min-width:0}
+#viewerArchiveEditor form{display:flex;flex-direction:column;max-height:calc(90dvh - 96px)}
+#viewerArchiveEditor #archiveEditFields{overflow:auto;overscroll-behavior:contain;min-height:0;padding:0 4px 4px}
+#viewerArchiveEditor form>.actions{justify-content:flex-end;border-top:1px solid var(--line);padding-top:8px}
+.viewer-dialog.editing-archive .photo-thumbs{display:flex;overflow:auto}
+.viewer-dialog.editing-archive .photo-thumbs button{flex:0 0 78px}
 @media(max-width:720px){
   .viewer-layout,.visit-layout{grid-template-columns:minmax(0,1fr)}
   .visit-layout{gap:10px}
   .visit-directory{position:static;max-height:none;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto}
   .visit-jumps{grid-column:1/-1;max-height:10rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
+  .viewer-dialog.editing-archive .photo-stage{height:clamp(125px,27dvh,245px)}
+  #viewerArchiveEditor form{max-height:40dvh}
 }
 @media(max-width:560px){.source-row{grid-template-columns:55px minmax(0,1fr)}.source-row img{width:55px;height:47px}.source-row>.actions{grid-column:2}.period-field{grid-column:1/-1}}

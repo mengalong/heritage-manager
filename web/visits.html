@@ -75,15 +75,15 @@
   </dialog>
   <dialog id="artifactEditor" class="wide" aria-labelledby="archiveEditTitle">
     <form id="artifactForm">
-      <h2 id="archiveEditTitle">编辑文物档案</h2>
+      <h2 id="archiveEditTitle" tabindex="-1">编辑文物档案</h2>
       <label id="existingArtifactLabel">复访关联已有文物<select name="existing"></select></label>
       <div id="archiveEditFields" class="edit-fields"></div>
       <p id="archiveEditError" role="alert" class="error"></p>
-      <div class="actions"><button type="button" data-close="artifactEditor">取消</button><button class="primary" type="submit">确认保存</button></div>
+      <div class="actions"><button id="cancelArtifactEdit" type="button">取消</button><button id="saveArtifactEdit" class="primary" type="submit">确认保存</button></div>
     </form>
   </dialog>
   <dialog id="visitViewer" class="viewer-dialog" aria-labelledby="viewerTitle">
-    <div class="heading"><h2 id="viewerTitle"></h2><button type="button" data-close="visitViewer">关闭</button></div>
+    <div class="heading"><h2 id="viewerTitle"></h2><button id="closeVisitViewer" type="button" data-close="visitViewer">关闭</button></div>
     <div class="viewer-layout">
       <section aria-label="照片">
         <div class="actions zoom-bar" aria-label="缩放">
@@ -94,6 +94,7 @@
         <div id="relatedPhotos" class="photo-thumbs"></div>
       </section>
       <section id="photoDetails" aria-label="照片和所属文物档案"></section>
+      <section id="viewerArchiveEditor" aria-labelledby="archiveEditTitle" hidden></section>
     </div>
   </dialog>
   <dialog id="photoEditor" aria-labelledby="photoEditTitle">
