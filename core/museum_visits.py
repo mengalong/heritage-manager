@@ -1134,13 +1134,15 @@ class VisitLibrary:
                            [(job,position,files[index]['name'],files[index]['identity']) for position,index in enumerate(selection)])
         return self.resume(job)
 
-    def resume(self, job):
+    def resume(self, job, auto_analysis=None):
         with self.db() as db:
             batch = db.execute('SELECT * FROM imports WHERE id=?',(job,)).fetchone()
             if not batch:
                 raise ValueError('导入任务不存在')
             if job in self.running:
                 return {'job':job}
+            if auto_analysis is False:
+                db.execute('UPDATE imports SET auto_analysis=0 WHERE id=?',(job,))
             db.execute("UPDATE import_files SET state='pending',error='' WHERE job=? AND state='failed'",(job,))
             db.execute("UPDATE imports SET state='queued',error='' WHERE id=?",(job,))
             self.running.add(job)

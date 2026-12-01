@@ -24,6 +24,8 @@
     return value;
   }
   let current, source, editingVisit, catalogData;
+  const visitFeatures = {localAnalysis:false,descriptionResearch:false};
+  for (const id of ['analyseVisit','analysisStatus','importAnalysisOption']) $(id).hidden=!visitFeatures.localAnalysis;
   let galleryMode = 'objects', galleryBusy = false;
   const checkedGroups = new Set();
   const libraryFilters = {};
@@ -255,11 +257,13 @@
       meta.append(time);
     }
     if (draft) {
-      const research=current.research?.[draft.id];
-      if (research?.state==='pending') meta.append(elem('span','正在查找资料'));
-      const count=research?.results.length || 0;
-      if (draft.name) actions.append(button(count ? '候选资料（'+count+'）' : '查找资料',
-        ()=>openDescriptionResearch(draftFields(draft),{draft})));
+      if (visitFeatures.descriptionResearch && draft.name) {
+        const research=current.research?.[draft.id];
+        if (research?.state==='pending') meta.append(elem('span','正在查找资料'));
+        const count=research?.results.length || 0;
+        actions.append(button(count ? '候选资料（'+count+'）' : '查找资料',
+          ()=>openDescriptionResearch(draftFields(draft),{draft})));
+      }
       const confirmButton=button('确认分组',()=>confirmVisitGroups([draft.id]),'primary');
       confirmButton.disabled=!draft.name;
       if (draft.name) {
@@ -391,9 +395,12 @@
     basics.append(more);
     const narrative=elem('section','','archive-section');
     const narrativeHeading=elem('div','','heading');
-    const resultCount=artifact.research?.results.length || 0;
-    narrativeHeading.append(elem('h3','文物说明'),button(resultCount ? '联网查找资料（'+resultCount+'）' : '联网查找资料',
-      ()=>openDescriptionResearch(artifact)));
+    narrativeHeading.append(elem('h3','文物说明'));
+    if (visitFeatures.descriptionResearch) {
+      const resultCount=artifact.research?.results.length || 0;
+      narrativeHeading.append(button(resultCount ? '联网查找资料（'+resultCount+'）' : '联网查找资料',
+        ()=>openDescriptionResearch(artifact)));
+    }
     narrative.append(narrativeHeading,archiveNarrative(artifact.description));
     const source=elem('section','','archive-section');
     source.append(elem('h3','展签'));
@@ -613,7 +620,8 @@
     if (trash && !confirm('复制并核验 '+count+' 张照片后，将成功入库的源文件移入废纸篓？\n'+source.directory)) return;
     $('startImport').disabled = true;
     try {
-      await api('import',{visit:current.visit.id,token:source.token,trash,auto_analysis:!$('skipLocalAnalysis').checked,
+      await api('import',{visit:current.visit.id,token:source.token,trash,
+        auto_analysis:visitFeatures.localAnalysis && !$('skipLocalAnalysis').checked,
         files:source.files.filter(file => file.selected).map(file => file.id)});
       $('importDialog').close();
       refreshJobs();
@@ -913,7 +921,7 @@
 
   function showAnalysisStatus() {
     const job = current.analysis, active=job?.state==='running';
-    $('analyseVisit').disabled = galleryBusy || active || !pending(current).length;
+    $('analyseVisit').disabled = !visitFeatures.localAnalysis || galleryBusy || active || !pending(current).length;
     $('prepareDoubao').disabled = !current.photos.length;
     $('showReview').disabled = galleryBusy || !current.photos.length;
     const state = {running:'正在识别',done:'识别结束',failed:'识别失败',interrupted:'识别已中断'};
@@ -921,7 +929,7 @@
       (job.error ? ' · '+job.error : '') : '';
   }
   $('analyseVisit').onclick = async () => {
-    if (!current) return;
+    if (!current || !visitFeatures.localAnalysis) return;
     const replace = current.draft.groups.length > 0;
     if (replace && !confirm('重新生成待确认分组建议？已经归档的文物和照片关联会保留。')) return;
     $('analyseVisit').disabled = true;
@@ -1235,10 +1243,11 @@
     expand.setAttribute('aria-pressed','false');
     const descriptionHeader=elem('div','','heading');
     const descriptionActions=elem('div','','actions');
-    descriptionActions.append(button('联网查找资料',()=>{
+    if (visitFeatures.descriptionResearch) descriptionActions.append(button('联网查找资料',()=>{
       const values=Object.fromEntries(new FormData($('artifactForm')));
       openDescriptionResearch(values,{editor});
-    }),expand);
+    }));
+    descriptionActions.append(expand);
     descriptionHeader.append(elem('h3','文物说明'),descriptionActions);
     description.append(descriptionHeader,longText);
     editorFields.delete('description');
@@ -1872,7 +1881,7 @@
         if (job.state==='interrupted' || failed && job.state==='done') {
           box.append(button('继续或重试失败项',async () => {
             if (job.trash && !confirm('继续入库后，将按本批设置把成功校验的源文件移入废纸篓。')) return;
-            try { await api('resume',{job:job.id});refreshJobs(); } catch (error) { pageError(error); }
+            try { await api('resume',{job:job.id,auto_analysis:visitFeatures.localAnalysis ? undefined : false});refreshJobs(); } catch (error) { pageError(error); }
           }));
         }
         const detail = elem('ul');

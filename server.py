@@ -869,7 +869,7 @@ class Handler(BaseHTTPRequestHandler):
         if action=='import':
             return self.reply(VISITS.start_import(data))
         if action=='resume':
-            return self.reply(VISITS.resume(data['job']))
+            return self.reply(VISITS.resume(data['job'],data.get('auto_analysis')))
         if action=='to-project':
             images=VISITS.project_images(data)
             with LOCK:

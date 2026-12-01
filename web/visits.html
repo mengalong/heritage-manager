@@ -28,11 +28,11 @@
     <section id="visitDetail" aria-labelledby="detailTitle" hidden>
       <div class="heading">
         <div><h1 id="detailTitle"></h1><p id="detailMeta" class="muted"></p></div>
-        <div class="actions"><button id="editVisit">编辑参观</button><button id="pickFolder">导入照片</button><button id="analyseVisit">本机识别与建议分组</button><button id="prepareDoubao">豆包本机整理</button><button id="showReview" class="primary">核对分组</button></div>
+        <div class="actions"><button id="editVisit">编辑参观</button><button id="pickFolder">导入照片</button><button id="analyseVisit" hidden>本机识别与建议分组</button><button id="prepareDoubao">豆包本机整理</button><button id="showReview" class="primary">核对分组</button></div>
       </div>
       <p id="visitNotes" class="notes"></p>
       <div id="importJobs" aria-label="导入记录"></div>
-      <p id="analysisStatus" role="status" class="muted"></p>
+      <p id="analysisStatus" role="status" class="muted" hidden></p>
       <div id="doubaoJobs" aria-label="豆包整理任务"></div>
       <p id="galleryStatus" role="status"></p>
       <div id="visitContent"></div>
@@ -59,7 +59,7 @@
     <p id="importSource" class="muted"></p>
     <div class="actions"><button id="selectAllSource">全选</button><button id="clearSource">清空选择</button><span id="selectionCount" role="status"></span></div>
     <ol id="sourceFiles" class="source-files"></ol>
-    <label class="checkbox"><input type="checkbox" id="skipLocalAnalysis"> 稍后用豆包整理，导入后跳过本机识别</label>
+    <label class="checkbox" id="importAnalysisOption" hidden><input type="checkbox" id="skipLocalAnalysis"> 稍后用豆包整理，导入后跳过本机识别</label>
     <label class="checkbox"><input type="checkbox" id="trashSources"> 导入成功后将原图移入废纸篓</label>
     <p class="error" role="alert" id="importError"></p>
     <div class="actions"><button type="button" data-close="importDialog">取消</button><button id="startImport" class="primary">复制到资料库</button></div>

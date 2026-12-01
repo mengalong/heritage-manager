@@ -131,8 +131,10 @@ server.main()
                 db.execute("UPDATE imports SET state='running' WHERE id=?",(prior['id'],))
                 db.execute("UPDATE import_files SET state='pending' WHERE job=? AND position=1",(prior['id'],))
             assert get('imports',id=other)[0]['state']=='interrupted'
-            post('resume',job=prior['id'])
-            assert [item['state'] for item in imported(other)['files']]==['reused','reused']
+            post('resume',job=prior['id'],auto_analysis=False)
+            resumed=imported(other)
+            assert [item['state'] for item in resumed['files']]==['reused','reused']
+            assert resumed['auto_analysis']==0
             assert len(get('detail',id=other)['photos'])==2
             assert len(list((app/'文博足迹'/'原图').rglob('*.png')))==3
             assert all(path.is_file() for path in source.iterdir())
