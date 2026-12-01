@@ -20,6 +20,10 @@ WIKIDATA_API = 'https://www.wikidata.org/w/api.php'
 WIKIPEDIA_HOSTS = {lang:f'{lang}.wikipedia.org' for lang in ('zh','en','es')}
 WIKI_LANGUAGES = 'zh|zh-hans|zh-hant|en|es'
 LARCO_HOST = 'coleccion.museolarco.org'
+DESCRIPTION_HOSTS = {
+    'www.capitalmuseum.org.cn','capitalmuseum.org.cn','www.dpm.org.cn','img.dpm.org.cn',
+    'digitalarchive.npm.gov.tw','www.npm.gov.tw','www.shanghaimuseum.cn','shanghaimuseum.cn',
+}
 REFERENCE_HOSTS = {
     'whc.unesco.org', 'inah.gob.mx', 'www.inah.gob.mx', 'lugares.inah.gob.mx',
     'templomayor.inah.gob.mx', 'www.metmuseum.org', 'www.si.edu', 'www.beijing.gov.cn',
@@ -120,6 +124,8 @@ class ReferencePage(HTMLParser):
         self.capture = None
         self.text = []
         self.term = ''
+        self.paragraph = None
+        self.paragraphs = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -132,6 +138,8 @@ class ReferencePage(HTMLParser):
             self.in_title = True
         elif tag in ('main', 'article', 'figure'):
             self.in_content += 1
+        elif tag=='p' and self.in_content and len(self.paragraphs)<5:
+            self.paragraph=[]
         elif tag == 'meta':
             key = attrs.get('property') or attrs.get('name')
             if key and attrs.get('content'):
@@ -167,12 +175,17 @@ class ReferencePage(HTMLParser):
             self.in_title = False
         elif tag in ('main', 'article', 'figure'):
             self.in_content = max(0, self.in_content-1)
+        elif tag=='p' and self.paragraph is not None:
+            self.paragraphs.append(' '.join(self.paragraph))
+            self.paragraph=None
 
     def handle_data(self, data):
         if self.capture:
             self.text.append(data)
         if self.in_title:
             self.title += data
+        if self.paragraph is not None:
+            self.paragraph.append(data)
 
     @property
     def page_title(self):
@@ -492,6 +505,33 @@ class PublicSources:
                 results.append({'title':title,'summary':plain_text(match.get('snippet'),240),
                                 'url':f'https://{host}/wiki/'+quote(title.replace(' ','_'),safe='')})
         return results
+
+    def description_reference(self,url):
+        if article:=wikipedia_article(url):
+            host,title=article
+            params={'action':'query','prop':'extracts','exintro':1,'explaintext':1,'exchars':420,
+                    'titles':title,'redirects':1,'format':'json','formatversion':2}
+            pages=self.json(f'https://{host}/w/api.php?'+urlencode(params)).get('query',{}).get('pages',[])
+            if not pages or pages[0].get('missing'):
+                raise ValueError('找不到此百科条目')
+            page=pages[0]
+            title=page['title']
+            return {'title':title,'url':f'https://{host}/wiki/'+quote(title.replace(' ','_'),safe=''),
+                    'summary':(page.get('extract') or '').strip()[:420]}
+
+        hosts=self.reference_hosts | DESCRIPTION_HOSTS
+        checked_url(url,hosts)
+        url,kind,raw=self.fetch(url,hosts,2*1024*1024,'text/html,application/xhtml+xml')
+        if 'html' not in kind.casefold():
+            raise ValueError('此链接未提供可读取的网页摘要，请打开原网页查看')
+        page=ReferencePage()
+        page.feed(raw.decode('utf-8',errors='replace'))
+        labels={'文物说明','文物說明','说明','說明','简介','簡介','介绍','介紹','description'}
+        row=next((value for key,value in page.rows if key.rstrip('：: ').casefold() in labels and value),'')
+        description=row or page.meta.get('og:description') or page.meta.get('description')
+        if not description:
+            description=next((value for value in page.paragraphs if len(value.strip())>=40),'')
+        return {'title':page.page_title or urlsplit(url).hostname,'url':url,'summary':plain_text(description,420)}
 
     def met(self, object_id):
         data = self.json(MET_API+str(object_id))

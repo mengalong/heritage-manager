@@ -246,6 +246,11 @@
       meta.append(time);
     }
     if (draft) {
+      const research=current.research?.[draft.id];
+      if (research?.state==='pending') meta.append(elem('span','正在查找资料'));
+      const count=research?.results.length || 0;
+      if (draft.name) actions.append(button(count ? '候选资料（'+count+'）' : '查找资料',
+        ()=>openDescriptionResearch(draftFields(draft),{draft})));
       const confirmButton=button('确认分组',()=>confirmVisitGroups([draft.id]),'primary');
       confirmButton.disabled=!draft.name;
       if (draft.name) {
@@ -376,8 +381,11 @@
       extra.length ? facts(extra.map(([key,label])=>[label,archiveValue(artifact,key)]),'archive-facts') : elem('p','暂无更多属性。','muted'));
     basics.append(more);
     const narrative=elem('section','','archive-section');
-    narrative.append(elem('h3','文物说明'),
-      elem('p',artifact.description || '暂无说明，可在编辑档案中补充。',artifact.description?'archive-narrative notes':'muted'));
+    const narrativeHeading=elem('div','','heading');
+    const resultCount=artifact.research?.results.length || 0;
+    narrativeHeading.append(elem('h3','文物说明'),button(resultCount ? '联网查找资料（'+resultCount+'）' : '联网查找资料',
+      ()=>openDescriptionResearch(artifact)));
+    narrative.append(narrativeHeading,archiveNarrative(artifact.description));
     const source=elem('section','','archive-section');
     source.append(elem('h3','展签'));
     const signs = context.photos.filter(photo=>photo.artifacts.includes(artifact.id) && photo.role==='展签');
@@ -395,6 +403,22 @@
   }
   const archiveValue = (artifact,key) => artifact[key] && ['start','end'].includes(key) && Number(artifact[key])<0
     ? '公元前'+Math.abs(Number(artifact[key]))+'年' : artifact[key];
+
+  function archiveNarrative(description) {
+    if (!description) return elem('p','暂无说明，可在编辑档案中补充。','muted');
+    const paragraph=elem('p','','archive-narrative notes');
+    description.split('\n').forEach((line,index)=>{
+      if (index) paragraph.append('\n');
+      if (/^https:\/\/\S+$/.test(line)) {
+        const link=elem('a',line);
+        link.href=line;
+        link.target='_blank';
+        link.rel='noopener noreferrer';
+        paragraph.append(link);
+      } else paragraph.append(line);
+    });
+    return paragraph;
+  }
 
   const recognitionText = photo => photo?.meta.ocr_correction ?? photo?.analysis.text ?? '';
   const hasRecognition = photo => photo.role==='展签' || photo.analysis.text || photo.analysis.error
@@ -911,7 +935,12 @@
     });
     expand.setAttribute('aria-pressed','false');
     const descriptionHeader=elem('div','','heading');
-    descriptionHeader.append(elem('h3','文物说明'),expand);
+    const descriptionActions=elem('div','','actions');
+    descriptionActions.append(button('联网查找资料',()=>{
+      const values=Object.fromEntries(new FormData($('artifactForm')));
+      openDescriptionResearch(values,{editor});
+    }),expand);
+    descriptionHeader.append(elem('h3','文物说明'),descriptionActions);
     description.append(descriptionHeader,longText);
     editorFields.delete('description');
     const name=fieldGrid(['name']);
@@ -1047,6 +1076,122 @@
       const selected=context.photos.find(photo=>photo.id===viewer.photo.id);
       if(selected)showViewer(selected,context,viewer.artifact);
     }
+  }
+
+  let descriptionLookup;
+
+  function openDescriptionResearch(artifact,{draft,editor}={}) {
+    const name=draft?.name || artifact.name || '';
+    const group=draft || editor?.group?.draft.groups.find(item=>item.id===editor.group.id);
+    const groupId=group?.name===name ? group.id : '';
+    const artifactId=artifact.id || (editor?.artifact.name===name ? editor.artifact.id : '');
+    const research=groupId ? current.research?.[groupId] : artifact.research || (artifactId && editor?.artifact.research);
+    descriptionLookup={artifact,draft,editor,groupId,artifactId,results:research?.results || [],busy:false,manual:false};
+    $('descriptionResearchTitle').textContent=name ? '查找资料 · '+name : '查找文物资料';
+    const fields=$('descriptionSearch').elements;
+    fields.keyword.value=[name,artifact.collection,artifact.catalog].filter(Boolean).join(' ').slice(0,160);
+    fields.language.value='zh';
+    $('descriptionSource').reset();
+    $('descriptionResearchError').textContent='';
+    $('searchDescription').disabled=false;
+    $('readDescriptionSource').disabled=false;
+    $('descriptionResults').inert=false;
+    updateDescriptionSearchLinks();
+    renderDescriptionResults(research);
+    $('descriptionResearch').showModal();
+  }
+
+  function updateDescriptionSearchLinks() {
+    const query=$('descriptionSearch').elements.keyword.value.trim();
+    $('descriptionBaidu').href='https://www.baidu.com/s?'+new URLSearchParams({wd:query});
+    $('descriptionBing').href='https://www.bing.com/search?'+new URLSearchParams({q:query});
+  }
+
+  function renderDescriptionResults(research) {
+    const lookup=descriptionLookup;
+    const result=lookup.results;
+    const status=$('descriptionResearchStatus');
+    if (result.length) status.textContent='找到 '+result.length+' 条候选。确认文物身份后可将摘要加入说明。';
+    else if (research?.state==='pending') status.textContent='正在自动查找资料，可以继续整理照片。';
+    else if (research?.state==='interrupted' || research?.state==='unavailable') status.textContent='自动检索暂未取得结果，可以重搜或读取馆方链接。';
+    else if (lookup.manual || research?.state==='done') status.textContent='未找到匹配资料，可调整关键词或读取馆方链接。';
+    else status.textContent='';
+    $('descriptionResults').replaceChildren(...result.map(source=>{
+      const item=elem('article','','box description-result');
+      item.append(elem('h3',source.title),elem('p',source.summary || '这个来源没有可读取的摘要。','notes'));
+      const actions=elem('div','','actions');
+      const original=elem('a','查看原网页');
+      original.href=source.url;
+      original.target='_blank';
+      original.rel='noopener noreferrer';
+      actions.append(original);
+      if (!source.loaded) actions.append(button('读取摘要',()=>readDescription(source.url,source)));
+      if (source.summary) actions.append(button('加入说明',()=>addDescription(source),'primary'));
+      item.append(actions);
+      return item;
+    }));
+  }
+
+  async function lookupDescription(action,body,accept) {
+    const lookup=descriptionLookup;
+    if (!lookup || lookup.busy) return;
+    lookup.busy=true;
+    lookup.manual=true;
+    $('searchDescription').disabled=true;
+    $('readDescriptionSource').disabled=true;
+    $('descriptionResults').inert=true;
+    $('descriptionResearchError').textContent='';
+    $('descriptionResearchStatus').textContent='正在读取在线资料…';
+    try {
+      const result=await api(action,body);
+      if (lookup!==descriptionLookup || !$('descriptionResearch').open) return;
+      accept(lookup,result);
+      renderDescriptionResults();
+    } catch (error) {
+      if (lookup!==descriptionLookup || !$('descriptionResearch').open) return;
+      $('descriptionResearchStatus').textContent='';
+      $('descriptionResearchError').textContent=error.message;
+    } finally {
+      if (lookup===descriptionLookup) {
+        lookup.busy=false;
+        $('searchDescription').disabled=false;
+        $('readDescriptionSource').disabled=false;
+        $('descriptionResults').inert=false;
+      }
+    }
+  }
+
+  function readDescription(url,original=null) {
+    return lookupDescription('description-source',{url},(lookup,source)=>{
+      const entry={...source,loaded:true};
+      lookup.results=original ? lookup.results.map(row=>row===original ? entry : row)
+        : [entry,...lookup.results.filter(row=>row.url!==source.url)];
+    });
+  }
+
+  $('descriptionSearch').elements.keyword.oninput=updateDescriptionSearchLinks;
+  $('descriptionSearch').onsubmit=event=>{
+    event.preventDefault();
+    const {keyword,language}=Object.fromEntries(new FormData(event.currentTarget));
+    lookupDescription('description-search',{keyword,language},(lookup,data)=>{lookup.results=data.results;});
+  };
+  $('descriptionSource').onsubmit=event=>{
+    event.preventDefault();
+    readDescription(event.currentTarget.elements.url.value.trim());
+  };
+
+  function addDescription(source) {
+    const {draft,artifact,editor}=descriptionLookup;
+    $('descriptionResearch').close();
+    if (editor!==archiveEdit || !editor) {
+      if (draft) openDraftEditor(draft);
+      else openArtifactEditor(artifact);
+    }
+    const input=$('artifactForm').elements.description;
+    if (!input.value.split('\n').includes(source.url)) {
+      input.value=[input.value.trimEnd(),source.summary+'\n来源：'+source.title+'\n'+source.url].filter(Boolean).join('\n\n');
+    }
+    input.focus();
   }
 
   async function showLibrary(id,version) {
@@ -1438,11 +1583,22 @@
       if (id !== current?.visit.id) return;
       const analysisChanged=data.analysis?.state!=='running' && (data.analysis?.state!==current.analysis?.state
         || data.analysis?.done!==current.analysis?.done);
+      const researchChanged=JSON.stringify(data.research)!==JSON.stringify(current.research) ||
+        data.artifacts.some(artifact=>JSON.stringify(artifact.research)!==JSON.stringify(current.artifacts.find(item=>item.id===artifact.id)?.research));
       if (data.draft.revision>=current.draft.revision) {
-        if (data.photos.length !== current.photos.length || analysisChanged || data.draft.revision>current.draft.revision) showDetail(data);
+        if (data.photos.length !== current.photos.length || analysisChanged || researchChanged || data.draft.revision>current.draft.revision) showDetail(data);
         else {current.analysis=data.analysis;showAnalysisStatus();}
       }
-      if (active || current.analysis?.state==='running') importTimer=setTimeout(refreshJobs,1000);
+      const lookup=descriptionLookup;
+      if (researchChanged && $('descriptionResearch').open && lookup && !lookup.manual) {
+        const research=lookup.groupId ? current.research?.[lookup.groupId]
+          : current.artifacts.find(item=>item.id===lookup.artifactId)?.research;
+        lookup.results=research?.results || [];
+        renderDescriptionResults(research);
+      }
+      const researching=Object.values(current.research || {}).some(row=>row.state==='pending') ||
+        current.artifacts.some(artifact=>artifact.research?.state==='pending');
+      if (active || current.analysis?.state==='running' || researching) importTimer=setTimeout(refreshJobs,researching && !active ? 1600 : 1000);
     } catch (error) { pageError(error); }
   }
 

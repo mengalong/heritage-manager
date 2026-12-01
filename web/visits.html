@@ -82,6 +82,22 @@
       <div class="actions"><button id="cancelArtifactEdit" type="button">取消</button><button id="saveArtifactEdit" class="primary" type="submit">确认保存</button></div>
     </form>
   </dialog>
+  <dialog id="descriptionResearch" class="wide" aria-labelledby="descriptionResearchTitle">
+    <div class="heading"><h2 id="descriptionResearchTitle">查找文物资料</h2><button type="button" data-close="descriptionResearch">关闭</button></div>
+    <form id="descriptionSearch" class="description-search">
+      <label>检索关键词<input name="keyword" maxlength="160" required></label>
+      <label>检索来源<select name="language"><option value="zh">中文维基百科</option><option value="en">英文维基百科</option><option value="es">西班牙文维基百科</option></select></label>
+      <button id="searchDescription" class="primary" type="submit">搜索</button>
+    </form>
+    <div class="actions description-external"><a id="descriptionBaidu" target="_blank" rel="noopener noreferrer">在百度搜索</a><a id="descriptionBing" target="_blank" rel="noopener noreferrer">在必应搜索</a></div>
+    <form id="descriptionSource" class="description-search source-search">
+      <label>馆藏或百科详情链接<input name="url" type="url" placeholder="https://…" required></label>
+      <button id="readDescriptionSource" type="submit">读取来源</button>
+    </form>
+    <p id="descriptionResearchStatus" role="status" class="muted"></p>
+    <p id="descriptionResearchError" role="alert" class="error"></p>
+    <div id="descriptionResults"></div>
+  </dialog>
   <dialog id="visitViewer" class="viewer-dialog" aria-labelledby="viewerTitle">
     <header class="heading viewer-header">
       <div><h2 id="viewerTitle"></h2><p id="viewerMeta"></p></div>

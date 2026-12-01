@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -18,8 +19,9 @@ from uuid import uuid4
 
 from PIL import Image, ImageOps
 
+from . import image_search
 from .image_helpers import EXTS, IMAGE_FORMAT_EXTENSIONS, require_heif
-from .projects import project_lock
+from .projects import config, project_lock
 from .visit_analysis import (
     ARTIFACT_FIELDS, FACETS, PERIOD_YEARS, PINNED, SCHEMES, chronology, era_suggestion, order_artifacts, suggest_groups,
 )
@@ -72,6 +74,11 @@ CREATE TABLE IF NOT EXISTS analysis_jobs (
 );
 CREATE TABLE IF NOT EXISTS drafts (
  visit TEXT PRIMARY KEY REFERENCES visits(id), revision INTEGER NOT NULL, groups TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS visit_research (
+ visit TEXT NOT NULL REFERENCES visits(id), group_id TEXT NOT NULL, name TEXT NOT NULL,
+ artifact TEXT REFERENCES artifacts(id), state TEXT NOT NULL, results TEXT NOT NULL DEFAULT '[]',
+ PRIMARY KEY(visit,group_id)
 );
 """
 
@@ -176,6 +183,7 @@ class VisitLibrary:
         self.selections = {}
         self.running = set()
         self.analysing = set()
+        self.researching = set()
 
     @contextmanager
     def db(self):
@@ -278,6 +286,10 @@ class VisitLibrary:
                     artifacts.append({**row,'confirmed_at':group['confirmed_at'],
                                       'updated_at':max(row['updated_at'],group['updated_at'])})
             draft = self.draft(db,vid)
+            names = {group['id']:group['name'] for group in draft['groups']}
+            research = {row['group_id']:self.research_result(row) for row in db.execute(
+                'SELECT * FROM visit_research WHERE visit=? AND artifact IS NULL',(vid,))
+                if names.get(row['group_id'])==row['name']}
             by_photo = {photo['id']:photo for photo in photos}
             suggested_eras = self.draft_eras(draft['groups'],by_photo)
             job = db.execute('SELECT * FROM analysis_jobs WHERE visit=?',(vid,)).fetchone()
@@ -285,7 +297,13 @@ class VisitLibrary:
             if analysis and analysis['state'] == 'running' and vid not in self.analysing:
                 analysis['state'] = 'interrupted'
         return {'visit':visit,'photos':photos,'artifacts':order_artifacts(artifacts),'draft':draft,
-                'analysis':analysis,'suggested_eras':suggested_eras}
+                'analysis':analysis,'suggested_eras':suggested_eras,'research':research}
+
+    def research_result(self,row):
+        state = row['state']
+        if state=='pending' and row['group_id'] not in self.researching:
+            state='interrupted'
+        return {'state':state,'results':json.loads(row['results'])}
 
     @staticmethod
     def draft_era(group,photos):
@@ -315,17 +333,23 @@ class VisitLibrary:
             rows.append(photo)
         return rows
 
-    @staticmethod
-    def artifact_rows(db):
+    def artifact_rows(self,db):
         venues = {}
         visits = {}
         for row in db.execute("""SELECT DISTINCT l.artifact,v.id,v.venue FROM links l
             JOIN photos p ON p.id=l.photo JOIN visits v ON p.visit=v.id"""):
             venues.setdefault(row['artifact'],set()).add(row['venue'])
             visits.setdefault(row['artifact'],set()).add(row['id'])
-        return [{'id':row['id'],**json.loads(row['fields']),'updated_at':row['updated_at'],'venues':sorted(venues.get(row['id'],[])),
-                 'visits':sorted(visits.get(row['id'],[]))}
-                for row in db.execute('SELECT * FROM artifacts ORDER BY rowid')]
+        research = {(row['artifact'],row['name']):self.research_result(row)
+                    for row in db.execute('SELECT * FROM visit_research WHERE artifact IS NOT NULL ORDER BY rowid')}
+        artifacts = []
+        for row in db.execute('SELECT * FROM artifacts ORDER BY rowid'):
+            aid = row['id']
+            fields = json.loads(row['fields'])
+            artifacts.append({'id':aid,**fields,'updated_at':row['updated_at'],'venues':sorted(venues.get(aid,[])),
+                              'visits':sorted(visits.get(aid,[])),
+                              'research':research.get((aid,fields.get('name')))})
+        return artifacts
 
     def catalog(self, filters):
         with self.db() as db:
@@ -399,6 +423,11 @@ class VisitLibrary:
             stamped.append(content)
         groups = stamped
         db.execute('INSERT OR REPLACE INTO drafts VALUES (?,?,?)',(vid,revision+1,json.dumps(groups,ensure_ascii=False)))
+        names = {group['id']:group['name'] for group in groups}
+        stale = [(vid,row['group_id']) for row in db.execute(
+            'SELECT group_id,name FROM visit_research WHERE visit=? AND artifact IS NULL',(vid,))
+            if names.get(row['group_id'])!=row['name']]
+        db.executemany('DELETE FROM visit_research WHERE visit=? AND group_id=?',stale)
         return {'revision':revision+1,'groups':groups}
 
     def save_groups(self,data):
@@ -597,6 +626,8 @@ class VisitLibrary:
                       ON CONFLICT(visit,artifact) DO UPDATE SET
                       confirmed_at=excluded.confirmed_at,updated_at=excluded.updated_at""",(vid,aid,now,now))
         db.executemany('INSERT OR IGNORE INTO links VALUES (?,?)',[(aid,pid) for pid in group['photos']])
+        db.execute('UPDATE visit_research SET artifact=? WHERE visit=? AND group_id=? AND name=?',
+                   (aid,vid,group['id'],group['name']))
         if group['anchor']:
             db.execute("UPDATE photos SET role='展签' WHERE id=? AND role=''",(group['anchor'],))
         return aid
@@ -716,6 +747,7 @@ class VisitLibrary:
     def run_analysis(self,vid,photos,draft,automatic):
         analyses = {}
         supplement = False
+        suggestions = []
         try:
             filenames = [str(self.photo_path(photo['id'])[0]) for photo in photos]
             with tempfile.TemporaryFile() as errors, subprocess.Popen(
@@ -742,7 +774,11 @@ class VisitLibrary:
                     previous = draft['groups'] if automatic else []
                     locked = {pid for group in previous for pid in group['photos']}
                     candidates = [dict(photo,artifacts=['draft']) if photo['id'] in locked else photo for photo in photos]
-                    self.write_draft(db,vid,draft['revision'],previous + suggest_groups(candidates,analyses))
+                    suggestions = suggest_groups(candidates,analyses)
+                    self.write_draft(db,vid,draft['revision'],previous + suggestions)
+                    db.executemany('INSERT INTO visit_research (visit,group_id,name,state) VALUES (?,?,?,?)',
+                                   [(vid,group['id'],group['name'],'pending') for group in suggestions])
+                    self.researching.update(group['id'] for group in suggestions)
                 db.execute("UPDATE analysis_jobs SET state='done' WHERE visit=?",(vid,))
                 seen = {photo['id'] for photo in photos}
                 supplement = any(photo['id'] not in seen and not photo['artifacts'] and photo['role']!='环境照'
@@ -753,8 +789,40 @@ class VisitLibrary:
         finally:
             with self.lock:
                 self.analysing.discard(vid)
+        if suggestions:
+            threading.Thread(target=self.research_suggestions,args=(vid,suggestions),daemon=True).start()
         if supplement:
             self.analyse({'visit':vid},automatic=True)
+
+    def research_suggestions(self,vid,groups):
+        client = image_search.PublicSources(config()['download'].get('allowed_hosts',[]))
+        unavailable = False
+        try:
+            for group in groups:
+                results = []
+                if not unavailable:
+                    try:
+                        client.request_deadline = time.monotonic()+10
+                        language = 'zh' if image_search.HAN.search(group['name']) else 'en'
+                        results = client.find_details(group['name'],language)
+                    except (OSError,ValueError):
+                        unavailable = True
+                    else:
+                        if results and results[0]['title'].casefold()==group['name'].casefold():
+                            try:
+                                source = client.description_reference(results[0]['url'])
+                                if source['summary']:
+                                    results[0] = {**source,'loaded':True}
+                            except (OSError,ValueError):
+                                pass
+                state = 'unavailable' if unavailable else 'done'
+                with self.db() as db:
+                    db.execute('UPDATE visit_research SET state=?,results=? WHERE visit=? AND group_id=?',
+                               (state,json.dumps(results,ensure_ascii=False),vid,group['id']))
+        finally:
+            client.close()
+            with self.lock:
+                self.researching.difference_update(group['id'] for group in groups)
 
     def choose(self):
         result = self.native('choose',timeout=300)

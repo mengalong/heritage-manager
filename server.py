@@ -843,6 +843,21 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply({'error':'未知文博足迹接口'},404)
 
     def visit_post(self,action,data):
+        if action in ('description-search','description-source'):
+            if action=='description-search':
+                keyword=data.get('keyword')
+                if not isinstance(keyword,str) or not keyword.strip() or len(keyword)>160:
+                    raise ValueError('请输入不超过 160 字的文物名称或关键词')
+            client=image_search.PublicSources(config()['download'].get('allowed_hosts',[]))
+            client.request_deadline=time.monotonic()+16
+            try:
+                if action=='description-search':
+                    return self.reply({'results':client.find_details(keyword.strip(),data.get('language','zh'))})
+                return self.reply(client.description_reference(data.get('url')))
+            except OSError:
+                raise ValueError('暂时无法连接资料来源，可使用浏览器打开来源或搜索链接') from None
+            finally:
+                client.close()
         if action=='save-visit':
             return self.reply(VISITS.save_visit(data))
         if action=='choose':

@@ -43,14 +43,40 @@ def main():
         image(source/'2026-11-05 135450.png','green')
         image(source/'补充图.png','blue')
         image(source/'改动图.png','white')
+        vision=root/'vision-fixture'
+        vision.write_text('#!/bin/sh\ncat >/dev/null\nprintf \'%s\\n\' \'{"index":0,"text":"测试铜罍\\n北魏\\n器物测试说明","confidence":0.99}\'\n',
+                          encoding='utf8')
+        vision.chmod(0o755)
         script="""import server, sys
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from core import image_search
 folder=Path(sys.argv.pop(1))
+vision=Path(sys.argv.pop(1))
 server.VISITS.choose=lambda:server.VISITS.scan(folder)
-server.VISITS.analyse=lambda *args, **kwargs: {'ok':True}
+analyse=server.VISITS.analyse
+def fixture_analysis(data,automatic=False):
+    if automatic:
+        with server.VISITS.db() as db:
+            if server.VISITS.require_visit(db,data['visit'])['venue']!='联网验收馆':
+                return {'ok':True}
+    return analyse(data,automatic)
+server.VISITS.analyse=fixture_analysis
+server.VISITS.mac_tool=lambda:vision
+class FixtureSources(image_search.PublicSources):
+    def json(self,url):
+        params=parse_qs(urlsplit(url).query)
+        if params.get('list')==['search']:
+            return {'query':{'search':[{'title':params['srsearch'][0],'snippet':'检索候选摘要'}]}}
+        return {'query':{'pages':[{'title':params['titles'][0],'extract':'已读取的百科摘要'}]}}
+    def fetch(self,url,hosts,limit,accept):
+        image_search.checked_url(url,hosts)
+        html='<title>测试铜罍 · 馆藏</title><main><table><tr><th>说明</th><td>馆方藏品资料</td></tr></table></main>'
+        return url,'text/html',html.encode()
+server.image_search.PublicSources=FixtureSources
 server.main()
 """
-        proc=subprocess.Popen([sys.executable,'-c',script,str(source),'--port','0','--no-browser'],
+        proc=subprocess.Popen([sys.executable,'-c',script,str(source),str(vision),'--port','0','--no-browser'],
                               cwd=app,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
         try:
             url=proc.stdout.readline().strip()
@@ -231,7 +257,30 @@ server.main()
             paragraphs=[p.text for p in Document(output/'足迹验证_图像补充版.docx').paragraphs]
             assert any('鼎足局部' in paragraph for paragraph in paragraphs),paragraphs
             assert '通史展' in (output/'足迹验证_文物图鉴.html').read_text(encoding='utf8')
-            print('PASS: 时间回退、去重、跨组移动、删除本次参观分组、多文物关联、跨馆筛选、图鉴选入及 Word/HTML 构建')
+            assert post('description-search',keyword='测试铜罍',language='zh')['results'][0]['summary']=='检索候选摘要'
+            source_url='https://www.capitalmuseum.org.cn/collection/test'
+            assert post('description-source',url=source_url)['summary']=='馆方藏品资料'
+            post('description-source',ok=False,url='http://127.0.0.1')
+            research_visit=post('save-visit',venue='联网验收馆',date='2026-11-05')['id']
+            post('import',visit=research_visit,token=files['token'],files=[by_name['01 展签.png']['id']])
+            imported(research_visit)
+            if sys.platform!='darwin':
+                post('analyse',visit=research_visit)
+            for _ in range(100):
+                auto=get('detail',id=research_visit)
+                if auto['research'] and all(row['state']!='pending' for row in auto['research'].values()):
+                    break
+                time.sleep(.05)
+            else:
+                raise AssertionError('自动检索未结束')
+            group=auto['draft']['groups'][0]
+            assert group['name']=='测试铜罍' and not group['fields'].get('description')
+            result=auto['research'][group['id']]['results'][0]
+            assert result['summary']=='已读取的百科摘要' and result['loaded']
+            confirmed=post('confirm-groups',visit=research_visit,revision=auto['draft']['revision'],ids=[group['id']])
+            assert confirmed['artifacts'][0]['research']['results']==[result]
+            assert '已读取的百科摘要' not in confirmed['artifacts'][0]['description']
+            print('PASS: 时间回退、跨组移动、跨馆筛选、图鉴选入、离线构建、文物资料检索及初始化候选随归档保留')
         finally:
             proc.terminate()
             proc.wait(timeout=15)
