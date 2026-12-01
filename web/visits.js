@@ -97,7 +97,7 @@
     image.src = url('photo',{id:photo.id,thumb:1});
     image.loading = 'lazy';
     image.alt = photo.name || photo.original;
-    const open = button('',() => showViewer(photo,context,artifact));
+    const open = button('',() => showViewer(photo,context,artifact),'photo-card-open');
     open.append(image,elem('div',(photo.name || photo.role || photo.original) + (photo.captured ? ' · ' + photo.captured.slice(11,16) : '')));
     card.append(open);
     return card;
@@ -439,6 +439,9 @@
       const grid=elem('div','','photo-grid');
       for (const photo of photos) {
         const card=photoCard(photo);
+        const controls=elem('div','','review-photo-controls');
+        controls.append(card.firstElementChild);
+        card.append(controls);
         const check=document.createElement('input');
         check.type='checkbox';
         check.checked=reviewedSelection.has(photo.id);
@@ -449,8 +452,8 @@
           else reviewedSelection.delete(photo.id);
           updateReviewSelection();
         };
-        card.append(label);
-        if (group.id) card.append(button(photo.id===group.anchor ? '取消展签标记' : '设为展签',()=>{
+        controls.append(label);
+        if (group.id) controls.append(button(photo.id===group.anchor ? '取消展签标记' : '设为展签',()=>{
           group.anchor=photo.id===group.anchor ? '' : photo.id;
           renderReview();
         }));
