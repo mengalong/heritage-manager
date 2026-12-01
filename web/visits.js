@@ -94,14 +94,28 @@
     renderDetail();
   }
 
-  function photoCard(photo,context=current,artifact=null) {
+  function inheritedPhotoName(photo,context) {
+    if (photo.artifacts.length===1) {
+      const artifacts=context.artifacts || catalogData.items;
+      return artifacts.find(item=>item.id===photo.artifacts[0])?.name;
+    }
+    if (!photo.artifacts.length) {
+      return context.draft?.groups.find(group=>group.photos.includes(photo.id))?.name;
+    }
+  }
+
+  function photoDisplayName(photo,context,groupName) {
+    return photo.name || groupName || inheritedPhotoName(photo,context) || photo.original;
+  }
+
+  function photoCard(photo,context=current,artifact=null,groupName=artifact?.name) {
     const card = elem('figure','','photo-card');
     const image = document.createElement('img');
     image.src = url('photo',{id:photo.id,thumb:1});
     image.loading = 'lazy';
-    image.alt = photo.name || photo.original;
+    image.alt = '';
     const open = button('',() => showViewer(photo,context,artifact),'photo-card-open');
-    open.append(image,elem('div',(photo.name || photo.role || photo.original) + (photo.captured ? ' · ' + photo.captured.slice(11,16) : '')));
+    open.append(image,elem('div',photoDisplayName(photo,context,groupName)));
     card.append(open);
     return card;
   }
@@ -247,7 +261,7 @@
         actions.append(check);
       } else confirmButton.title='请先填写分组名称';
       actions.append(confirmButton,button('编辑档案',()=>openDraftEditor(draft)));
-      card.append(photoGrid(photos,current));
+      card.append(photoGrid(photos,current,null,draft.name));
     }
     actions.append(button('编辑分组',()=>openReview((draft ? 'draft:' : 'artifact:')+(artifact || draft).id)));
     header.append(heading,actions);
@@ -318,9 +332,9 @@
     return photos.map(photo=>photo.captured ? timed[index++] : photo);
   }
 
-  function photoGrid(photos,context,artifact=null) {
+  function photoGrid(photos,context,artifact=null,groupName=artifact?.name) {
     const grid = elem('div','','photo-grid');
-    grid.append(...photos.map(photo=>photoCard(photo,context,artifact)));
+    grid.append(...photos.map(photo=>photoCard(photo,context,artifact,groupName)));
     return grid;
   }
 
@@ -703,7 +717,7 @@
       panel.append(head);
       const grid=elem('div','','photo-grid');
       for (const photo of photos) {
-        const card=photoCard(photo,current,group.artifact);
+        const card=photoCard(photo,current,group.artifact,draft?.name || group.artifact?.name);
         const controls=elem('div','','review-photo-controls');
         controls.append(card.firstElementChild);
         card.append(controls);
@@ -1105,13 +1119,13 @@
     const opening=!$('visitViewer').open;
     const changed=viewer?.photo.id!==photo.id || opening;
     viewer={photo,context,artifact};
-    const title=artifact?.name || photo.name || photo.original;
+    const title=artifact?.name || photoDisplayName(photo,context);
     $('viewerTitle').textContent=title;
     $('viewerMeta').textContent=[...new Set([photo.name,photo.role,photo.captured?.slice(0,10)]
       .filter(value=>value && value!==title))].join(' · ');
+    $('zoomPhoto').alt=photoDisplayName(photo,context,artifact?.name);
     if(changed){
       $('zoomPhoto').src=url('photo',{id:photo.id});
-      $('zoomPhoto').alt=photo.name || photo.original;
       fitPhoto();
     }
     renderViewer();
@@ -1157,7 +1171,7 @@
     actions.append(button('编辑照片',openPhotoEditor),button('关联文物',openRelations));
     heading.append(elem('h3','照片详情'),actions);
     info.replaceChildren(heading,facts([
-      ['照片名称',photo.name],['照片角色',photo.role],['拍摄时间',photo.captured?.replace('T',' ')],
+      ['照片名称',photo.name || artifact?.name || inheritedPhotoName(photo,context)],['照片角色',photo.role],['拍摄时间',photo.captured?.replace('T',' ')],
       ['时间来源',photo.time_source],['原始文件名',photo.original],
       ['原图尺寸',photo.width+' × '+photo.height],['参观出处',visitName(context.visit)+' · '+context.visit.date],
     ]));
@@ -1197,15 +1211,16 @@
       thumbnail.setAttribute('aria-label','查看第 '+(index+1)+' 张照片');
       const img=document.createElement('img');
       img.src=url('photo',{id:item.id,thumb:1});img.loading='lazy';img.alt='';
-      thumbnail.append(img,elem('span',item.name || item.role || item.original));
+      thumbnail.append(img,elem('span',photoDisplayName(item,context,artifact?.name)));
       return thumbnail;
     }));
     $('relatedPhotos').querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
 
   function openPhotoEditor() {
-    const {photo}=viewer, fields=$('photoForm').elements;
+    const {photo,context,artifact}=viewer, fields=$('photoForm').elements;
     for(const key of ['name','role','description']) fields[key].value=photo[key] || '';
+    fields.name.placeholder=artifact?.name || inheritedPhotoName(photo,context) || photo.original;
     fields.notes.value=photo.meta.notes || '';
     $('photoEditError').textContent='';
     $('photoEditor').showModal();
