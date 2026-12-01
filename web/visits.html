@@ -28,11 +28,12 @@
     <section id="visitDetail" aria-labelledby="detailTitle" hidden>
       <div class="heading">
         <div><h1 id="detailTitle"></h1><p id="detailMeta" class="muted"></p></div>
-        <div class="actions"><button id="editVisit">编辑参观</button><button id="pickFolder">导入照片</button><button id="analyseVisit">本机识别与建议分组</button><button id="showReview" class="primary">核对分组</button></div>
+        <div class="actions"><button id="editVisit">编辑参观</button><button id="pickFolder">导入照片</button><button id="analyseVisit">本机识别与建议分组</button><button id="prepareDoubao">豆包本机整理</button><button id="showReview" class="primary">核对分组</button></div>
       </div>
       <p id="visitNotes" class="notes"></p>
       <div id="importJobs" aria-label="导入记录"></div>
       <p id="analysisStatus" role="status" class="muted"></p>
+      <div id="doubaoJobs" aria-label="豆包整理任务"></div>
       <p id="galleryStatus" role="status"></p>
       <div id="visitContent"></div>
     </section>
@@ -58,9 +59,33 @@
     <p id="importSource" class="muted"></p>
     <div class="actions"><button id="selectAllSource">全选</button><button id="clearSource">清空选择</button><span id="selectionCount" role="status"></span></div>
     <ol id="sourceFiles" class="source-files"></ol>
+    <label class="checkbox"><input type="checkbox" id="skipLocalAnalysis"> 稍后用豆包整理，导入后跳过本机识别</label>
     <label class="checkbox"><input type="checkbox" id="trashSources"> 导入成功后将原图移入废纸篓</label>
     <p class="error" role="alert" id="importError"></p>
     <div class="actions"><button type="button" data-close="importDialog">取消</button><button id="startImport" class="primary">复制到资料库</button></div>
+  </dialog>
+  <dialog id="doubaoDialog" class="wide" aria-labelledby="doubaoTitle">
+    <div class="heading"><h2 id="doubaoTitle">豆包本机整理</h2><button type="button" data-close="doubaoDialog" class="quiet">关闭</button></div>
+    <section id="doubaoSelection">
+      <div class="actions">
+        <button id="selectAllDoubao" type="button">全选</button>
+        <button id="clearDoubao" type="button">清空选择</button>
+        <span id="doubaoSelectionCount" class="muted" role="status"></span>
+      </div>
+      <ol id="doubaoPhotos" class="source-files"></ol>
+      <button id="createDoubaoJob" type="button" class="primary">生成提示词</button>
+    </section>
+    <section id="doubaoTask" hidden>
+      <p id="doubaoTaskStatus" role="status" class="muted"></p>
+      <section id="doubaoPromptPanel">
+        <p>在豆包电脑版选择「工作」里的「本地电脑」，粘贴并发送提示词。若需要授权文件访问，请选择本批任务目录。</p>
+        <code id="doubaoDirectory"></code>
+        <label>豆包提示词<textarea id="doubaoPrompt" rows="10" readonly></textarea></label>
+        <div class="actions"><button id="copyDoubaoPrompt" type="button" class="primary">复制提示词</button><span id="doubaoCopyStatus" role="status" class="muted"></span></div>
+      </section>
+      <div id="doubaoResult"></div>
+    </section>
+    <p id="doubaoError" role="alert" class="error"></p>
   </dialog>
   <dialog id="visitReview" class="wide" aria-labelledby="reviewTitle">
     <div class="heading"><h2 id="reviewTitle">核对分组</h2><button id="closeReview" type="button" class="quiet" data-close="visitReview">关闭</button></div>

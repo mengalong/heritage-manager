@@ -76,7 +76,7 @@
         return;
       }
       $('detailTitle').textContent = '加载参观记录…';
-      for (const target of ['detailMeta','visitNotes','importJobs','visitContent']) $(target).replaceChildren();
+      for (const target of ['detailMeta','visitNotes','importJobs','doubaoJobs','visitContent']) $(target).replaceChildren();
       const [data,catalog] = await Promise.all([api('detail',undefined,{id}),api('catalog')]);
       if (version !== route) return;
       catalogData = catalog;
@@ -91,6 +91,7 @@
     $('detailMeta').textContent = data.visit.date + ' · ' + data.photos.length + ' 张照片';
     $('visitNotes').textContent = data.visit.notes;
     showAnalysisStatus();
+    renderDoubaoJobs();
     renderDetail();
   }
 
@@ -428,8 +429,9 @@
     return paragraph;
   }
 
-  const recognitionText = photo => photo?.meta.ocr_correction ?? photo?.analysis.text ?? '';
-  const hasRecognition = photo => photo.role==='展签' || photo.analysis.text || photo.analysis.error
+  const recognitionOriginal = photo => photo?.analysis.text || photo?.meta.doubao_label_text || '';
+  const recognitionText = photo => photo?.meta.ocr_correction ?? recognitionOriginal(photo);
+  const hasRecognition = photo => photo.role==='展签' || recognitionOriginal(photo) || photo.analysis.error
     || Object.hasOwn(photo.meta,'ocr_correction');
 
   function recognitionPanel(photo) {
@@ -444,11 +446,12 @@
       const controls=elem('div','','actions');
       controls.append(button('校订文字',edit,'quiet'));
       if (corrected) controls.append(elem('small','已校订','muted'));
+      else if (!photo.analysis.text && photo.meta.doubao_label_text) controls.append(elem('small','来自豆包整理','muted'));
       status.textContent=message;
       panel.replaceChildren(controls,elem('p',text || (!corrected && photo.analysis.error) || '暂无文字。','notes'));
-      if (corrected && photo.analysis.text) {
+      if (corrected && recognitionOriginal(photo)) {
         const raw=elem('details');
-        raw.append(elem('summary','查看识别原文'),elem('p',photo.analysis.text,'notes'));
+        raw.append(elem('summary','查看识别原文'),elem('p',recognitionOriginal(photo),'notes'));
         panel.append(raw);
       }
       panel.append(status);
@@ -552,6 +555,7 @@
       source = {...result,files:result.files.map(file => ({...file,selected:!file.error}))};
       $('importSource').textContent = source.directory;
       $('trashSources').checked = false;
+      $('skipLocalAnalysis').checked = false;
       $('importError').textContent = '';
       renderSource();
       $('importDialog').showModal();
@@ -609,7 +613,7 @@
     if (trash && !confirm('复制并核验 '+count+' 张照片后，将成功入库的源文件移入废纸篓？\n'+source.directory)) return;
     $('startImport').disabled = true;
     try {
-      await api('import',{visit:current.visit.id,token:source.token,trash,
+      await api('import',{visit:current.visit.id,token:source.token,trash,auto_analysis:!$('skipLocalAnalysis').checked,
         files:source.files.filter(file => file.selected).map(file => file.id)});
       $('importDialog').close();
       refreshJobs();
@@ -620,10 +624,181 @@
   const pending = data => data.photos.filter(photo=>!photo.artifacts.length && photo.role!=='环境照');
   let review, archiveEdit, viewer, reviewBusy=false;
   const reviewedSelection = new Map();
+  let doubaoOpen = null, doubaoCreating = false;
+  const doubaoSelection = new Set();
+
+  function doubaoStatus(job) {
+    if(job.state==='done') {
+      return '结果已加载 · '+job.applied+' 组待确认 · '+job.candidates+' 组候选 · '+job.unassigned+' 张未归组';
+    }
+    if(job.state==='invalid') return '结果待修正 · '+job.error;
+    return '等待豆包写回结果';
+  }
+
+  function renderDoubaoJobs() {
+    const list=$('doubaoJobs');
+    const jobs=current.doubao_jobs || [];
+    const expanded=list.firstElementChild?.open ?? jobs.some(job=>job.state!=='done');
+    list.replaceChildren();
+    if(!jobs.length)return;
+    const panel=elem('details','','doubao-jobs');
+    panel.open=expanded;
+    panel.append(elem('summary','豆包本机整理 · '+jobs.length+' 批'));
+    for(const job of jobs){
+      const row=elem('div','','heading doubao-job');
+      const date=new Date(job.created_at).toLocaleString('sv-SE').slice(0,16);
+      row.append(elem('span',date+' · '+job.count+' 张 · '+doubaoStatus(job)),
+        button(job.state==='done'?'查看结果':'查看提示词',()=>openDoubaoJob(job.id)));
+      panel.append(row);
+    }
+    list.append(panel);
+  }
+
+  function syncDoubaoSelection() {
+    $('doubaoSelectionCount').textContent=doubaoCreating ? '正在准备 '+doubaoSelection.size+' 张照片…'
+      : '已选择 '+doubaoSelection.size+' / '+current.photos.length+' 张';
+    $('createDoubaoJob').disabled=doubaoCreating || !doubaoSelection.size;
+    $('selectAllDoubao').disabled=doubaoCreating;
+    $('clearDoubao').disabled=doubaoCreating;
+    $('doubaoPhotos').inert=doubaoCreating;
+  }
+
+  function renderDoubaoSelection() {
+    const rows=current.photos.map(photo=>{
+      const row=elem('li','','source-row');
+      const image=document.createElement('img');
+      image.alt='';
+      image.loading='lazy';
+      image.src=url('photo',{id:photo.id,thumb:1});
+      const label=elem('label');
+      const selected=document.createElement('input');
+      selected.type='checkbox';
+      selected.checked=doubaoSelection.has(photo.id);
+      selected.onchange=()=>{
+        if(selected.checked)doubaoSelection.add(photo.id);
+        else doubaoSelection.delete(photo.id);
+        syncDoubaoSelection();
+      };
+      const caption=elem('span',photo.original);
+      caption.append(elem('small',[photo.captured?.replace('T',' '),photo.artifacts.length?'已归档':''].filter(Boolean).join(' · ')));
+      label.append(selected,caption);
+      row.append(image,label);
+      return row;
+    });
+    $('doubaoPhotos').replaceChildren(...rows);
+    syncDoubaoSelection();
+  }
+
+  $('prepareDoubao').onclick=()=>{
+    if(!current?.photos.length)return;
+    doubaoOpen=null;
+    doubaoSelection.clear();
+    $('doubaoError').textContent='';
+    $('doubaoSelection').hidden=false;
+    $('doubaoTask').hidden=true;
+    renderDoubaoSelection();
+    $('doubaoDialog').showModal();
+  };
+  $('selectAllDoubao').onclick=()=>{
+    current.photos.forEach(photo=>doubaoSelection.add(photo.id));
+    renderDoubaoSelection();
+  };
+  $('clearDoubao').onclick=()=>{doubaoSelection.clear();renderDoubaoSelection();};
+
+  $('createDoubaoJob').onclick=async()=>{
+    if($('createDoubaoJob').disabled)return;
+    const visit=current.visit.id;
+    const photos=[...doubaoSelection];
+    doubaoCreating=true;
+    $('doubaoError').textContent='';
+    syncDoubaoSelection();
+    try {
+      const job=await api('create-doubao-job',{visit,photos});
+      if(current?.visit.id!==visit)return;
+      if($('doubaoDialog').open)showDoubaoJob(job);
+      refreshJobs();
+    } catch(error){
+      if(current?.visit.id===visit)$('doubaoError').textContent=error.message;
+    } finally {
+      doubaoCreating=false;
+      if(current?.visit.id===visit)syncDoubaoSelection();
+    }
+  };
+
+  async function openDoubaoJob(id, reopen=true) {
+    const visit=current.visit.id;
+    try {
+      const job=await api('doubao-job',undefined,{visit,id});
+      if(current?.visit.id!==visit)return;
+      if(!reopen && (!$('doubaoDialog').open || doubaoOpen?.id!==id))return;
+      showDoubaoJob(job);
+      if(!$('doubaoDialog').open)$('doubaoDialog').showModal();
+    } catch(error){pageError(error);}
+  }
+
+  function showDoubaoJob(job) {
+    doubaoOpen=job;
+    $('doubaoSelection').hidden=true;
+    $('doubaoTask').hidden=false;
+    $('doubaoError').textContent='';
+    $('doubaoTaskStatus').textContent=doubaoStatus(job);
+    $('doubaoDirectory').textContent=job.directory;
+    $('doubaoPrompt').value=job.prompt;
+    $('doubaoPromptPanel').hidden=job.state==='done';
+    $('doubaoCopyStatus').textContent='';
+    const result=$('doubaoResult');
+    result.replaceChildren();
+    if(job.state!=='done')return;
+    const filenames=new Map(job.photos.map(photo=>[photo.id,photo.original]));
+    for(const group of job.result.groups){
+      const details=elem('details');
+      const label=group.candidate_reason?'补充资料候选':'已加入待确认';
+      details.append(elem('summary',group.fields.name+' · '+label));
+      if(group.candidate_reason)details.append(elem('p',group.candidate_reason,'muted'));
+      details.append(elem('p',group.photos.map(photo=>filenames.get(photo.id)).join('、'),'muted'));
+      details.append(facts(catalogData.fields.filter(([key])=>key!=='name').map(([key,title])=>[title,group.fields[key]]),'archive-facts'));
+      if(group.candidate_reason){
+        for(const photo of group.photos){
+          const attributes=[['照片名称',photo.name],['角色',photo.role],['照片说明',photo.description],['展签文字',photo.label_text]];
+          if(!attributes.some(([,value])=>value))continue;
+          details.append(elem('h3',filenames.get(photo.id)),facts(attributes,'archive-facts'));
+        }
+      }
+      if(group.conflicts)details.append(elem('h3','资料分歧'),elem('p',group.conflicts,'notes'));
+      if(group.sources.length){
+        const sources=elem('ul');
+        for(const source of group.sources){
+          const item=elem('li');
+          if(source.url){
+            const link=elem('a',source.title || source.url);
+            link.href=source.url;
+            link.target='_blank';
+            link.rel='noopener noreferrer';
+            item.append(link);
+          } else item.append(source.title);
+          sources.append(item);
+        }
+        details.append(elem('h3','资料出处'),sources);
+      }
+      result.append(details);
+    }
+    if(job.result.unassigned.length)result.append(elem('p','未归组 · '+job.result.unassigned.map(id=>filenames.get(id)).join('、'),'notes'));
+  }
+
+  $('copyDoubaoPrompt').onclick=async()=>{
+    try {
+      await navigator.clipboard.writeText($('doubaoPrompt').value);
+      $('doubaoCopyStatus').textContent='已复制，可粘贴到豆包电脑版。';
+    } catch {
+      $('doubaoPrompt').select();
+      $('doubaoCopyStatus').textContent='提示词已选中，按 Cmd+C 复制。';
+    }
+  };
 
   function showAnalysisStatus() {
     const job = current.analysis, active=job?.state==='running';
     $('analyseVisit').disabled = galleryBusy || active || !pending(current).length;
+    $('prepareDoubao').disabled = !current.photos.length;
     $('showReview').disabled = galleryBusy || !current.photos.length;
     const state = {running:'正在识别',done:'识别结束',failed:'识别失败',interrupted:'识别已中断'};
     $('analysisStatus').textContent = job ? state[job.state]+' · '+job.done+' / '+job.total+' 张' +
@@ -1597,10 +1772,20 @@
         || data.analysis?.done!==current.analysis?.done);
       const researchChanged=JSON.stringify(data.research)!==JSON.stringify(current.research) ||
         data.artifacts.some(artifact=>JSON.stringify(artifact.research)!==JSON.stringify(current.artifacts.find(item=>item.id===artifact.id)?.research));
+      const doubaoChanged=JSON.stringify(data.doubao_jobs)!==JSON.stringify(current.doubao_jobs);
       if (data.draft.revision>=current.draft.revision) {
         if (data.photos.length !== current.photos.length || analysisChanged || researchChanged || data.draft.revision>current.draft.revision) showDetail(data);
-        else {current.analysis=data.analysis;showAnalysisStatus();}
+        else {
+          current.analysis=data.analysis;
+          showAnalysisStatus();
+          if(doubaoChanged){current.doubao_jobs=data.doubao_jobs;renderDoubaoJobs();}
+        }
       }
+      if(doubaoChanged && doubaoOpen && $('doubaoDialog').open){
+        const job=data.doubao_jobs?.find(item=>item.id===doubaoOpen.id);
+        if(job && (job.state!==doubaoOpen.state || job.error!==doubaoOpen.error))await openDoubaoJob(job.id,false);
+      }
+      if (id !== current?.visit.id) return;
       const lookup=descriptionLookup;
       if (researchChanged && $('descriptionResearch').open && lookup && !lookup.manual) {
         const research=lookup.groupId ? current.research?.[lookup.groupId]
@@ -1610,8 +1795,14 @@
       }
       const researching=Object.values(current.research || {}).some(row=>row.state==='pending') ||
         current.artifacts.some(artifact=>artifact.research?.state==='pending');
+      const waitingDoubao=(current.doubao_jobs || []).some(job=>job.state!=='done');
       if (active || current.analysis?.state==='running' || researching) importTimer=setTimeout(refreshJobs,researching && !active ? 1600 : 1000);
-    } catch (error) { pageError(error); }
+      else if(waitingDoubao)importTimer=setTimeout(refreshJobs,2500);
+    } catch (error) {
+      if(id!==current?.visit.id)return;
+      pageError(error);
+      if(current.doubao_jobs?.some(job=>job.state!=='done'))importTimer=setTimeout(refreshJobs,2500);
+    }
   }
 
   window.addEventListener('popstate',openRoute);
