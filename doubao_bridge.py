@@ -22,7 +22,7 @@ from core.visit_analysis import ARTIFACT_FIELDS
 HOME_URL = 'https://www.doubao.com/chat/'
 DEFAULT_PROFILE = Path.home() / 'Library' / 'Application Support' / 'Heritage Manager' / '豆包浏览器'
 EDITOR = '[contenteditable=true].ProseMirror, textarea[placeholder*="发消息"]'
-ATTACH_LABEL = re.compile(r'^(?:本地(?:文件|上传)|(?:上传|选择|添加)(?:本地)?(?:文件|照片|附件|图片(?:或文件)?))$')
+ATTACH_LABEL = re.compile(r'^(?:本地(?:文件|上传)|(?:上传|选择|添加)(?:本地)?(?:文件(?:或图片)?|照片|附件|图片(?:或文件)?))$')
 SEND_LABEL = re.compile(r'^(?:发送(?:消息)?|提交(?:任务)?|开始(?:工作|任务))$')
 STOP_LABEL = re.compile(r'^(?:停止|终止)(?:生成|回复|回答|任务|工作)$')
 
@@ -88,10 +88,20 @@ def assert_doubao_page(page):
         raise BridgeError('browser', '页面跳转到了豆包工作入口之外，请检查浏览器。')
 
 
-def open_work(page):
+def wait_for_login(page):
+    print('请在专用 Chrome 窗口登录豆包。完成后回到终端按回车。', file=sys.stderr)
+    input()
+    page.get_by_test_id('upload_file_button').first.wait_for(state='visible', timeout=20000)
+    assert_doubao_page(page)
+    reject_auth_gate(page)
+
+
+def open_work(page, interactive_login=False):
     page.goto(HOME_URL, wait_until='domcontentloaded')
     attachment = page.get_by_test_id('upload_file_button')
     attachment.first.wait_for(state='visible', timeout=20000)
+    if interactive_login:
+        wait_for_login(page)
     reject_auth_gate(page)
     assert_doubao_page(page)
     work_mode = page.get_by_test_id('workspace-switch-chip').filter(has_text='工作')
@@ -148,6 +158,24 @@ def open_file_chooser(page):
     from playwright.sync_api import TimeoutError
 
     start = visible_control(page.get_by_test_id('upload_file_button'), 'upload', '附件按钮')
+    if start.get_attribute('aria-haspopup') == 'menu':
+        option = page.get_by_role('option', name='上传文件或图片', exact=True)
+        for _ in range(3):
+            if start.get_attribute('data-state') != 'open':
+                start.press('ArrowDown', timeout=5000)
+            try:
+                option.first.wait_for(state='visible', timeout=1500)
+                break
+            except TimeoutError:
+                reject_auth_gate(page)
+        if any_visible(option):
+            try:
+                with page.expect_file_chooser(timeout=5000) as chooser:
+                    visible_control(option, 'upload', '上传文件或图片选项').click(timeout=5000)
+                return chooser.value
+            except TimeoutError as exc:
+                raise BridgeError('upload', '豆包没有打开照片选择器。') from exc
+
     try:
         with page.expect_file_chooser(timeout=2000) as chooser:
             start.click(timeout=7000)
@@ -232,7 +260,7 @@ def wait_for_reply(page, batch_id, timeout):
                       batch_id=batch_id, conversation_url=page.url)
 
 
-def recognize(paths, profile=DEFAULT_PROFILE, instructions=None, timeout=300, headed=False):
+def recognize(paths, profile=DEFAULT_PROFILE, instructions=None, timeout=300, headed=False, interactive_login=False):
     """Run one batch and return the response plus the local photo ID mapping."""
     with tempfile.TemporaryDirectory(prefix='heritage-doubao-') as folder:
         images = prepare_images(paths, Path(folder))
@@ -241,19 +269,23 @@ def recognize(paths, profile=DEFAULT_PROFILE, instructions=None, timeout=300, he
         with browser(profile, headed) as page:
             from playwright.sync_api import Error
 
-            open_work(page)
+            open_work(page, interactive_login)
             attach_images(page, images)
+            submitted = False
             try:
                 send_prompt(page, build_prompt(batch_id, images, instructions))
+                submitted = True
                 reply = wait_for_reply(page, batch_id, timeout)
             except BridgeError as exc:
                 exc.details.setdefault('batch_id', batch_id)
                 exc.details.setdefault('conversation_url', page.url)
                 exc.details.setdefault('photos', mapping)
+                exc.details.setdefault('send_clicked', submitted)
                 raise
             except Error as exc:
                 raise BridgeError('browser', '网页操作中断，先检查原任务状态。',
-                                  batch_id=batch_id, conversation_url=page.url, photos=mapping) from exc
+                                  batch_id=batch_id, conversation_url=page.url, photos=mapping,
+                                  send_clicked=submitted) from exc
         reply['photos'] = mapping
         return reply
 
@@ -261,11 +293,7 @@ def recognize(paths, profile=DEFAULT_PROFILE, instructions=None, timeout=300, he
 def login(profile):
     with browser(profile, headed=True) as page:
         page.goto(HOME_URL, wait_until='domcontentloaded')
-        print('请在专用 Chrome 窗口登录豆包。完成后回到终端按回车。', file=sys.stderr)
-        input()
-        page.get_by_test_id('upload_file_button').first.wait_for(state='visible', timeout=20000)
-        assert_doubao_page(page)
-        reject_auth_gate(page)
+        wait_for_login(page)
     return {'state': 'ready'}
 
 
@@ -289,6 +317,7 @@ def main():
     run_parser = commands.add_parser('run', help='上传一批照片并取回回复')
     run_parser.add_argument('photos', type=Path, nargs='+')
     run_parser.add_argument('--prompt-file', type=Path, help='自定义 UTF-8 提示词')
+    run_parser.add_argument('--login-first', action='store_true', help='在同一个可见窗口登录后提交照片')
     read_parser = commands.add_parser('read', help='从已提交的会话继续读取结果')
     read_parser.add_argument('conversation_url')
     read_parser.add_argument('batch_id')
@@ -305,7 +334,8 @@ def main():
             result = read(args.conversation_url, args.batch_id, args.profile, args.timeout, args.headed)
         else:
             prompt = args.prompt_file.read_text(encoding='utf-8-sig').strip() if args.prompt_file else None
-            result = recognize(args.photos, args.profile, prompt, args.timeout, args.headed)
+            result = recognize(args.photos, args.profile, prompt, args.timeout,
+                               args.headed or args.login_first, args.login_first)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (BridgeError, OSError, EOFError, UnicodeError) as exc:

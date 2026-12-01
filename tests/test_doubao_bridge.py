@@ -17,8 +17,8 @@ import doubao_bridge as bridge
 WORK_PAGE = """
 <button data-testid="workspace-switch-chip">豆包</button>
 <button id="work">工作</button>
-<button data-testid="upload_file_button">添加附件</button>
-<button id="choose" hidden>上传本地文件</button>
+<button data-testid="upload_file_button" aria-haspopup="menu" data-state="closed">添加附件</button>
+<div role="option" id="choose" hidden>上传文件或图片</div>
 <input type="file" multiple accept="image/jpeg" hidden>
 <div class="ProseMirror" contenteditable="true" style="min-height:30px"></div>
 <p id="uploading" hidden>上传中</p>
@@ -32,9 +32,19 @@ const editor = get('[contenteditable]');
 const choose = get('#choose');
 const files = get('input');
 const send = get('[data-testid=chat_input_send_button]');
+const attachment = get('[data-testid=upload_file_button]');
 get('#work').onclick = () => { chip.textContent = '豆包工作'; };
-get('[data-testid=upload_file_button]').onclick = () => { choose.hidden = false; };
-choose.onclick = () => { files.click(); choose.hidden = true; };
+attachment.onkeydown = event => {
+  if (event.key === 'ArrowDown') {
+    choose.hidden = false;
+    attachment.dataset.state = 'open';
+  }
+};
+choose.onclick = () => {
+  files.click();
+  choose.hidden = true;
+  attachment.dataset.state = 'closed';
+};
 files.onchange = () => {
   get('#uploading').hidden = false;
   setTimeout(() => {
@@ -124,6 +134,7 @@ class BrowserBridgeTests(unittest.TestCase):
                         bridge.recognize(photos, profile, instructions='测试续读', timeout=2)
                     self.assertEqual(failure.exception.stage, 'reply')
                     details = failure.exception.details
+                    self.assertTrue(details['send_clicked'])
                     resumed = bridge.read(details['conversation_url'], details['batch_id'], profile, 10, False)
                     self.assertEqual(resumed['result'], result['result'])
                     with bridge.browser(profile, headed=False) as page:

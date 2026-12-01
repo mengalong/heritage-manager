@@ -284,7 +284,7 @@ python doubao_bridge.py run "/照片/全景.heic" "/照片/展签.jpg" > "识图
 
 照片按命令行顺序生成带编号的 JPEG 副本，结果中的 `photos` 提供编号与本地文件的对应关系。默认提示词使用文博足迹的文物字段。也可传入 `--prompt-file 提示词.txt`，工具会追加照片编号和用于匹配回复的批次编号。结果包含 `batch_id`、`conversation_url`、`photos`、`result`。
 
-遇到登录失效或网页验证时，可在专用 Chrome 窗口处理。若提交后等待超时，可用错误信息中的链接和批次号继续读取同一次任务。
+遇到登录失效或网页验证时，可在专用 Chrome 窗口处理。执行 `run --login-first` 可让登录和提交发生在同一个可见窗口。若提交后等待超时，可用错误信息中的链接和批次号继续读取同一次任务。
 
 ```sh
 python doubao_bridge.py read "https://www.doubao.com/chat/会话编号" "批次编号"
