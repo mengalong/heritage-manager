@@ -268,3 +268,26 @@ python build.py --project ancient_america --repair --artifact-id AM0003 \
 后续可扩充博物馆目录和考古报告来源，逐条核对铭文释读、历史背景和文物价值，再用已确认的内容整理可编辑的讲解词草稿。
 
 研究浏览可继续支持并排对照图片与属性、保存筛选条件为专题，以及把专题中的照片选入图鉴项目。器形、纹饰、铭文和工艺可以作为进一步细化的对照维度。
+
+### 豆包工作浏览器中间件
+
+`doubao_bridge.py` 可以作为独立命令接收一批照片，并把豆包工作回复的 JSON 写到标准输出。在有 Google Chrome 的 Mac 上，可以在 `maya` 环境中使用。
+
+```sh
+conda activate maya
+python -m pip install -r requirements-browser.txt
+python doubao_bridge.py login
+python doubao_bridge.py run "/照片/全景.heic" "/照片/展签.jpg" > "识图结果.json"
+```
+
+首次在专用 Chrome 窗口中自行登录。登录状态保存在本机专用 Chrome 配置目录中。之后 `run` 默认在后台运行，添加 `--headed` 可以显示窗口。中间件通过 [豆包工作网页版](https://www.doubao.com/chat/) 的页面控件上传并提交任务。使用范围以 [豆包用户协议](https://www.doubao.com/legal/terms) 为准。
+
+照片按命令行顺序生成带编号的 JPEG 副本，结果中的 `photos` 提供编号与本地文件的对应关系。默认提示词使用文博足迹的文物字段。也可传入 `--prompt-file 提示词.txt`，工具会追加照片编号和用于匹配回复的批次编号。结果包含 `batch_id`、`conversation_url`、`photos`、`result`。
+
+遇到登录失效或网页验证时，可在专用 Chrome 窗口处理。若提交后等待超时，可用错误信息中的链接和批次号继续读取同一次任务。
+
+```sh
+python doubao_bridge.py read "https://www.doubao.com/chat/会话编号" "批次编号"
+```
+
+中间件验证本批回复的 JSON 格式，识别内容仍可人工核对。可运行 `python -m unittest discover -s tests -p test_doubao_bridge.py`，使用本地网页模拟检查上传、提交、回复读取和超时续读。
