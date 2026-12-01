@@ -433,6 +433,24 @@ class VisitLibrary:
             self.write_draft(db,vid,draft['revision'],groups)
         return self.detail(vid)
 
+    def remove_archived_group(self,data):
+        vid = data['visit']
+        aid = text(data.get('artifact',''),64)
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.require_visit(db,vid)
+            draft = self.draft(db,vid)
+            if data.get('revision') != draft['revision']:
+                raise ValueError('分组已更新，请刷新后重新操作')
+            deleted = db.execute('DELETE FROM visit_artifacts WHERE visit=? AND artifact=?',(vid,aid))
+            if not deleted.rowcount:
+                raise ValueError('本次参观没有该分组')
+            available = {row['id'] for row in self.photo_rows(db,vid)}
+            groups = self.clean_groups(data['groups'],available)
+            db.execute('DELETE FROM links WHERE artifact=? AND photo IN (SELECT id FROM photos WHERE visit=?)',(aid,vid))
+            self.write_draft(db,vid,draft['revision'],groups)
+        return self.detail(vid)
+
     @staticmethod
     def clean_fields(data,require_name=True):
         if not isinstance(data,dict):

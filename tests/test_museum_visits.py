@@ -161,6 +161,18 @@ server.main()
             assert state['draft']['groups'][0]['photos']==[second]
             state=move('draft:group-c',archived,pid=second)
             assert state['draft']['groups'][0]['photos']==[]
+            post('set-links',photo=second,artifacts=[aid,pottery])
+            post('set-links',photo=repeat,artifacts=[aid,pottery])
+            before=get('detail',id=vid)
+            post('remove-archived-group',ok=False,visit=vid,artifact=pottery,revision=0,groups=[])
+            assert get('detail',id=vid)==before
+            removed=post('remove-archived-group',visit=vid,artifact=pottery,**before['draft'])
+            assert all(artifact['id']!=pottery for artifact in removed['artifacts'])
+            assert {photo['id']:photo['artifacts'] for photo in removed['photos']}=={first:[aid],second:[aid],third:[]}
+            remaining=get('artifact',id=pottery)
+            assert remaining['artifact']['name']=='测试陶盆'
+            assert [record['visit']['id'] for record in remaining['records']]==[other]
+            assert len(list((app/'文博足迹'/'原图').rglob('*.png')))==3
             post('set-pinned',fields=['period','culture','collection'])
             assert get('catalog')['pinned']==['period','culture','collection']
             post('save-photo',id=second,name='鼎足局部',role='局部',description='照片说明')
@@ -179,7 +191,7 @@ server.main()
             paragraphs=[p.text for p in Document(output/'足迹验证_图像补充版.docx').paragraphs]
             assert any('鼎足局部' in paragraph for paragraph in paragraphs),paragraphs
             assert '通史展' in (output/'足迹验证_文物图鉴.html').read_text(encoding='utf8')
-            print('PASS: 目录预览、时间回退、去重、归档与跨组移动、多文物关联、跨馆筛选、图鉴选入及 Word/HTML 构建')
+            print('PASS: 时间回退、去重、跨组移动、删除本次参观分组、多文物关联、跨馆筛选、图鉴选入及 Word/HTML 构建')
         finally:
             proc.terminate()
             proc.wait(timeout=15)

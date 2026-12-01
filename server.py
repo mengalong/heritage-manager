@@ -861,7 +861,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(import_image_rows(record,E.folder(record),images))
         operations={
             'analyse':VISITS.analyse,'save-groups':VISITS.save_groups,'confirm':VISITS.confirm,
-            'move-photos':VISITS.move_photos,
+            'move-photos':VISITS.move_photos,'remove-archived-group':VISITS.remove_archived_group,
             'save-artifact':VISITS.save_artifact,'save-photo':VISITS.save_photo,
             'set-links':VISITS.set_links,'set-pinned':VISITS.set_pinned,
         }

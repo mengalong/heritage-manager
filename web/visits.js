@@ -166,11 +166,15 @@
           const card = elem('article','','box suggested-group');
           const header = elem('div','','heading');
           const title = elem('div');
+          const actions = elem('div','','actions');
           title.append(elem('h3',name),elem('small',photos.length+' 张 · 待确认','muted'));
-          header.append(title,button('核对本组',()=>openReview(group.id)));
+          actions.append(button('编辑档案',()=>openDraftEditor(group)),button('核对本组',()=>openReview(group.id)));
+          header.append(title,actions);
           card.append(header,photoGrid(photos,current));
           suggestions.append(card);
-          jumps.append(button(name+'（待确认）',()=>card.scrollIntoView({block:'start'})));
+          const jump = button(name,()=>card.scrollIntoView({block:'start'}));
+          jump.append(elem('small','待确认'));
+          jumps.append(jump);
         }
         if (suggestions.childElementCount>1) content.append(suggestions);
       }
@@ -417,7 +421,12 @@
 
   function updateReviewSelection(message='') {
     $('moveGroupPhotos').disabled = reviewBusy || !reviewedSelection.size || !$('groupDestination').value;
-    const count=new Set([...reviewedSelection.values()].map(item=>item.photo)).size;
+    const selection=[...reviewedSelection.values()];
+    const sources=new Set(selection.map(item=>item.source));
+    for (const control of $('reviewGroups').querySelectorAll('[data-split-source]')) {
+      control.disabled=!sources.has(control.dataset.splitSource);
+    }
+    const count=new Set(selection.map(item=>item.photo)).size;
     $('reviewStatus').textContent = message || ('已选 '+count+' 张。选择目标组后，点击「移动并保存」。');
   }
   $('groupDestination').onchange = () => updateReviewSelection();
@@ -430,7 +439,7 @@
     const sections = [
       {ref:'ungrouped',name:'未分组照片',photos:loose},
       ...review.groups.map(draft=>({ref:'draft:'+draft.id,draft,photos:draft.photos})),
-      ...current.artifacts.map(artifact=>({ref:'artifact:'+artifact.id,name:artifact.name,archived:true,
+      ...current.artifacts.map(artifact=>({ref:'artifact:'+artifact.id,name:artifact.name,artifact,
         photos:current.photos.filter(photo=>photo.artifacts.includes(artifact.id)).map(photo=>photo.id)})),
     ];
     container.replaceChildren();
@@ -451,8 +460,9 @@
         name.oninput=()=>{draft.name=name.value;groupChoices($('groupDestination'));updateReviewSelection();};
         head.append(name);
         actions.append(button('确认归档',()=>confirmGroup(draft),'primary'),
+          button('编辑档案',()=>openDraftEditor(draft)),
           button('拆分组',()=>runReviewUpdate(async()=>{
-            await saveDraft(review.groups.filter(item=>item!==draft));
+            review=await saveDraft({...review,groups:review.groups.filter(item=>item!==draft)});
             reviewedSelection.clear();
             renderReview('已拆开分组并保存。');
           })));
@@ -460,7 +470,13 @@
       } else {
         const title=elem('div');
         title.append(elem('h3',group.name));
-        if (group.archived) title.append(elem('small','已归档','muted'));
+        if (group.artifact) {
+          title.append(elem('small','已归档','muted'));
+          const split=button('拆分所选',()=>splitArchived(group.ref));
+          split.dataset.splitSource=group.ref;
+          actions.append(button('编辑档案',()=>openArtifactEditor(group.artifact)),split,
+            button('删除分组',()=>removeArchived(group.artifact)));
+        }
         head.append(title);
       }
       const selectionKey=photo=>JSON.stringify([group.ref,photo.id]);
@@ -509,8 +525,12 @@
     updateReviewSelection(message);
   }
 
+  function newDraftGroup() {
+    return {id:crypto.randomUUID(),name:'',anchor:'',photos:[],fields:{}};
+  }
+
   $('newGroup').onclick = () => {
-    const group={id:crypto.randomUUID(),name:'',anchor:'',photos:[],fields:{}};
+    const group=newDraftGroup();
     review.groups.push(group);
     renderReview();
     $('groupDestination').value='draft:'+group.id;
@@ -521,13 +541,38 @@
   $('moveGroupPhotos').onclick = () => runReviewUpdate(async()=>{
     const target=$('groupDestination').value;
     const moves=[...reviewedSelection.values()];
+    const count=new Set(moves.map(item=>item.photo)).size;
     const data=await api('move-photos',{visit:current.visit.id,...review,target,moves});
+    showReviewResult(data,'已调整 '+count+' 张照片的归属并保存。');
+  });
+
+  async function splitArchived(source) {
+    const moves=[...reviewedSelection.values()].filter(move=>move.source===source);
+    if (!moves.length) return;
+    const group=newDraftGroup();
+    const target='draft:'+group.id;
+    const saved=await runReviewUpdate(async()=>{
+      const data=await api('move-photos',{visit:current.visit.id,...review,groups:[...review.groups,group],target,moves});
+      showReviewResult(data,'已将 '+moves.length+' 张照片拆到新的待确认分组。');
+      return true;
+    });
+    if (saved) focusReviewGroup(target);
+  }
+
+  function removeArchived(artifact) {
+    if (!confirm('从本次参观删除「'+artifact.name+'」分组？\n照片会回到未分组或其他所属组，文物档案仍可在跨馆文物库查看。')) return;
+    return runReviewUpdate(async()=>{
+      const data=await api('remove-archived-group',{visit:current.visit.id,...review,artifact:artifact.id});
+      showReviewResult(data,'已从本次参观删除分组。');
+    });
+  }
+
+  function showReviewResult(data,message) {
     showDetail(data);
     review=structuredClone(current.draft);
     reviewedSelection.clear();
-    const count=new Set(moves.map(item=>item.photo)).size;
-    renderReview('已调整 '+count+' 张照片的归属并保存。');
-  });
+    renderReview(message);
+  }
 
   async function runReviewUpdate(action) {
     if (reviewBusy) return;
@@ -536,7 +581,7 @@
     $('reviewControls').inert=true;
     $('reviewGroups').inert=true;
     $('reviewError').textContent='';
-    try { await action(); }
+    try { return await action(); }
     catch (error) { $('reviewError').textContent=error.message; }
     finally {
       reviewBusy=false;
@@ -547,31 +592,39 @@
     }
   }
 
-  async function saveDraft(groups=review.groups) {
-    review = await api('save-groups',{visit:current.visit.id,revision:review.revision,groups});
-    current.draft=structuredClone(review);
+  async function saveDraft(draft=review) {
+    const saved = await api('save-groups',{visit:current.visit.id,...draft});
+    current.draft=saved;
     renderDetail();
+    return structuredClone(saved);
   }
   $('saveGroups').onclick = () => runReviewUpdate(async()=>{
-    await saveDraft();
+    review=await saveDraft();
     renderReview('分组草稿已保存。');
   });
   function confirmGroup(group) {
     return runReviewUpdate(async()=>{
-      await saveDraft();
-      const anchor=current.photos.find(photo=>photo.id===group.anchor);
-      const description=group.fields.description || (anchor?.analysis.text || '').split('\n')
-        .filter(line=>line.trim() && line.trim()!==group.name.trim()).join('\n');
-      openArtifactEditor({...group.fields,name:group.name,description},
-        {id:group.id,revision:review.revision,visit:current.visit.id});
+      review=await saveDraft();
+      renderReview();
+      openDraftEditor(review.groups.find(item=>item.id===group.id),'confirm');
     });
+  }
+
+  function openDraftEditor(group,mode='draft') {
+    const draft=$('visitReview').open ? review : current.draft;
+    const anchor=current.photos.find(photo=>photo.id===group.anchor);
+    const description=group.fields.description ?? (anchor?.analysis.text || '').split('\n')
+      .filter(line=>line.trim() && line.trim()!==group.name.trim()).join('\n');
+    openArtifactEditor({...group.fields,name:group.name,description},
+      {mode,id:group.id,draft,visit:current.visit.id});
   }
 
   function openArtifactEditor(artifact,group=null) {
     archiveEdit={artifact,group};
-    $('archiveEditTitle').textContent=group ? '确认归档' : '编辑文物档案';
+    const confirming=group?.mode==='confirm';
+    $('archiveEditTitle').textContent=confirming ? '确认归档' : group ? '编辑文物档案 · 待确认' : '编辑文物档案';
     $('archiveEditError').textContent='';
-    $('existingArtifactLabel').hidden=!group;
+    $('existingArtifactLabel').hidden=!confirming;
     const existing=$('artifactForm').elements.existing;
     existing.replaceChildren(new Option('新建文物档案',''),...catalogData.items.map(item=>new Option(
       [item.name,item.period,item.collection].filter(Boolean).join(' · '),item.id)));
@@ -613,16 +666,26 @@
     const data=Object.fromEntries(new FormData(event.target));
     const {artifact,group}=archiveEdit;
     try {
-      if(group)await api('confirm',{visit:group.visit,group:group.id,revision:group.revision,artifact:data.existing,fields:data});
-      else await api('save-artifact',{id:artifact.id,fields:data});
-      await reloadArchive();
-      $('artifactEditor').close();
-      if(group && $('visitReview').open) {
-        review=structuredClone(current.draft);
-        reviewedSelection.clear();
-        renderReview();
-        $('reviewStatus').textContent='本组已归档，可以继续调整照片。';
+      if(group?.mode==='draft') {
+        const groups=group.draft.groups.map(item=>item.id===group.id ? {...item,name:data.name,fields:data} : item);
+        const saved=await saveDraft({...group.draft,groups});
+        if ($('visitReview').open) {
+          review=saved;
+          renderReview('档案草稿已保存。');
+        }
+      } else {
+        if (group) await api('confirm',{visit:group.visit,group:group.id,revision:group.draft.revision,artifact:data.existing,fields:data});
+        else await api('save-artifact',{id:artifact.id,fields:data});
+        await reloadArchive();
+        if ($('visitReview').open) {
+          if (group) {
+            review=structuredClone(current.draft);
+            reviewedSelection.clear();
+          }
+          renderReview(group ? '本组已归档，可以继续调整照片。' : '文物档案已保存。');
+        }
       }
+      $('artifactEditor').close();
     } catch(error){$('archiveEditError').textContent=error.message;}
     finally{if(submit)submit.disabled=false;}
   };
