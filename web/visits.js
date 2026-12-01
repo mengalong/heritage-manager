@@ -131,12 +131,20 @@
     const sidebar = elem('aside','','box visit-directory');
     const content = elem('div','','visit-gallery');
     for (const [mode,label] of [['objects','按文物'],['photos','按拍摄顺序'],['history','按历史时期']]) {
-      const control = button(label,() => {galleryMode=mode;renderDetail();$('visitContent').querySelector('[aria-pressed=true]').focus();});
+      const control = button(label,() => {galleryMode=mode;renderDetail();$('visitContent').querySelector('.view-mode[aria-pressed=true]').focus();},'view-mode');
       control.setAttribute('aria-pressed',String(galleryMode===mode));
       sidebar.append(control);
     }
     const jumps = elem('nav','','visit-jumps');
     jumps.setAttribute('aria-label','跳到图册分组');
+    function jumpTo(label, section) {
+      const jump=button(label,()=>{
+        jumps.querySelector('[aria-current]')?.removeAttribute('aria-current');
+        jump.setAttribute('aria-current','location');
+        section.scrollIntoView({block:'start'});
+      });
+      return jump;
+    }
     if (galleryMode==='photos') {
       const groups = [];
       for (const photo of orderedPhotos(current.photos)) {
@@ -147,7 +155,7 @@
       for (const [label,photos] of groups) {
         const section = elem('section','','gallery-section');
         section.append(elem('h2',label),photoGrid(photos,current));
-        jumps.append(button(label,()=>section.scrollIntoView({block:'start'})));
+        jumps.append(jumpTo(label,section));
         content.append(section);
       }
     } else {
@@ -156,8 +164,6 @@
       let previous, section;
       for (const group of groups) {
         const card=visitGroupCard(group);
-        const jump=button(group.title,()=>card.scrollIntoView({block:'start'}));
-        if (group.draft) jump.append(elem('small','待确认'));
         if (galleryMode==='history') {
           const period=group.fields.period || (group.year!==Infinity && eraLabel(group.fields)) || '年代待考';
           const label=[group.fields.scheme,period].filter(Boolean).join(' · ');
@@ -166,11 +172,12 @@
             section=elem('section','','gallery-section');
             section.append(elem('h2',label));
             content.append(section);
-            const target=section;
-            jumps.append(button(label,()=>target.scrollIntoView({block:'start'})));
+            jumps.append(jumpTo(label,section));
           }
           section.append(card);
         } else {
+          const jump=jumpTo(group.title,card);
+          if (group.draft) jump.append(elem('small','待确认','status-chip'));
           content.append(card);
           jumps.append(jump);
         }
@@ -182,7 +189,7 @@
         if (!photos.length) continue;
         const section = elem('section','','gallery-section');
         section.append(elem('h2',label),photoGrid(photos,current));
-        jumps.append(button(label,()=>section.scrollIntoView({block:'start'})));
+        jumps.append(jumpTo(label,section));
         content.append(section);
       }
     }
@@ -236,7 +243,8 @@
     const era=eraLabel(fields);
     const meta=elem('div','','group-meta muted');
     heading.append(elem('h3',title),meta);
-    meta.append(elem('span',[era,photos.length+' 张',draft ? '待确认' : ''].filter(Boolean).join(' · ')));
+    meta.append(elem('span',[era,photos.length+' 张'].filter(Boolean).join(' · ')));
+    if (draft) meta.append(elem('span','待确认','status-chip'));
     const updated=(artifact || draft).updated_at;
     if (updated) {
       const date=new Date(updated);
@@ -367,8 +375,8 @@
     heading.append(elem('h3','基本资料'));
     if (controls) {
       const tools = elem('div','','actions');
-      tools.append(button('展示设置',openPinned),button('编辑档案',()=>openArtifactEditor(artifact),'edit-archive'),
-        button('加入图鉴项目',()=>openTransfer(artifact,context)));
+      tools.append(button('展示设置',openPinned,'quiet'),button('编辑档案',()=>openArtifactEditor(artifact),'edit-archive'),
+        button('加入图鉴项目',()=>openTransfer(artifact,context),'quiet'));
       heading.append(tools);
     }
     const fields = catalogData.fields.filter(([key])=>!['name','description'].includes(key));
@@ -434,7 +442,7 @@
       const corrected=Object.hasOwn(photo.meta,'ocr_correction');
       const text=recognitionText(photo);
       const controls=elem('div','','actions');
-      controls.append(button('校订文字',edit));
+      controls.append(button('校订文字',edit,'quiet'));
       if (corrected) controls.append(elem('small','已校订','muted'));
       status.textContent=message;
       panel.replaceChildren(controls,elem('p',text || (!corrected && photo.analysis.error) || '暂无文字。','notes'));
@@ -715,17 +723,17 @@
             review=await saveDraft({...review,groups:review.groups.filter(item=>item!==draft)});
             reviewedSelection.clear();
             renderReview('已拆开分组并保存。');
-          })));
+          }),'quiet'));
         actions.firstChild.disabled=!photos.length;
       } else {
         const title=elem('div');
         title.append(elem('h3',group.name));
         if (group.artifact) {
           title.append(elem('small','已归档','muted'));
-          const split=button('拆分所选',()=>splitArchived(group.ref));
+          const split=button('拆分所选',()=>splitArchived(group.ref),'quiet');
           split.dataset.splitSource=group.ref;
           actions.append(button('编辑档案',()=>openArtifactEditor(group.artifact)),split,
-            button('删除分组',()=>removeArchived(group.artifact)));
+            button('删除分组',()=>removeArchived(group.artifact),'quiet danger'));
         }
         head.append(title);
       }
@@ -734,7 +742,7 @@
       const toggle=button('选择整组',()=>{
         photos.forEach(selectPhoto);
         renderReview();
-      });
+      },'quiet');
       toggle.disabled=!photos.length;
       actions.append(toggle);
       head.append(actions);
@@ -1311,24 +1319,22 @@
   function renderViewer() {
     const {photo,context,artifact}=viewer;
     const info=$('photoDetails');
+    const photoRecord=elem('section','','photo-record');
     const heading=elem('div','','heading');
     const actions=elem('div','','actions');
     actions.append(button('编辑照片',openPhotoEditor),button('关联文物',openRelations));
     heading.append(elem('h3','照片详情'),actions);
-    info.replaceChildren(heading,facts([
+    photoRecord.append(heading,facts([
       ['照片名称',photo.name || artifact?.name || inheritedPhotoName(photo,context)],['照片角色',photo.role],['拍摄时间',photo.captured?.replace('T',' ')],
       ['时间来源',photo.time_source],['原始文件名',photo.original],
       ['原图尺寸',photo.width+' × '+photo.height],['参观出处',visitName(context.visit)+' · '+context.visit.date],
     ]));
     for(const [label,value] of [['照片说明',photo.description],['备注',photo.meta.notes]]){
-      if(value)info.append(elem('h3',label),elem('p',value,'notes'));
+      if(value)photoRecord.append(elem('h3',label),elem('p',value,'notes'));
     }
-    if(hasRecognition(photo) || context.draft?.groups.some(group=>group.anchor===photo.id)){
-      const raw=elem('details');
-      raw.append(elem('summary','此图展签文字'),recognitionPanel(photo));
-      info.append(raw);
-    }
+    info.replaceChildren(photoRecord);
     const linked=catalogData.items.filter(item=>photo.artifacts.includes(item.id));
+    const archiveRecord=elem('section','','photo-record');
     if(linked.length>1){
       const label=elem('label','查看关联文物');
       const picker=document.createElement('select');
@@ -1336,10 +1342,16 @@
       picker.value=artifact?.id ?? linked[0].id;
       picker.onchange=()=>{viewer.artifact=linked.find(item=>item.id===picker.value);renderViewer();};
       label.append(picker);
-      info.append(label);
+      archiveRecord.append(label);
     }
-    if(artifact) info.append(elem('h3','所属文物 · '+artifact.name),archivePanel(artifact,context));
-    else info.append(elem('p','本张照片暂无关联文物。','muted'));
+    if(artifact) archiveRecord.append(elem('h3','所属文物 · '+artifact.name),archivePanel(artifact,context));
+    else archiveRecord.append(elem('p','本张照片暂无关联文物。','muted'));
+    info.append(archiveRecord);
+    if(hasRecognition(photo) || context.draft?.groups.some(group=>group.anchor===photo.id)){
+      const raw=elem('details');
+      raw.append(elem('summary','此图展签文字'),recognitionPanel(photo));
+      info.append(raw);
+    }
     const related=artifact?context.photos.filter(item=>item.artifacts.includes(artifact.id)):context.photos;
     const position=related.findIndex(item=>item.id===photo.id);
     viewer.related=related;

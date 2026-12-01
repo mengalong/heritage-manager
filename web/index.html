@@ -31,6 +31,7 @@ dialog h2{margin:0 0 12px}
 .drop.over{border-color:var(--accent);background:var(--soft)}
 .msg{white-space:pre-wrap;color:var(--error);min-height:20px}
 #selected{white-space:pre-wrap}
+#infoIntroduction{min-height:10rem;line-height:1.75}
 pre{background:var(--viewer-bg);color:var(--viewer-text);padding:14px;max-height:260px;overflow:auto;font-size:13px;white-space:pre-wrap}
 #packagePrompt{min-height:360px;font:13px/1.6 ui-monospace,SFMono-Regular,monospace}
 details{margin-top:8px}
@@ -45,19 +46,18 @@ summary{color:var(--muted)}
 .image-facts dd{margin:0;white-space:pre-wrap}
 #preview{width:min(1200px,98vw);height:min(850px,94vh);max-height:94vh;overflow:hidden}
 #previewLayout{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px}
-#viewer{overflow:hidden;background:var(--viewer-bg);border-radius:var(--radius);position:relative;touch-action:none;cursor:grab;min-height:360px}
+#viewer{overflow:hidden;position:relative;touch-action:none;cursor:grab}
 #viewer.dragging{cursor:grabbing}
 #full{position:absolute;left:50%;top:50%;transform-origin:center;user-select:none;-webkit-user-drag:none}
 #previewInfo{overflow:auto;padding:4px 6px 4px 0}
 #previewInfo dl{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);gap:10px 12px}
 #previewInfo dt{font-size:13px;color:var(--muted)}
 #previewInfo dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-.viewerbar{justify-content:space-between;margin-bottom:10px}
-.zoom-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.viewerbar{justify-content:space-between;margin-bottom:12px}
 @media(max-width:760px){
   #preview{overflow:auto}
   #previewLayout{grid-template-columns:1fr}
-  #viewer{height:55vh;min-height:250px}
+  #previewLayout>.viewer-canvas{height:clamp(180px,55dvh,500px)}
   #previewInfo{overflow:visible}
 }
 @media(max-width:620px){
@@ -70,11 +70,13 @@ summary{color:var(--muted)}
 #previewSurface .viewerbar{flex:none}
 #previewLayout{flex:1;min-height:0;height:auto}
 #preview.preview-expanded{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;border-radius:0;padding:0;overflow:hidden}
-#preview.preview-expanded #previewSurface{height:100%;padding:12px;background:var(--viewer-bg);color:var(--viewer-text)}
-#preview.preview-expanded .viewerbar button:hover:not(:disabled){background:#ffffff16}
-#preview.preview-expanded #zoomValue{color:var(--viewer-text)}
+#preview.preview-expanded #previewSurface{height:100%;padding:12px;background:var(--stage-bg);color:var(--stage-ink)}
+#preview.preview-expanded .viewerbar button{border-color:var(--stage-line)}
+#preview.preview-expanded .viewerbar button.quiet{color:inherit;border-color:transparent}
+#preview.preview-expanded .viewerbar button:hover:not(:disabled),#preview.preview-expanded .viewerbar button[aria-pressed="true"]{background:var(--stage-controls);color:var(--stage-ink)}
+#preview.preview-expanded .viewerbar :is(button,input):focus-visible{outline-color:var(--stage-accent)}
 #preview.preview-expanded #previewLayout{display:block}
-#preview.preview-expanded #viewer{height:100%;min-height:0;border-radius:0}
+#preview.preview-expanded #previewLayout>.viewer-canvas{height:100%}
 #preview.preview-expanded #previewInfo{display:none}
 .package-images{display:grid;gap:8px;list-style:none;padding:0;margin:8px 0;max-height:45vh;overflow:auto}
 .package-image{display:grid;grid-template-columns:minmax(76px,25%) minmax(0,1fr);align-items:start;gap:12px;padding:10px;background:var(--editable);border-radius:var(--radius);overflow-wrap:anywhere}
@@ -84,7 +86,8 @@ summary{color:var(--muted)}
 .search-task-group h3{margin:8px 0 0}
 .search-row{padding:14px;border-radius:var(--panel-radius);overflow-wrap:anywhere;background:var(--panel)}
 .search-row form{display:flex;gap:8px;margin-top:8px}
-.search-row form input{min-width:0}
+.search-row form input{flex:1;min-width:0;width:auto}
+.search-row form button{flex:none}
 .search-review-list textarea{min-height:5em}
 .search-review-list .meta-fields{gap:4px 12px}
 .search-review-list details{margin:10px 0}
@@ -151,13 +154,18 @@ summary{color:var(--muted)}
 <main id="artifactHome" aria-label="图鉴工坊文物列表"><div id="globalmsg" class="msg"></div><div class="actions" style="margin-bottom:8px"><strong>当前原稿</strong><select id="sourceDoc" aria-label="原始Word" style="max-width:min(650px,70vw)"></select><button id="check">检查关联</button><button id="outputsButton">查看生成成果</button></div><div class="bar"><input id="search" placeholder="搜索文物名称、ID、章节…"><select id="group"><option value="">全部文明</option></select><select id="filter"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select><button id="batchSearch">批量搜图</button><button id="reload">刷新</button><button id="register">注册 / 修复书签</button><button class="primary" id="build">生成手册</button></div><p id="batchSearchStatus" class="tag" role="status" hidden></p><div class="stats" id="stats"></div><div id="items"></div><p class="foot">仅在本机运行。图片保存到项目资源库；Word 与离线索引需重新构建。照片身份及使用许可由资料提供者核实。</p></main>
 <dialog id="edit" class="wide"><h2 id="editTitle"></h2><p id="editSub" class="tag"></p><div id="uploadArea"><div class="drop" id="drop">拖拽图片到这里，或选择本地文件 / 粘贴剪贴板图片（支持 HEIC/HEIF）<input type="file" id="files" multiple accept="image/*,.tif,.tiff,.heic,.heif,.HEIC,.HEIF"></div><p id="selected"></p><label>直接图片 URL（可信官方域名）<input id="url" placeholder="https://…"></label><label><input type="checkbox" id="rights"> 已确认有权使用 URL 图片</label></div><div id="fields" class="meta-fields"></div><div class="msg" id="editMsg"></div><div class="actions"><button id="closeEdit">取消</button><button class="primary" id="saveEdit">保存</button></div></dialog>
 <dialog id="preview" aria-labelledby="previewTitle">
-  <div id="previewSurface">
+  <div id="previewSurface" class="viewer-surface">
     <div class="actions viewerbar">
-      <div class="zoom-actions"><button id="zoomOut" aria-label="缩小">－</button><button id="zoomReset">适应窗口</button><button id="zoomIn" aria-label="放大">＋</button><span id="zoomValue" class="tag">100%</span></div>
-      <div class="actions"><button id="previewFullscreen" aria-pressed="false">全屏</button><button id="closePreview">关闭</button></div>
+      <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
+      <div class="actions"><button id="previewFullscreen" aria-pressed="false">全屏</button><button id="closePreview" class="quiet">关闭</button></div>
     </div>
     <div id="previewLayout">
-      <div id="viewer"><img id="full" alt="文物照片" draggable="false"></div>
+      <div class="viewer-canvas">
+        <div id="viewer"><img id="full" alt="文物照片" draggable="false"></div>
+        <div class="viewer-zoom" role="group" aria-label="缩放">
+          <button id="zoomOut" aria-label="缩小">－</button><button id="zoomReset">适应窗口</button><button id="zoomIn" aria-label="放大">＋</button><span id="zoomValue" role="status">100%</span>
+        </div>
+      </div>
       <aside id="previewInfo"><h2 id="previewTitle"></h2><p id="previewArtifact" class="tag"></p><dl id="previewFacts"></dl></aside>
     </div>
   </div>

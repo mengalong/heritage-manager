@@ -63,7 +63,7 @@
     <div class="actions"><button type="button" data-close="importDialog">取消</button><button id="startImport" class="primary">复制到资料库</button></div>
   </dialog>
   <dialog id="visitReview" class="wide" aria-labelledby="reviewTitle">
-    <div class="heading"><h2 id="reviewTitle">核对分组</h2><button id="closeReview" type="button" data-close="visitReview">关闭</button></div>
+    <div class="heading"><h2 id="reviewTitle">核对分组</h2><button id="closeReview" type="button" class="quiet" data-close="visitReview">关闭</button></div>
     <div class="actions" id="reviewControls">
       <button id="newGroup">新增分组</button><button id="saveGroups">保存名称与展签</button>
       <label class="checkbox">将已选照片移到 <select id="groupDestination" aria-label="照片目标分组"></select></label>
@@ -98,24 +98,29 @@
     <p id="descriptionResearchError" role="alert" class="error"></p>
     <div id="descriptionResults"></div>
   </dialog>
-  <dialog id="visitViewer" class="viewer-dialog" aria-labelledby="viewerTitle">
+  <dialog id="visitViewer" class="viewer-dialog viewer-surface" aria-labelledby="viewerTitle">
     <header class="heading viewer-header">
       <div><h2 id="viewerTitle"></h2><p id="viewerMeta"></p></div>
-      <div class="actions"><button id="editViewerArchive" type="button" hidden>编辑档案</button><button id="togglePhotoDetails" type="button" aria-controls="photoDetails viewerArchiveEditor" aria-expanded="false">照片与档案</button><button id="closeVisitViewer" type="button" data-close="visitViewer">关闭</button></div>
+      <div class="actions">
+        <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
+        <button id="editViewerArchive" type="button" hidden>编辑档案</button>
+        <button id="togglePhotoDetails" type="button" aria-controls="photoDetails viewerArchiveEditor" aria-expanded="false">照片与档案</button>
+        <button id="closeVisitViewer" type="button" class="quiet" data-close="visitViewer">关闭</button>
+      </div>
     </header>
     <div class="viewer-layout">
       <section class="viewer-media" aria-label="照片">
-        <div id="photoStage" class="photo-stage"><img id="zoomPhoto" alt=""></div>
-        <div class="viewer-toolbar">
-          <div id="visitPhotoNavigation" class="actions" aria-label="切换照片">
-            <button id="previousVisitPhoto" type="button" aria-label="上一张照片">上一张</button>
-            <span id="visitPhotoPosition" role="status"></span>
-            <button id="nextVisitPhoto" type="button" aria-label="下一张照片">下一张</button>
-          </div>
-          <div class="actions viewer-zoom" aria-label="缩放">
+        <div class="viewer-canvas">
+          <div id="photoStage" class="photo-stage"><img id="zoomPhoto" alt=""></div>
+          <div class="actions viewer-zoom" role="group" aria-label="缩放">
             <button id="photoZoomOut" type="button" aria-label="缩小">−</button><button id="photoFit" type="button">适应窗口</button>
             <button id="photoZoomIn" type="button" aria-label="放大">＋</button><output id="photoPercent" aria-live="polite">100%</output>
           </div>
+        </div>
+        <div id="visitPhotoNavigation" class="actions viewer-toolbar" aria-label="切换照片">
+          <button id="previousVisitPhoto" type="button" aria-label="上一张照片">上一张</button>
+          <span id="visitPhotoPosition" role="status"></span>
+          <button id="nextVisitPhoto" type="button" aria-label="下一张照片">下一张</button>
         </div>
         <div id="relatedPhotos" class="photo-thumbs" aria-label="同组照片"></div>
       </section>
