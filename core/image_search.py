@@ -3,8 +3,10 @@
 import json
 import re
 import time
+import unicodedata
 from dataclasses import dataclass
 from html.parser import HTMLParser
+from io import BytesIO
 from urllib.parse import quote, unquote, urljoin, urlencode, urlsplit
 
 import requests
@@ -26,16 +28,24 @@ REFERENCE_HOSTS = {
     'www.tandfonline.com', 'commons.wikimedia.org', 'www.chnmuseum.cn', 'chnmuseum.cn',
 }
 MEDIA_HOSTS = {
-    'images.metmuseum.org', 'upload.wikimedia.org', 'ids.si.edu',
+    'images.metmuseum.org', 'upload.wikimedia.org', 'thumb.wikimedia.org', 'ids.si.edu',
     'collectionapi.metmuseum.org', 'www.museolarco.org', 'www.wikidata.org',
 }
 IMAGE_LIMIT = 20 * 1024 * 1024
 ARTIFACT_SEARCH_SECONDS = 45
+MIN_IMAGE_LONG_EDGE = 800
+MIN_IMAGE_SHORT_EDGE = 400
+DIRECT_IMAGE_PROVIDERS = {'参考链接','已登记的官方图片','馆藏详情','Met 馆藏接口'}
 MET_OBJECT = re.compile(r'/art/collection/search/(\d+)(?:/|$)')
 PLACE_TITLE = re.compile(
     r'^(?:pre[- ]hispanic|ancient|historic|sacred|archaeological|pre[- ]columbian|lines)', re.I
 )
 HAN = re.compile(r'[\u3400-\u9fff\U00020000-\U0003134f]')
+GENERIC_SEARCH_WORDS = set(
+    'de del la el los las en y museo sitio arqueologico zona the of at and in from museum site '
+    'history architecture archaeological ancient collection image photo file unesco world heritage '
+    'cultura culture huaca templo temple pyramid piramide'.split()
+)
 DETAIL_LABELS = {
     '所属文明': ('所属文明','文化','culture','cultura'),
     '年代 / 制作时间': ('年代','制作时间','时期','date','period','época','periodo','cronología'),
@@ -127,7 +137,14 @@ class ReferencePage(HTMLParser):
             if key and attrs.get('content'):
                 self.meta.setdefault(key.lower(), attrs['content'])
         elif tag == 'img' and self.in_content and attrs.get('alt') and len(self.figures) < 30:
-            url = attrs.get('data-src') or attrs.get('src')
+            url = attrs.get('data-original') or attrs.get('data-src') or attrs.get('src')
+            variants = []
+            for item in (attrs.get('data-srcset') or attrs.get('srcset') or '').split(','):
+                parts = item.split()
+                if len(parts)==2 and re.fullmatch(r'\d+w',parts[1]):
+                    variants.append((int(parts[1][:-1]),parts[0]))
+            if variants:
+                url = max(variants)[1]
             caption = plain_text(attrs['alt'])
             if url and caption and not re.search(r'logo|icon|placeholder|徽标|标志', url+' '+caption, re.I):
                 self.figures.append((url, caption))
@@ -489,7 +506,7 @@ class PublicSources:
     def commons(self, term, limit):
         params = {
             'action':'query','generator':'search','gsrsearch':term,'gsrnamespace':6,
-            'gsrlimit':min(20,limit*3),'prop':'imageinfo','iiprop':'url|extmetadata|mime',
+            'gsrlimit':min(20,limit*3),'prop':'imageinfo','iiprop':'url|extmetadata|mime|size','iiurlwidth':1800,
             'iiextmetadatafilter':'ImageDescription|ObjectName|LicenseShortName|LicenseUrl|Artist',
             'iiextmetadatalanguage':'zh',
             'format':'json','formatversion':2,
@@ -510,6 +527,8 @@ class PublicSources:
 
             license_name = value('LicenseShortName')
             source, url = info.get('descriptionurl'), info.get('url')
+            if info.get('size',0)>IMAGE_LIMIT and info.get('thumburl'):
+                url=info['thumburl']
             if not license_name or not source or not url:
                 continue
             title = re.sub(r'\.[a-z0-9]+$', '', str(page.get('title','')).removeprefix('File:'), flags=re.I)
@@ -527,6 +546,9 @@ def search_terms(name, titles):
     terms = [name]
     terms.extend(re.findall(r'\(([^()]*[A-Za-z][^()]*)\)', name.replace('（','(').replace('）',')')))
     for title in titles:
+        short_title=re.sub(r'^museo de sitio\s+|\s+(?:site museum|archaeological site)$','',title,flags=re.I)
+        if short_title!=title and search_tokens(short_title):
+            terms.append(short_title)
         if PLACE_TITLE.match(title):
             short = re.split(r'\s+(?:of|at|in)\s+', title, maxsplit=1, flags=re.I)
             if len(short) > 1:
@@ -536,71 +558,66 @@ def search_terms(name, titles):
     return list(dict.fromkeys(term.strip()[:160] for term in terms if term.strip()))[:5]
 
 
+def search_tokens(text):
+    normalized=unicodedata.normalize('NFKD',text.casefold())
+    normalized=''.join(char for char in normalized if not unicodedata.combining(char))
+    return {word for word in re.findall(r'[a-z]{3,}|[\u3400-\u9fff]+',normalized)
+            if word not in GENERIC_SEARCH_WORDS}
+
+
+def candidate_priority(candidate,terms):
+    if candidate.provider in DIRECT_IMAGE_PROVIDERS:
+        return 3,0
+    if '网页封面' in candidate.evidence:
+        return 0,0
+    text=' '.join((candidate.meta.get('图片名称') or '',(candidate.meta.get('说明') or '').split('\n图片作者：',1)[0]))
+    words=search_tokens(text)
+    matches=max((len(search_tokens(term)&words) for term in terms),default=0)
+    if not matches and any(len(term)>=3 and HAN.search(term) and term in text for term in terms):
+        matches=1
+    return (2,matches) if matches else (0,0)
+
+
 def discover(record, limit, client, validate, keyword=''):
     """Return staged bytes and provenance, never mutate a document or image library."""
     pictures, warnings, titles = [], [], []
-    urls_seen, hashes = set(), set()
+    candidates, urls_seen, hashes = [], set(), set()
     failures = (requests.RequestException, ValueError, OSError, TypeError, KeyError, Image.DecompressionBombError)
     deadline = time.monotonic()+ARTIFACT_SEARCH_SECONDS
     client.request_deadline = deadline
 
-    def can_search():
-        if len(pictures) >= limit:
-            return False
+    def within_budget():
         if time.monotonic() >= deadline:
             warnings.append('该文物已达到单次搜索时间上限，可单件重搜。')
             return False
         return True
 
-    def add(candidates, quota=None):
-        before = len(pictures)
-        for candidate in candidates:
-            if not can_search() or (quota is not None and len(pictures)-before >= quota):
-                break
-            url = candidate.image_url
-            if url in urls_seen:
-                continue
-            urls_seen.add(url)
-            try:
-                checked_url(candidate.source_url,client.media_hosts)
-                raw = client.image(url)
-                ext = validate(raw,IMAGE_LIMIT)
-            except failures as error:
-                warnings.append(f'{candidate.provider}图片下载或校验失败：{error}')
-                continue
-            digest = sha(raw)
-            if digest in hashes:
-                continue
-            hashes.add(digest)
-            meta = {**candidate.meta,'图片来源':candidate.source_url,'获取方式':'批量搜图审核'}
-            original_title=meta.get('图片名称') or ''
-            meta['图片名称']=candidate_title(original_title,record['name'])
-            pictures.append({
-                'id':digest,'ext':ext,'raw':raw,'source':candidate.source_url,
-                'provider':candidate.provider,'evidence':candidate.evidence,'meta':meta,
-                'original_title':original_title,
-            })
+    def probe(get_candidates, seconds=6):
+        client.request_deadline=min(deadline,time.monotonic()+seconds)
+        try:
+            return get_candidates()
+        finally:
+            client.request_deadline=deadline
 
     def commons(term):
         try:
-            add(client.commons(term,limit-len(pictures)))
-            return True
+            candidates.extend(probe(lambda: list(client.commons(term,limit+2))))
         except failures as error:
             warnings.append(f'Wikimedia Commons：{error}')
-            return False
 
-    if keyword and can_search():
+    if keyword and within_budget():
         commons(keyword)
 
     object_ids = list(record.get('met_ids') or [])
     stored_url = record.get('image_url')
     references = (record.get('urls') or [])[:4]
-    if stored_url and can_search():
+    if stored_url and within_budget():
         source = next((url for url in references if urlsplit(url).hostname in client.reference_hosts),stored_url)
-        add([Candidate(stored_url,source,'已登记的官方图片','原档案已登记该图片地址。',{
+        candidates.append(Candidate(stored_url,source,'已登记的官方图片','原档案已登记该图片地址。',{
             '许可':record.get('license',''),'馆藏机构':record.get('collection',''),
-        })])
+        }))
     pages = []
+    url_titles = []
     for url in references:
         parsed = urlsplit(url)
         met_id = MET_OBJECT.match(parsed.path) if parsed.hostname == 'www.metmuseum.org' else None
@@ -608,27 +625,78 @@ def discover(record, limit, client, validate, keyword=''):
             object_ids.append(int(met_id[1]))
         else:
             pages.append((url,parsed.hostname))
+            # These official tourism pages use descriptive titles in their URL.
+            if parsed.hostname in ('visitamiraflores.com','visitalima.pe'):
+                slug=unquote(parsed.path.rstrip('/').rsplit('/',1)[-1]).replace('-',' ')
+                if search_tokens(slug):
+                    url_titles.append(slug)
     for object_id in list(dict.fromkeys(object_ids))[:3]:
-        if not can_search():
+        if not within_budget() or time.monotonic()>=deadline-16:
             break
         try:
-            add(client.met(int(object_id)))
+            candidates.extend(probe(lambda: client.met(int(object_id))))
         except failures as error:
             warnings.append(f'Met 馆藏接口：{error}')
     for url,host in pages:
-        if not can_search():
+        if not within_budget() or time.monotonic()>=deadline-16:
             break
         try:
-            candidates,title = client.reference(url)
+            found,title = probe(lambda: client.reference(url))
             if title:
                 titles.append(title)
-            add(candidates,quota=min(2,max(1,limit//2)))
+            candidates.extend(found)
         except failures as error:
             warnings.append(f'{host or "参考链接"}：{error}')
-    terms = [] if keyword else search_terms(record['name'],titles)
-    for term in terms:
-        if not can_search():
+    terms=search_terms(record['name'],[*url_titles,*titles])
+    queries=[*terms[1:],terms[0]] if terms and not keyword else []
+    if queries and re.search(r'出土(?:器物|陶器|文物|遗物)',record['name']):
+        alias=next((term for term in queries if not HAN.search(term) and search_tokens(term)),'')
+        if alias:
+            queries=[f'{alias} vasija'[:160],f'{alias} pottery'[:160],*queries]
+    for term in queries:
+        if not within_budget() or time.monotonic()>=deadline-9:
             break
-        if not commons(term):
+        commons(term)
+
+    evidence_terms=[keyword,*terms]
+    ranked=[(candidate_priority(candidate,evidence_terms), candidate) for candidate in candidates]
+    ranked.sort(key=lambda pair:pair[0],reverse=True)
+    weak=len({candidate.image_url for priority,candidate in ranked if not priority[0]}
+             - {candidate.image_url for priority,candidate in ranked if priority[0]})
+    small=0
+    for priority,candidate in ranked:
+        if len(pictures)>=limit or not within_budget():
             break
+        if not priority[0]:
+            break
+        url=candidate.image_url
+        if url in urls_seen:
+            continue
+        urls_seen.add(url)
+        try:
+            checked_url(candidate.source_url,client.media_hosts)
+            raw=probe(lambda: client.image(url),10)
+            ext=validate(raw,IMAGE_LIMIT)
+            with Image.open(BytesIO(raw)) as image:
+                width,height=image.size
+            if max(width,height)<MIN_IMAGE_LONG_EDGE or min(width,height)<MIN_IMAGE_SHORT_EDGE:
+                small+=1
+                continue
+        except failures as error:
+            warnings.append(f'{candidate.provider}图片下载或校验失败：{error}')
+            continue
+        digest=sha(raw)
+        if digest in hashes:
+            continue
+        hashes.add(digest)
+        meta={**candidate.meta,'图片来源':candidate.source_url,'获取方式':'批量搜图审核'}
+        original_title=meta.get('图片名称') or ''
+        meta['图片名称']=candidate_title(original_title,record['name'])
+        pictures.append({
+            'id':digest,'ext':ext,'raw':raw,'source':candidate.source_url,
+            'provider':candidate.provider,'evidence':candidate.evidence,'meta':meta,
+            'original_title':original_title,'dimensions':[width,height],
+        })
+    if weak or small:
+        warnings.insert(0,f'已排除 {weak} 张缺少关联证据的图片、{small} 张低分辨率图片。')
     return pictures,list(dict.fromkeys(warnings))[:8]

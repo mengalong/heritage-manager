@@ -60,19 +60,30 @@ class FixtureSearchSources:
         elif term not in ('测试文物2','备用检索名'):
             return []
         return [
+            Candidate('https://upload.wikimedia.org/yellow','https://commons.wikimedia.org/wiki/File:yellow',
+                      'Wikimedia Commons','按名称检索的候选',{'图片名称':'Unrelated object'}),
+            Candidate('https://upload.wikimedia.org/pink','https://commons.wikimedia.org/wiki/File:pink',
+                      'Wikimedia Commons','按名称检索的候选',{'图片名称':term+' 缩略图'}),
+        ]+[
             Candidate('https://upload.wikimedia.org/'+color,'https://commons.wikimedia.org/wiki/File:'+color,
-                      '模拟开放来源','请核对归属',{'图片名称':color,'说明':'来源图注',
+                      '模拟开放来源','请核对归属',{'图片名称':color,'说明':term+' 来源图注',
                                               '馆藏机构':'来源馆藏','材质':'待核实材质','许可':'CC BY 4.0'})
             for color in ('cyan','purple','orange')
         ]
 
     def image(self, url):
-        return pic(url.rsplit('/',1)[-1])
+        color=url.rsplit('/',1)[-1]
+        if color=='pink':
+            return pic(color)
+        buf=io.BytesIO()
+        Image.new('RGB',(960,640),color).save(buf,format='PNG')
+        return buf.getvalue()
 
 def verify_search_providers():
     assert image_search.candidate_title('测试文物 · 候选图 2','测试文物')=='测试文物'
     assert image_search.candidate_title('原始中文图名','测试文物')=='原始中文图名'
     assert image_search.candidate_title('Original photo','Artifact')=='Original photo'
+    assert image_search.search_terms('普克亚纳礼仪建筑及出土器物',['huaca pucllana site museum'])[1]=='huaca pucllana'
     client=PublicSources()
     try:
         client.fetch=lambda url,*args: (
@@ -81,7 +92,7 @@ def verify_search_providers():
             b'<main><table><tr><th>Material</th><td>Ceramica</td></tr></table>'
             b'<dl><dt>Dimensions</dt><dd>12 cm</dd><dt>Discovery date</dt><dd>1902</dd>'
             b'<dt>Notes</dt><dd>With broken rim</dd></dl>'
-            b'<img src="/angle.jpg" alt="Left view"><img src="/logo.png" alt="logo"></main>')
+            b'<img src="/thumb.jpg" srcset="/thumb.jpg 300w, /angle.jpg 1024w" alt="Left view"><img src="/logo.png" alt="logo"></main>')
         pictures,title=client.reference('https://coleccion.museolarco.org/detail/7')
         assert title=='Maiz' and len(pictures)==2 and pictures[0].meta['说明']=='Cultural object'
         assert pictures[0].meta['材质']=='Ceramica' and client.details('https://coleccion.museolarco.org/detail/7')['尺寸']=='12 cm'
@@ -320,11 +331,14 @@ def main():
             assert final_progress['done']==final_progress['total']==3 and not final_progress['running']
             assert queue['AM0001']['state']=='review' and [photo['name'] for photo in first()['photos']]==prior_names
             assert queue['AM0002']['state']=='review' and queue['AM0002']['count']==3 and queue['AM0002']['pending']
+            assert any('1 张缺少关联证据的图片、1 张低分辨率图片' in message
+                       for message in queue['AM0002']['warnings'])
             assert queue['AM0003']['state']=='missing' and not items()[1]['photos']
             assert not get('search-queue',project='ancient_china').json()['rows']
             draft=get('search-draft',id='AM0002').json()
             one,two,three=draft['candidates']
             assert one['meta']['图片名称']=='测试文物2' and one['original_title']=='cyan'
+            assert one['dimensions']==[960,640]
             assert three['meta']['图片名称']=='馆藏中文图名' and three['meta']['尺寸']=='高 12 厘米'
             assert three['thumbnail'].startswith('data:image/jpeg;base64,')
             assert get('search-photo',id='AM0002',revision=draft['revision'],file=two['id']).headers['Content-Type']=='image/jpeg'

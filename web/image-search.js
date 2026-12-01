@@ -456,6 +456,7 @@ function renderSearchReview() {
     const body = txt('div','');
     body.append(txt('p',(index+1) + '. ' + (candidate.replacement?'本地替换图片':candidate.provider),'tag'));
     if (!candidate.replacement) {
+      if (candidate.dimensions) body.append(txt('p','原图尺寸 ' + candidate.dimensions.join(' × ') + ' 像素','tag'));
       body.append(txt('p',candidate.evidence));
       if (candidate.original_title && candidate.original_title!==candidate.meta['图片名称'])
         body.append(txt('p','来源原题 · ' + candidate.original_title,'tag'));
