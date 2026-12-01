@@ -64,6 +64,8 @@ progress{width:100%;accent-color:var(--green)}
 .gallery-section{margin-bottom:15px;scroll-margin-top:8px}
 .gallery-section>h2{margin-bottom:6px}
 .artifact-block{margin-bottom:8px}
+.suggested-group{margin-bottom:8px;scroll-margin-top:8px}
+.suggested-group h3{overflow-wrap:anywhere}
 .archive-panel{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
 .archive-panel details{margin:8px 0}
 .facts{margin:7px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:6px 11px}

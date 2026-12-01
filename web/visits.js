@@ -147,8 +147,34 @@
       content.append(section);
     }
     if (galleryMode!=='photos') {
-      const loose = current.photos.filter(photo => !photo.artifacts.length);
-      for (const [label,photos] of [['参观现场',loose.filter(p=>p.role==='环境照')],['待确认照片',loose.filter(p=>p.role!=='环境照')]]) {
+      const ungrouped = new Map(pending(current).map(photo=>[photo.id,photo]));
+      if (galleryMode==='objects') {
+        const suggestions = elem('section','','gallery-section');
+        suggestions.append(elem('h2','建议分组 · 待确认'));
+        for (const group of current.draft.groups) {
+          const photos = [];
+          for (const id of group.photos) {
+            const photo = ungrouped.get(id);
+            if (!photo) continue;
+            photos.push(photo);
+            ungrouped.delete(id);
+          }
+          if (!photos.length) continue;
+          const name = group.name || '未命名分组';
+          const card = elem('article','','box suggested-group');
+          const header = elem('div','','heading');
+          const title = elem('div');
+          title.append(elem('h3',name),elem('small',photos.length+' 张 · 待确认','muted'));
+          header.append(title,button('核对本组',()=>openReview(group.id)));
+          card.append(header,photoGrid(photos,current));
+          suggestions.append(card);
+          jumps.append(button(name+'（待确认）',()=>card.scrollIntoView({block:'start'})));
+        }
+        if (suggestions.childElementCount>1) content.append(suggestions);
+      }
+      const scenes = current.photos.filter(photo=>!photo.artifacts.length && photo.role==='环境照');
+      const pendingLabel = galleryMode==='objects' ? '未分组照片' : '待确认照片';
+      for (const [label,photos] of [['参观现场',scenes],[pendingLabel,[...ungrouped.values()]]]) {
         if (!photos.length) continue;
         const section = elem('section','','gallery-section');
         section.append(elem('h2',label),photoGrid(photos,current));
@@ -349,14 +375,20 @@
     } catch (error) { pageError(error);showAnalysisStatus(); }
   };
 
-  $('showReview').onclick = () => {
+  $('showReview').onclick = () => openReview();
+  function openReview(groupId='') {
     if (!current) return;
     review = structuredClone(current.draft);
     reviewedSelection.clear();
     $('reviewError').textContent = '';
     renderReview();
     $('visitReview').showModal();
-  };
+    if (groupId) {
+      const group = [...$('reviewGroups').children].find(panel=>panel.dataset.groupId===groupId);
+      group?.querySelector('input').focus({preventScroll:true});
+      group?.scrollIntoView({block:'start'});
+    }
+  }
 
   function groupChoices(target){
     const previous=target.value;
@@ -379,6 +411,7 @@
       const photos=group.photos.map(id=>lookup.get(id)).filter(Boolean);
       if (!group.id && !photos.length) continue;
       const panel=elem('section','','box review-group');
+      panel.dataset.groupId=group.id;
       const head=elem('div','','heading');
       const actions=elem('div','','actions');
       if (group.id) {
@@ -456,6 +489,7 @@
   async function saveDraft() {
     review = await api('save-groups',{visit:current.visit.id,...review});
     current.draft=structuredClone(review);
+    renderDetail();
     $('reviewError').textContent='';
   }
   $('saveGroups').onclick = async () => {
@@ -888,9 +922,11 @@
       if (id !== current?.visit.id) return;
       const analysisChanged=data.analysis?.state!=='running' && (data.analysis?.state!==current.analysis?.state
         || data.analysis?.done!==current.analysis?.done);
-      if (data.photos.length !== current.photos.length || analysisChanged) showDetail(data);
-      else {current.analysis=data.analysis;current.draft=data.draft;showAnalysisStatus();}
-      if (active || data.analysis?.state==='running') importTimer=setTimeout(refreshJobs,1000);
+      if (data.draft.revision>=current.draft.revision) {
+        if (data.photos.length !== current.photos.length || analysisChanged || data.draft.revision>current.draft.revision) showDetail(data);
+        else {current.analysis=data.analysis;showAnalysisStatus();}
+      }
+      if (active || current.analysis?.state==='running') importTimer=setTimeout(refreshJobs,1000);
     } catch (error) { pageError(error); }
   }
 
