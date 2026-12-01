@@ -1,0 +1,156 @@
+"""Isolated HTTP acceptance for visit import, review, search and handbook transfer."""
+import io
+import json
+import re
+import runpy
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import requests
+from PIL import Image
+from docx import Document
+
+APP=Path(__file__).resolve().parents[1]
+
+
+def image(path,color,exif=None):
+    with Image.new('RGB',(180,120),color) as picture:
+        out=io.BytesIO()
+        picture.save(out,'PNG',exif=exif)
+        path.write_bytes(out.getvalue())
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix='visits-test-') as work:
+        root=Path(work)
+        app=root/'应用程序'
+        shutil.copytree(APP,app,ignore=shutil.ignore_patterns(
+            '__pycache__','projects','deliverables','文博足迹','.git'))
+        legacy=root/'旧项目'
+        runpy.run_path(str(APP/'tests/test_integration.py'))['fixture'](legacy)
+        subprocess.run([sys.executable,str(app/'migrate_project.py'),'--source',str(legacy)],
+                       cwd=app,check=True,capture_output=True)
+        source=root/'样片'
+        source.mkdir()
+        exif=Image.Exif()
+        exif[36867]='2026:11:05 13:54:43'
+        image(source/'01 展签.png','orange',exif)
+        image(source/'2026-11-05 135450.png','green')
+        image(source/'补充图.png','blue')
+        image(source/'改动图.png','white')
+        script="""import server, sys
+from pathlib import Path
+folder=Path(sys.argv.pop(1))
+server.VISITS.choose=lambda:server.VISITS.scan(folder)
+server.VISITS.analyse=lambda *args, **kwargs: {'ok':True}
+server.main()
+"""
+        proc=subprocess.Popen([sys.executable,'-c',script,str(source),'--port','0','--no-browser'],
+                              cwd=app,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+        try:
+            url=proc.stdout.readline().strip()
+            assert url.startswith('http://127.0.0.1:')
+            ss=requests.Session()
+            ss.trust_env=False
+            page=ss.get(url+'/visits',timeout=10)
+            token=re.search(r"heritageToken='([^']+)'",page.text)[1]
+            headers={'X-Heritage-Token':token,'Origin':url}
+
+            def get(name,**params):
+                reply=ss.get(url+'/api/visits/'+name,params=params,timeout=15)
+                reply.raise_for_status()
+                return reply.json()
+
+            def post(action,ok=True,**body):
+                reply=ss.post(url+'/api/visits/'+action,json=body,headers=headers,timeout=15)
+                assert (reply.status_code==200)==ok,reply.text
+                return reply.json()
+
+            def imported(vid):
+                for _ in range(200):
+                    current=get('imports',id=vid)[0]
+                    if current['state'] not in ('queued','running'):
+                        return current
+                    time.sleep(.05)
+                raise AssertionError('导入超时')
+
+            assert get('list')==[]
+            assert ss.post(url+'/api/visits/choose',json={},timeout=5).status_code==403
+            vid=post('save-visit',venue='首都博物馆',date='2026-11-05',exhibition='通史展')['id']
+            other=post('save-visit',venue='首都博物馆',date='2026-11-05',exhibition='玛雅展')['id']
+            files=post('choose')
+            by_name={row['name']:row for row in files['files']}
+            assert by_name['01 展签.png']['time_source']=='EXIF',by_name
+            assert by_name['2026-11-05 135450.png']['time_source']=='文件名'
+            assert by_name['补充图.png']['time_source']=='导入顺序'
+            image(source/'改动图.png','red')
+            post('import',visit=vid,token=files['token'],files=[row['id'] for row in files['files']])
+            batch=imported(vid)
+            assert [item['state'] for item in batch['files']].count('imported')==3,batch
+            assert any('预览后发生变更' in item['error'] for item in batch['files'])
+            detail=get('detail',id=vid)
+            first,second,third=[item['id'] for item in detail['photos']]
+            photo=ss.get(url+'/api/visits/photo',params={'id':second,'thumb':1},timeout=5)
+            assert photo.headers['Content-Type']=='image/jpeg'
+            assert len(list((app/'文博足迹'/'缩略图缓存').glob('*.jpg')))==1
+            post('import',visit=other,token=files['token'],files=[0,1])
+            prior=imported(other)
+            assert [item['state'] for item in prior['files']]==['reused','reused']
+            with sqlite3.connect(app/'文博足迹'/'档案.sqlite3') as db:
+                db.execute("UPDATE imports SET state='running' WHERE id=?",(prior['id'],))
+                db.execute("UPDATE import_files SET state='pending' WHERE job=? AND position=1",(prior['id'],))
+            assert get('imports',id=other)[0]['state']=='interrupted'
+            post('resume',job=prior['id'])
+            assert [item['state'] for item in imported(other)['files']]==['reused','reused']
+            assert len(get('detail',id=other)['photos'])==2
+            assert len(list((app/'文博足迹'/'原图').rglob('*.png')))==3
+            assert all(path.is_file() for path in source.iterdir())
+            draft=post('save-groups',visit=vid,revision=0,groups=[
+                {'id':'group-a','name':'测试鼎','photos':[first,second],'anchor':first},
+                {'id':'group-b','name':'测试陶盆','photos':[third]},
+            ])
+            assert draft['revision']==1
+            post('save-groups',ok=False,visit=vid,revision=0,groups=[])
+            aid=post('confirm',visit=vid,group='group-a',revision=1,fields={
+                'name':'测试鼎','scheme':'中国通史','period':'西周','phase':'早期','kind':'鼎',
+                'material':'青铜','description':'展签核对说明'})['id']
+            pottery=post('confirm',visit=vid,group='group-b',revision=2,fields={
+                'name':'测试陶盆','culture':'仰韶文化','arch_type':'半坡类型','material':'陶'})['id']
+            assert [x['id'] for x in get('catalog',period='西周',kind='鼎',material='青铜')['items']]==[aid]
+            assert [x['id'] for x in get('catalog',culture='仰韶文化',arch_type='半坡类型',material='陶')['items']]==[pottery]
+            assert not get('catalog',period='西周',material='陶')['items']
+            post('set-links',photo=second,artifacts=[aid,pottery])
+            repeat=get('detail',id=other)['photos'][0]['id']
+            post('set-links',photo=repeat,artifacts=[aid])
+            assert len(get('artifact',id=aid)['records'])==2
+            post('set-pinned',fields=['period','culture','collection'])
+            assert get('catalog')['pinned']==['period','culture','collection']
+            post('save-photo',id=second,name='鼎足局部',role='局部',description='照片说明')
+            target=get('targets',project='ancient_america')[1]['id']
+            photo_ids={'artifact':aid,'photos':[second,first],'project':'ancient_america','target':target}
+            assert post('to-project',**photo_ids)=={'ok':True,'new_images':2,'duplicates':0}
+            assert post('to-project',**photo_ids)['duplicates']==2
+            current=ss.get(url+'/api/items',params={'project':'ancient_america'},timeout=5).json()
+            selected=next(row for row in current['items'] if row['id']==target)['photos']
+            assert [photo['meta']['图片名称'] for photo in selected]==['鼎足局部','测试鼎 · 展签']
+            assert '通史展' in selected[0]['meta']['图片来源'] and '展签核对说明' in selected[0]['meta']['说明']
+            run=subprocess.run([sys.executable,str(app/'build.py'),'--project','ancient_america',
+                                '--offline','--prefix','足迹验证'],cwd=app,capture_output=True,text=True)
+            assert run.returncode==0,run.stdout+run.stderr
+            output=app/'projects'/'ancient_america'/'output'
+            paragraphs=[p.text for p in Document(output/'足迹验证_图像补充版.docx').paragraphs]
+            assert any('鼎足局部' in paragraph for paragraph in paragraphs),paragraphs
+            assert '通史展' in (output/'足迹验证_文物图鉴.html').read_text(encoding='utf8')
+            print('PASS: 目录预览、拍摄时间回退、部分失败、跨参观去重、分组归档、一图多件、跨馆组合筛选、图鉴选入及 Word/HTML 构建')
+        finally:
+            proc.terminate()
+            proc.wait(timeout=15)
+
+
+if __name__=='__main__':
+    main()

@@ -177,7 +177,7 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument('--legacy-fixture',type=Path);ap.add_argument('--browser',action='store_true',help='额外测试真实浏览器；需要 playwright 与 Chromium');args=ap.parse_args()
     verify_search_providers()
     with tempfile.TemporaryDirectory(prefix='heritage-test-') as td:
-        td=Path(td);app=td/'应用程序 with spaces';shutil.copytree(HERE,app,ignore=shutil.ignore_patterns('__pycache__','projects','deliverables','.git'))
+        td=Path(td);app=td/'应用程序 with spaces';shutil.copytree(HERE,app,ignore=shutil.ignore_patterns('__pycache__','projects','deliverables','文博足迹','.git'))
         old=td/'旧项目';src_doc=fixture(old);before={p.relative_to(old):p.read_bytes() for p in old.rglob('*') if p.is_file()}
         def run(script,*params,ok=True):
             r=subprocess.run([sys.executable,str(app/script),*map(str,params)],cwd=td,text=True,capture_output=True,timeout=120)

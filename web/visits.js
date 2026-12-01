@@ -23,7 +23,9 @@
     if (!response.ok) throw Error(value.error || response.statusText);
     return value;
   }
-  let current, source, editingVisit;
+  let current, source, editingVisit, catalogData;
+  let galleryMode = 'objects';
+  const libraryFilters = {};
   let route = 0, importTimer;
   const visitName = visit => [visit.venue,visit.exhibition].filter(Boolean).join(' · ');
   const today = () => new Date().toLocaleDateString('sv-SE');
@@ -34,17 +36,29 @@
     history.pushState(null,'',id ? '/visits?visit=' + encodeURIComponent(id) : '/visits');
     openRoute();
   }
+  function openLibrary(id='') {
+    history.pushState(null,'','/visits?' + new URLSearchParams(id ? {library:1,artifact:id} : {library:1}));
+    openRoute();
+  }
 
   async function openRoute() {
     const version = ++route;
-    const id = pathVisit();
+    const params = new URLSearchParams(location.search);
+    const id = params.get('visit');
+    const library = !id && params.has('library');
     clearTimeout(importTimer);
     $('pageError').textContent = '';
-    $('visitHome').hidden = Boolean(id);
+    $('visitHome').hidden = Boolean(id || library);
     $('visitDetail').hidden = !id;
-    $('showVisits').setAttribute('aria-pressed',String(!id));
+    $('visitLibrary').hidden = !library;
+    $('showVisits').setAttribute('aria-pressed',String(!library));
+    $('showVisitLibrary').setAttribute('aria-pressed',String(library));
     current = null;
     try {
+      if (library) {
+        await showLibrary(params.get('artifact'),version);
+        return;
+      }
       if (!id) {
         const rows = await api('list');
         if (version !== route) return;
@@ -60,8 +74,9 @@
       }
       $('detailTitle').textContent = '加载参观记录…';
       for (const target of ['detailMeta','visitNotes','importJobs','visitContent']) $(target).replaceChildren();
-      const data = await api('detail',undefined,{id});
+      const [data,catalog] = await Promise.all([api('detail',undefined,{id}),api('catalog')]);
       if (version !== route) return;
+      catalogData = catalog;
       showDetail(data);
       refreshJobs();
     } catch (error) { if (version === route) pageError(error); }
@@ -72,16 +87,19 @@
     $('detailTitle').textContent = visitName(data.visit);
     $('detailMeta').textContent = data.visit.date + ' · ' + data.photos.length + ' 张照片';
     $('visitNotes').textContent = data.visit.notes;
+    showAnalysisStatus();
     renderDetail();
   }
 
-  function photoCard(photo) {
+  function photoCard(photo,context=current,artifact=null) {
     const card = elem('figure','','photo-card');
     const image = document.createElement('img');
     image.src = url('photo',{id:photo.id,thumb:1});
     image.loading = 'lazy';
     image.alt = photo.name || photo.original;
-    card.append(image,elem('div',(photo.name || photo.original) + (photo.captured ? ' · ' + photo.captured.slice(11,16) : '')));
+    const open = button('',() => showViewer(photo,context,artifact));
+    open.append(image,elem('div',(photo.name || photo.role || photo.original) + (photo.captured ? ' · ' + photo.captured.slice(11,16) : '')));
+    card.append(open);
     return card;
   }
 
@@ -92,10 +110,115 @@
       container.append(elem('p','选择「导入照片」，从本机目录复制原图到资料库。','empty'));
       return;
     }
-    const grid = elem('div','','photo-grid');
-    grid.append(...current.photos.map(photoCard));
-    container.append(grid);
+    const layout = elem('div','','visit-layout');
+    const sidebar = elem('aside','','box visit-directory');
+    const content = elem('div','','visit-gallery');
+    for (const [mode,label] of [['objects','按文物'],['photos','按拍摄顺序'],['history','按历史时期']]) {
+      const control = button(label,() => {galleryMode=mode;renderDetail();$('visitContent').querySelector('[aria-pressed=true]').focus();});
+      control.setAttribute('aria-pressed',String(galleryMode===mode));
+      sidebar.append(control);
+    }
+    let groups = [];
+    if (galleryMode==='photos') {
+      for (const photo of orderedPhotos(current.photos)) {
+        const label = photo.captured ? photo.captured.slice(0,13).replace('T',' · ')+'时' : '按导入顺序';
+        if (groups.at(-1)?.[0]!==label) groups.push([label,[]]);
+        groups.at(-1)[1].push(photo);
+      }
+    } else {
+      const collected = new Map();
+      const referenced = new Set(current.photos.flatMap(photo => photo.artifacts));
+      const artifacts = current.artifacts.filter(artifact => referenced.has(artifact.id));
+      for (const artifact of artifacts) {
+        const group = galleryMode==='history' ? [artifact.scheme,artifact.period || '年代待考'].filter(Boolean).join(' · ') : artifact.name;
+        if (!collected.has(group)) collected.set(group,[]);
+        collected.get(group).push(artifact);
+      }
+      groups=[...collected];
+    }
+    const jumps = elem('nav','','visit-jumps');
+    jumps.setAttribute('aria-label','跳到图册分组');
+    for (const [label,items] of groups) {
+      const section = elem('section','','gallery-section');
+      section.append(elem('h2',label));
+      jumps.append(button(label,()=>section.scrollIntoView({block:'start'})));
+      if (galleryMode==='photos') section.append(photoGrid(items,current));
+      else for (const artifact of items) section.append(artifactBlock(artifact,current,galleryMode==='history' || items.length>1));
+      content.append(section);
+    }
+    if (galleryMode!=='photos') {
+      const loose = current.photos.filter(photo => !photo.artifacts.length);
+      for (const [label,photos] of [['参观现场',loose.filter(p=>p.role==='环境照')],['待确认照片',loose.filter(p=>p.role!=='环境照')]]) {
+        if (!photos.length) continue;
+        const section = elem('section','','gallery-section');
+        section.append(elem('h2',label),photoGrid(photos,current));
+        jumps.append(button(label,()=>section.scrollIntoView({block:'start'})));
+        content.append(section);
+      }
+    }
+    sidebar.append(jumps);
+    layout.append(sidebar,content);
+    container.append(layout);
   }
+
+  function orderedPhotos(photos) {
+    const timed = photos.filter(photo=>photo.captured).sort((a,b)=>a.captured.localeCompare(b.captured));
+    let index = 0;
+    return photos.map(photo=>photo.captured ? timed[index++] : photo);
+  }
+
+  function photoGrid(photos,context,artifact=null) {
+    const grid = elem('div','','photo-grid');
+    grid.append(...photos.map(photo=>photoCard(photo,context,artifact)));
+    return grid;
+  }
+
+  function artifactBlock(artifact,context,heading=true) {
+    const card = elem('article','','box artifact-block');
+    const photos = context.photos.filter(photo=>photo.artifacts.includes(artifact.id));
+    if (heading) card.append(elem('h3',artifact.name));
+    card.append(photoGrid(photos,context,artifact),archivePanel(artifact,context));
+    return card;
+  }
+
+  function facts(entries) {
+    const dl = elem('dl','','facts');
+    for (const [key,value] of entries) if (value) {
+      const pair = elem('div');
+      pair.append(elem('dt',key),elem('dd',value));
+      dl.append(pair);
+    }
+    return dl;
+  }
+
+  function archivePanel(artifact,context,controls=true) {
+    const panel = elem('section','','archive-panel');
+    const heading = elem('div','','heading');
+    heading.append(elem('h3','文物属性'));
+    if (controls) {
+      const tools = elem('div','','actions');
+      tools.append(button('展示设置',openPinned),button('编辑档案',()=>openArtifactEditor(artifact)),
+        button('加入图鉴项目',()=>openTransfer(artifact,context)));
+      heading.append(tools);
+    }
+    const fields = catalogData.fields.filter(([key])=>!['name','description'].includes(key));
+    panel.append(heading,facts(fields.filter(([key])=>catalogData.pinned.includes(key))
+      .map(([key,label])=>[label,archiveValue(artifact,key)])));
+    const extra = fields.filter(([key])=>!catalogData.pinned.includes(key) && artifact[key]);
+    const more = elem('details');
+    more.append(elem('summary',extra.length ? '更多属性（'+extra.length+'）' : '更多属性'),
+      extra.length ? facts(extra.map(([key,label])=>[label,archiveValue(artifact,key)])) : elem('p','暂无更多属性。','muted'));
+    const signs = context.photos.filter(photo=>photo.artifacts.includes(artifact.id) && photo.role==='展签');
+    const sign = elem('details');
+    sign.append(elem('summary','展签与识别原文'));
+    if (!signs.length) sign.append(elem('p','本次记录暂无展签。','muted'));
+    for (const photo of signs) sign.append(button('查看展签原图',()=>showViewer(photo,context,artifact)),
+      elem('p',photo.analysis.text || '这张展签暂无识别文字。','notes'));
+    panel.append(more,elem('h3','文物说明'),elem('p',artifact.description || '暂无说明，可在编辑档案中补充。',artifact.description?'notes':'muted'),sign);
+    return panel;
+  }
+  const archiveValue = (artifact,key) => artifact[key] && ['start','end'].includes(key) && Number(artifact[key])<0
+    ? '公元前'+Math.abs(Number(artifact[key]))+'年' : artifact[key];
 
   function openVisitEditor(visit=null) {
     editingVisit = visit?.id;
@@ -107,6 +230,7 @@
   }
 
   $('showVisits').onclick = () => navigate();
+  $('showVisitLibrary').onclick = () => openLibrary();
   $('newVisit').onclick = () => openVisitEditor();
   $('editVisit').onclick = () => { if (current) openVisitEditor(current.visit); };
   $('visitForm').onsubmit = async event => {
@@ -202,6 +326,525 @@
     finally { sourceCount(); }
   };
 
+  const pending = data => data.photos.filter(photo=>!photo.artifacts.length && photo.role!=='环境照');
+  let review, archiveEdit, viewer;
+  const reviewedSelection = new Set();
+
+  function showAnalysisStatus() {
+    const job = current.analysis, active=job?.state==='running';
+    $('analyseVisit').disabled = active || !pending(current).length;
+    $('showReview').disabled = !pending(current).length;
+    const state = {running:'正在识别',done:'识别结束',failed:'识别失败',interrupted:'识别已中断'};
+    $('analysisStatus').textContent = job ? state[job.state]+' · '+job.done+' / '+job.total+' 张' +
+      (job.error ? ' · '+job.error : '') : '';
+  }
+  $('analyseVisit').onclick = async () => {
+    if (!current) return;
+    const replace = current.draft.groups.length > 0;
+    if (replace && !confirm('重新生成待确认分组建议？已经归档的文物和照片关联会保留。')) return;
+    $('analyseVisit').disabled = true;
+    try {
+      await api('analyse',{visit:current.visit.id,replace});
+      refreshJobs();
+    } catch (error) { pageError(error);showAnalysisStatus(); }
+  };
+
+  $('showReview').onclick = () => {
+    if (!current) return;
+    review = structuredClone(current.draft);
+    reviewedSelection.clear();
+    $('reviewError').textContent = '';
+    renderReview();
+    $('visitReview').showModal();
+  };
+
+  function groupChoices(target){
+    const previous=target.value;
+    target.replaceChildren(new Option('待确认',''),...review.groups.map((group,index)=>
+      new Option(group.name || '未命名分组 '+(index+1),group.id)));
+    if ([...target.options].some(option=>option.value===previous)) target.value=previous;
+  }
+
+  function updateReviewSelection() {
+    $('moveGroupPhotos').disabled = !reviewedSelection.size;
+    $('reviewStatus').textContent = '已选 '+reviewedSelection.size+' 张。可选中整组移动，也可选部分照片拆分。';
+  }
+
+  function renderReview() {
+    const container=$('reviewGroups'), lookup=new Map(pending(current).map(photo=>[photo.id,photo]));
+    const used=new Set(review.groups.flatMap(group=>group.photos));
+    container.replaceChildren();
+    groupChoices($('groupDestination'));
+    for (const group of [{id:'',name:'待确认照片',photos:[...lookup.keys()].filter(id=>!used.has(id))},...review.groups]) {
+      const photos=group.photos.map(id=>lookup.get(id)).filter(Boolean);
+      if (!group.id && !photos.length) continue;
+      const panel=elem('section','','box review-group');
+      const head=elem('div','','heading');
+      const actions=elem('div','','actions');
+      if (group.id) {
+        const name=document.createElement('input');
+        name.value=group.name;
+        name.placeholder='文物或遗迹名称';
+        name.setAttribute('aria-label','文物或遗迹名称');
+        name.oninput=()=>{group.name=name.value;groupChoices($('groupDestination'));};
+        head.append(name);
+        actions.append(button('确认归档',()=>confirmGroup(group),'primary'),
+          button('拆回待确认',()=>{
+            review.groups=review.groups.filter(item=>item!==group);
+            renderReview();
+          }));
+        actions.firstChild.disabled=!photos.length;
+      } else head.append(elem('h3',group.name));
+      const toggle=button('选择整组',()=>{
+        for(const photo of photos) reviewedSelection.add(photo.id);
+        renderReview();
+      });
+      toggle.disabled=!photos.length;
+      actions.append(toggle);
+      head.append(actions);
+      panel.append(head);
+      const grid=elem('div','','photo-grid');
+      for (const photo of photos) {
+        const card=photoCard(photo);
+        const check=document.createElement('input');
+        check.type='checkbox';
+        check.checked=reviewedSelection.has(photo.id);
+        const label=elem('label','','checkbox');
+        label.append(check,document.createTextNode(photo.id===group.anchor ? '展签 · 选择照片' : '选择照片'));
+        check.onchange=()=>{
+          if(check.checked) reviewedSelection.add(photo.id);
+          else reviewedSelection.delete(photo.id);
+          updateReviewSelection();
+        };
+        card.append(label);
+        if (group.id) card.append(button(photo.id===group.anchor ? '取消展签标记' : '设为展签',()=>{
+          group.anchor=photo.id===group.anchor ? '' : photo.id;
+          renderReview();
+        }));
+        if(photo.analysis.text || photo.analysis.error) {
+          const detail=elem('details','','review-ocr');
+          detail.append(elem('summary','查看识别文字'),elem('p',photo.analysis.text||photo.analysis.error,'notes'));
+          card.append(detail);
+        }
+        grid.append(card);
+      }
+      if(photos.length) panel.append(grid);
+      else panel.append(elem('p','可将选中的照片移到此分组。','muted'));
+      container.append(panel);
+    }
+    updateReviewSelection();
+  }
+
+  $('newGroup').onclick = () => {
+    const group={id:crypto.randomUUID(),name:'',anchor:'',photos:[],fields:{}};
+    review.groups.push(group);
+    renderReview();
+    $('groupDestination').value=group.id;
+    $('reviewGroups').lastElementChild.querySelector('input').focus();
+  };
+  $('moveGroupPhotos').onclick = () => {
+    const target=review.groups.find(group=>group.id===$('groupDestination').value);
+    for (const group of review.groups) {
+      group.photos=group.photos.filter(id=>!reviewedSelection.has(id));
+      if (reviewedSelection.has(group.anchor)) group.anchor='';
+    }
+    if (target) target.photos.push(...reviewedSelection);
+    reviewedSelection.clear();
+    renderReview();
+  };
+
+  async function saveDraft() {
+    review = await api('save-groups',{visit:current.visit.id,...review});
+    current.draft=structuredClone(review);
+    $('reviewError').textContent='';
+  }
+  $('saveGroups').onclick = async () => {
+    $('saveGroups').disabled=true;
+    try { await saveDraft();$('reviewStatus').textContent='分组草稿已保存。'; }
+    catch (error) { $('reviewError').textContent=error.message; }
+    finally { $('saveGroups').disabled=false; }
+  };
+  async function confirmGroup(group) {
+    try {
+      await saveDraft();
+      const anchor=current.photos.find(photo=>photo.id===group.anchor);
+      const description=group.fields.description || (anchor?.analysis.text || '').split('\n')
+        .filter(line=>line.trim() && line.trim()!==group.name.trim()).join('\n');
+      openArtifactEditor({...group.fields,name:group.name,description},
+        {id:group.id,revision:review.revision,visit:current.visit.id});
+    } catch (error) { $('reviewError').textContent=error.message; }
+  }
+
+  function openArtifactEditor(artifact,group=null) {
+    archiveEdit={artifact,group};
+    $('archiveEditTitle').textContent=group ? '确认归档' : '编辑文物档案';
+    $('archiveEditError').textContent='';
+    $('existingArtifactLabel').hidden=!group;
+    const existing=$('artifactForm').elements.existing;
+    existing.replaceChildren(new Option('新建文物档案',''),...catalogData.items.map(item=>new Option(
+      [item.name,item.period,item.collection].filter(Boolean).join(' · '),item.id)));
+    const fields=$('archiveEditFields');
+    fields.replaceChildren(...catalogData.fields.map(([key,label])=>{
+      const multiline=['description','notes','context','provenance'].includes(key);
+      const field=elem('label',label,multiline?'full-row':'');
+      const input=document.createElement(multiline?'textarea':'input');
+      input.name=key;
+      input.value=artifact[key] || '';
+      if(key==='name')input.required=true;
+      if(['start','end'].includes(key))input.placeholder='公元前用负数，例如 -900';
+      if(['scheme','period','phase'].includes(key)){
+        const list=document.createElement('datalist');
+        list.id='archive-options-'+key;
+        const fill=()=>{
+          const values=key==='scheme'?Object.keys(catalogData.schemes):key==='phase'?['早期','中期','晚期']
+            : catalogData.schemes[fields.querySelector('[name=scheme]')?.value || artifact.scheme] || [...new Set(Object.values(catalogData.schemes).flat())];
+          list.replaceChildren(...values.map(value=>new Option(value,value)));
+        };
+        input.setAttribute('list',list.id);
+        input.onfocus=fill;
+        field.append(input,list);
+      } else field.append(input);
+      return field;
+    }));
+    existing.onchange=()=>{
+      fields.hidden=Boolean(existing.value);
+      fields.querySelector('[name=name]').required=!existing.value;
+    };
+    fields.hidden=false;
+    $('artifactEditor').showModal();
+  }
+
+  $('artifactForm').onsubmit=async event=>{
+    event.preventDefault();
+    const submit=event.submitter;
+    if(submit)submit.disabled=true;
+    const data=Object.fromEntries(new FormData(event.target));
+    const {artifact,group}=archiveEdit;
+    try {
+      if(group)await api('confirm',{visit:group.visit,group:group.id,revision:group.revision,artifact:data.existing,fields:data});
+      else await api('save-artifact',{id:artifact.id,fields:data});
+      $('artifactEditor').close();
+      await reloadArchive();
+      if(group && $('visitReview').open) {
+        review=structuredClone(current.draft);
+        reviewedSelection.clear();
+        renderReview();
+        $('reviewStatus').textContent='本组已归档。';
+      }
+    } catch(error){$('archiveEditError').textContent=error.message;}
+    finally{if(submit)submit.disabled=false;}
+  };
+
+  async function reloadArchive() {
+    const id=pathVisit();
+    catalogData=await api('catalog');
+    if(id) showDetail(await api('detail',undefined,{id}));
+    else await showLibrary(new URLSearchParams(location.search).get('artifact'),route);
+    if(viewer && $('visitViewer').open) {
+      const context=await api('detail',undefined,{id:viewer.context.visit.id});
+      const selected=context.photos.find(photo=>photo.id===viewer.photo.id);
+      if(selected)showViewer(selected,context,viewer.artifact);
+    }
+  }
+
+  async function showLibrary(id,version) {
+    const filters=$('facetFilters'), content=$('libraryContent');
+    filters.hidden=Boolean(id);
+    const data=await api('catalog');
+    if(version!==route)return;
+    catalogData=data;
+    if(id){
+      const record=await api('artifact',undefined,{id});
+      if(version!==route)return;
+      $('libraryTitle').textContent=record.artifact.name;
+      content.replaceChildren(button('返回跨馆文物库',()=>openLibrary()));
+      for(const entry of record.records){
+        const section=elem('section','','gallery-section');
+        section.append(elem('h2',visitName(entry.visit)+' · '+entry.visit.date),
+          button('查看这次参观',()=>navigate(entry.visit.id)),artifactBlock(record.artifact,entry,false));
+        content.append(section);
+      }
+      if(!record.records.length)content.append(archivePanel(record.artifact,{photos:[]}));
+      return;
+    }
+    $('libraryTitle').textContent='跨馆文物库';
+    filters.replaceChildren(...Object.entries(data.options).map(([key,options])=>{
+      const label=elem('label',key==='venue'?'参观场馆':data.fields.find(field=>field[0]===key)?.[1] || key);
+      const select=document.createElement('select');
+      select.name=key;
+      if(key==='arch_type' && libraryFilters.culture)options=[...new Set(data.items
+        .filter(item=>item.culture===libraryFilters.culture).map(item=>item.arch_type).filter(Boolean))];
+      select.replaceChildren(new Option('全部',''),...options.map(value=>new Option(value,value)));
+      select.value=options.includes(libraryFilters[key])?libraryFilters[key]:'';
+      libraryFilters[key]=select.value;
+      label.append(select);
+      return label;
+    }));
+    const matches=await api('catalog',undefined,libraryFilters);
+    if(version!==route)return;
+    content.replaceChildren(elem('p',matches.items.length+' 件文物','muted'));
+    const list=elem('div','','visit-list library-list');
+    for(const item of matches.items){
+      const card=button('',()=>openLibrary(item.id),'visit-card');
+      if(item.cover){
+        const cover=document.createElement('img');
+        cover.loading='lazy';
+        cover.alt=item.name;
+        cover.src=url('photo',{id:item.cover,thumb:1});
+        card.append(cover);
+      }
+      const period=item.phase || (item.period==='西周'?'分期未细分':'');
+      card.append(elem('strong',item.name),elem('span',[item.period,period,item.culture,item.arch_type,item.kind,item.material].filter(Boolean).join(' · ')),
+        elem('small',item.venues.join('、')+' · '+item.visits.length+' 次参观'));
+      list.append(card);
+    }
+    if(!list.children.length)list.append(elem('p','没有符合当前条件的文物。','empty'));
+    content.append(list);
+  }
+  $('facetFilters').onchange = event => {
+    libraryFilters[event.target.name]=event.target.value;
+    if(event.target.name==='culture') libraryFilters.arch_type='';
+    const field=event.target.name, version=++route;
+    showLibrary(null,version).then(()=>{
+      if(version===route)$('facetFilters').elements[field]?.focus();
+    }).catch(pageError);
+  };
+
+  function showViewer(photo,context,preferred=null) {
+    const ids=new Set(photo.artifacts);
+    const linked=(context.artifacts || catalogData.items).filter(item=>ids.has(item.id));
+    const artifact=linked.find(item=>item.id===preferred?.id) || linked[0];
+    const changed=viewer?.photo.id!==photo.id || !$('visitViewer').open;
+    viewer={photo,context,artifact};
+    $('viewerTitle').textContent=photo.name || photo.original;
+    if(changed){
+      $('zoomPhoto').src=url('photo',{id:photo.id});
+      $('zoomPhoto').alt=photo.name || photo.original;
+      fitPhoto();
+    }
+    renderViewer();
+    if(!$('visitViewer').open)$('visitViewer').showModal();
+  }
+
+  function renderViewer() {
+    const {photo,context,artifact}=viewer;
+    const info=$('photoDetails');
+    const heading=elem('div','','heading');
+    const actions=elem('div','','actions');
+    actions.append(button('编辑照片',openPhotoEditor),button('关联文物',openRelations));
+    heading.append(elem('h3','照片详情'),actions);
+    info.replaceChildren(heading,facts([
+      ['照片名称',photo.name],['照片角色',photo.role],['拍摄时间',photo.captured?.replace('T',' ')],
+      ['时间来源',photo.time_source],['原始文件名',photo.original],
+      ['原图尺寸',photo.width+' × '+photo.height],['参观出处',visitName(context.visit)+' · '+context.visit.date],
+    ]));
+    for(const [label,value] of [['照片说明',photo.description],['备注',photo.meta.notes]]){
+      if(value)info.append(elem('h3',label),elem('p',value,'notes'));
+    }
+    if(photo.analysis.text || photo.analysis.error){
+      const raw=elem('details');
+      raw.append(elem('summary','此图识别文字'),elem('p',photo.analysis.text || photo.analysis.error,'notes'));
+      info.append(raw);
+    }
+    const linked=catalogData.items.filter(item=>photo.artifacts.includes(item.id));
+    if(linked.length>1){
+      const label=elem('label','查看关联文物');
+      const picker=document.createElement('select');
+      picker.replaceChildren(...linked.map(item=>new Option(item.name,item.id)));
+      picker.value=artifact?.id ?? linked[0].id;
+      picker.onchange=()=>{viewer.artifact=linked.find(item=>item.id===picker.value);renderViewer();};
+      label.append(picker);
+      info.append(label);
+    }
+    if(artifact) info.append(elem('h3','所属文物 · '+artifact.name),archivePanel(artifact,context));
+    else info.append(elem('p','本张照片暂无关联文物。','muted'));
+    const related=artifact?context.photos.filter(item=>item.artifacts.includes(artifact.id)):context.photos;
+    $('relatedPhotos').replaceChildren(...related.map(item=>{
+      const thumbnail=button('',()=>showViewer(item,context,artifact));
+      thumbnail.setAttribute('aria-pressed',String(item.id===photo.id));
+      const img=document.createElement('img');
+      img.src=url('photo',{id:item.id,thumb:1});img.loading='lazy';img.alt='';
+      thumbnail.append(img,elem('span',item.name || item.role || item.original));
+      return thumbnail;
+    }));
+  }
+
+  function openPhotoEditor() {
+    const {photo}=viewer, fields=$('photoForm').elements;
+    for(const key of ['name','role','description']) fields[key].value=photo[key] || '';
+    fields.notes.value=photo.meta.notes || '';
+    $('photoEditError').textContent='';
+    $('photoEditor').showModal();
+  }
+  $('photoForm').onsubmit=async event=>{
+    event.preventDefault();
+    try {
+      await api('save-photo',{id:viewer.photo.id,...Object.fromEntries(new FormData(event.target))});
+      $('photoEditor').close();
+      await reloadArchive();
+      if($('visitReview').open)renderReview();
+    }catch(error){$('photoEditError').textContent=error.message;}
+  };
+
+  function openRelations() {
+    const list=$('relationOptions');
+    list.replaceChildren(...catalogData.items.map(item=>checkField('artifacts',item.id,
+      [item.name,item.period,item.collection].filter(Boolean).join(' · '),viewer.photo.artifacts.includes(item.id))));
+    if(!list.children.length)list.append(elem('p','可先确认一个分组以建立文物档案。','muted'));
+    $('relationError').textContent='';
+    $('relationEditor').showModal();
+  }
+  $('relationForm').onsubmit=async event=>{
+    event.preventDefault();
+    try {
+      await api('set-links',{photo:viewer.photo.id,artifacts:new FormData(event.target).getAll('artifacts')});
+      $('relationEditor').close();
+      viewer.artifact=null;
+      await reloadArchive();
+      if($('visitReview').open) {
+        review=structuredClone(current.draft);
+        reviewedSelection.clear();
+        renderReview();
+      }
+    }catch(error){$('relationError').textContent=error.message;}
+  };
+
+  function checkField(name,value,label,checked) {
+    const wrapper=elem('label','','checkbox');
+    const input=document.createElement('input');
+    input.type='checkbox';input.name=name;input.value=value;input.checked=checked;
+    wrapper.append(input,document.createTextNode(label));
+    return wrapper;
+  }
+  function openPinned() {
+    $('pinnedOptions').replaceChildren(...catalogData.fields.filter(([key])=>!['name','description','notes'].includes(key))
+      .map(([key,label])=>checkField('fields',key,label,catalogData.pinned.includes(key))));
+    $('pinnedError').textContent='';
+    $('pinnedEditor').showModal();
+  }
+  $('pinnedForm').onsubmit=async event=>{
+    event.preventDefault();
+    try {
+      await api('set-pinned',{fields:new FormData(event.target).getAll('fields')});
+      $('pinnedEditor').close();
+      await reloadArchive();
+    }catch(error){$('pinnedError').textContent=error.message;}
+  };
+
+  let zoom=1, panX=0, panY=0, dragging;
+  const stage=$('photoStage');
+  function applyZoom() {
+    const extra=Math.max(0,zoom-1);
+    const image=$('zoomPhoto');
+    const limitX=Math.max(0,(image.offsetWidth*zoom-stage.clientWidth)/2);
+    const limitY=Math.max(0,(image.offsetHeight*zoom-stage.clientHeight)/2);
+    panX=extra?Math.max(-limitX,Math.min(limitX,panX)):0;
+    panY=extra?Math.max(-limitY,Math.min(limitY,panY)):0;
+    image.style.transform='translate(-50%, -50%) translate('+panX+'px, '+panY+'px) scale('+zoom+')';
+    stage.toggleAttribute('data-pannable',zoom>1);
+    $('photoPercent').value=Math.round(zoom*100)+'%';
+  }
+  function fitPhoto(){zoom=1;panX=panY=0;applyZoom();}
+  function scalePhoto(factor,point){
+    const next=Math.max(.4,Math.min(6,zoom*factor));
+    if(point && next!==zoom){
+      const bounds=stage.getBoundingClientRect();
+      const x=point.clientX-bounds.left-bounds.width/2, y=point.clientY-bounds.top-bounds.height/2;
+      panX=x-(x-panX)*next/zoom;panY=y-(y-panY)*next/zoom;
+    }
+    zoom=next;applyZoom();
+  }
+  $('photoFit').onclick=fitPhoto;
+  $('photoZoomIn').onclick=()=>scalePhoto(1.25);
+  $('photoZoomOut').onclick=()=>scalePhoto(1/1.25);
+  $('zoomPhoto').onload=applyZoom;
+  stage.addEventListener('wheel',event=>{
+    if(!event.deltaY)return;
+    event.preventDefault();scalePhoto(event.deltaY<0?1.15:1/1.15,event);
+  },{passive:false});
+  stage.onpointerdown=event=>{
+    if(zoom<=1 || event.button!==0 || dragging)return;
+    dragging={id:event.pointerId,x:event.clientX-panX,y:event.clientY-panY};
+    stage.setPointerCapture(event.pointerId);
+    stage.classList.add('dragging');
+  };
+  stage.onpointermove=event=>{
+    if(dragging?.id!==event.pointerId)return;
+    panX=event.clientX-dragging.x;panY=event.clientY-dragging.y;applyZoom();
+  };
+  stage.onlostpointercapture=()=>{dragging=null;stage.classList.remove('dragging');};
+
+  let transfer, targetRequest=0;
+  async function openTransfer(artifact,context) {
+    const photos=context.photos.filter(photo=>photo.artifacts.includes(artifact.id));
+    if (!photos.length) return;
+    transfer={id:artifact.id,photos:photos.map(photo=>({photo,checked:photo.role!=='展签'}))};
+    $('transferTitle').textContent='加入图鉴项目 · '+artifact.name;
+    $('transferError').textContent='';
+    $('transferStatus').textContent='';
+    const project=$('transferForm').elements.project;
+    try {
+      const response=await fetch('/api/projects');
+      const projects=await response.json();
+      if(!response.ok)throw Error(projects.error || response.statusText);
+      project.replaceChildren(new Option('选择项目',''),...projects.map(item=>new Option(item.name,item.id)));
+      $('transferForm').elements.target.replaceChildren(new Option('请选择项目',''));
+      $('transferForm').querySelector('[type=submit]').disabled=false;
+      renderTransfer();
+      $('transferDialog').showModal();
+    } catch(error) { pageError(error); }
+  }
+  $('transferForm').elements.project.onchange=async()=>{
+    const project=$('transferForm').elements.project.value;
+    const target=$('transferForm').elements.target;
+    const request=++targetRequest;
+    target.replaceChildren(new Option(project?'正在读取文物…':'请选择项目',''));
+    $('transferError').textContent='';
+    if(!project)return;
+    try {
+      const rows=await api('targets',undefined,{project});
+      if(request!==targetRequest)return;
+      target.replaceChildren(new Option('选择文物条目',''),...rows.map(item=>new Option(item.id+' · '+item.name,item.id)));
+    } catch(error) { if(request===targetRequest)$('transferError').textContent=error.message; }
+  };
+  function renderTransfer(){
+    const list=$('transferPhotos');
+    list.replaceChildren(...transfer.photos.map((row,index)=>{
+      const {photo}=row;
+      const item=elem('li','','source-row'), img=document.createElement('img');
+      img.src=url('photo',{id:photo.id,thumb:1});img.alt='';
+      const label=checkField('photo',photo.id,photo.name || photo.role || photo.original,row.checked);
+      label.querySelector('input').onchange=event=>{row.checked=event.target.checked;};
+      const controls=elem('div','','actions');
+      for(const [offset,title] of [[-1,'上移'],[1,'下移']]){
+        const move=button(title,()=>{
+          [transfer.photos[index],transfer.photos[index+offset]]=[transfer.photos[index+offset],transfer.photos[index]];
+          renderTransfer();
+          list.children[index+offset].querySelector('button:not(:disabled)')?.focus();
+        });
+        move.disabled=!transfer.photos[index+offset];
+        controls.append(move);
+      }
+      item.append(img,label,controls);
+      return item;
+    }));
+  }
+  $('transferForm').onsubmit=async event=>{
+    event.preventDefault();
+    const photos=transfer.photos.filter(row=>row.checked).map(row=>row.photo.id);
+    if(!photos.length){$('transferError').textContent='请选择要加入的照片。';return;}
+    const submit=event.submitter || event.target.querySelector('[type=submit]');
+    submit.disabled=true;
+    $('transferError').textContent='';
+    $('transferStatus').textContent='正在校验原图并加入项目…';
+    try {
+      const fields=event.target.elements;
+      const result=await api('to-project',{artifact:transfer.id,photos,project:fields.project.value,target:fields.target.value});
+      $('transferStatus').textContent='已加入 '+result.new_images+' 张，跳过重复照片 '+result.duplicates+' 张。';
+    }catch(error){$('transferStatus').textContent='';$('transferError').textContent=error.message;}
+    finally{submit.disabled=false;}
+  };
+
   async function refreshJobs() {
     clearTimeout(importTimer);
     if (!current) return;
@@ -243,8 +886,11 @@
       }));
       const data = await api('detail',undefined,{id});
       if (id !== current?.visit.id) return;
-      if (data.photos.length !== current.photos.length) showDetail(data);
-      if (active) importTimer=setTimeout(refreshJobs,1000);
+      const analysisChanged=data.analysis?.state!=='running' && (data.analysis?.state!==current.analysis?.state
+        || data.analysis?.done!==current.analysis?.done);
+      if (data.photos.length !== current.photos.length || analysisChanged) showDetail(data);
+      else {current.analysis=data.analysis;current.draft=data.draft;showAnalysisStatus();}
+      if (active || data.analysis?.state==='running') importTimer=setTimeout(refreshJobs,1000);
     } catch (error) { pageError(error); }
   }
 

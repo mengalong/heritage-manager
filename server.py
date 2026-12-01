@@ -197,8 +197,10 @@ def save_order(d,names):E.save(d/'.image_order.json',names)
 def import_image_rows(record,directory,images,*,preserve_empty=False):
     previous_order=current_order(directory)
     created=[]
+    total=0
     try:
         for image in images:
+            total+=1
             file,new=append_photo(record,image['bytes'],image['meta'],validated_ext=image['ext'],
                                   preserve_empty=preserve_empty)
             if new:
@@ -210,7 +212,7 @@ def import_image_rows(record,directory,images,*,preserve_empty=False):
             file.unlink(missing_ok=True)
             file.with_suffix('.json').unlink(missing_ok=True)
         raise
-    return {'ok':True,'new_images':len(created),'duplicates':len(images)-len(created)}
+    return {'ok':True,'new_images':len(created),'duplicates':total-len(created)}
 
 def search_directory(project,aid):
     root=project['paths']['cache']/'image_search'

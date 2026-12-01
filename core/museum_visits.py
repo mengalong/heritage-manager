@@ -478,10 +478,6 @@ class VisitLibrary:
                     WHERE l.artifact=? AND l.photo=?""",(aid,pid)).fetchone()
                 if not photo:
                     raise ValueError('所选照片未关联此文物')
-                store = self.file(photo['path'])
-                raw = store.read_bytes()
-                if hashlib.sha256(raw).hexdigest()!=photo['asset']:
-                    raise ValueError('照片的库内原图校验失败')
                 meta = {key:fields[value] for key,value in mapping.items() if fields.get(value)}
                 meta.setdefault('年代 / 制作时间',' '.join(filter(None,(fields.get('period'),fields.get('phase')))))
                 meta.update({
@@ -491,8 +487,16 @@ class VisitLibrary:
                     '图片来源':' · '.join(filter(None,(photo['date'],photo['venue'],photo['exhibition'],'个人拍摄（文博足迹）'))),
                     '原始图片标题':photo['original'],'获取方式':'文博足迹选入',
                 })
-                images.append({'bytes':raw,'ext':photo['extension'],'meta':meta})
-        return images
+                images.append((self.file(photo['path']),photo['asset'],photo['extension'],meta))
+        return self.read_project_images(images)
+
+    @staticmethod
+    def read_project_images(images):
+        for path,expected,ext,meta in images:
+            raw = path.read_bytes()
+            if hashlib.sha256(raw).hexdigest()!=expected:
+                raise ValueError('照片的库内原图校验失败')
+            yield {'bytes':raw,'ext':ext,'meta':meta}
 
     def analyse(self,data,automatic=False):
         vid = data['visit']
@@ -643,7 +647,6 @@ class VisitLibrary:
                 for row in rows:
                     self.import_file(batch,row)
                 with self.db() as db:
-                    db.execute("UPDATE imports SET state='done' WHERE id=?",(job,))
                     added = db.execute("""SELECT 1 FROM import_files i JOIN photos p ON p.id=i.photo
                         WHERE i.job=? AND p.analysis IS NULL LIMIT 1""",(job,)).fetchone()
                 if added and sys.platform=='darwin':
@@ -651,6 +654,8 @@ class VisitLibrary:
                         self.analyse({'visit':batch['visit']},automatic=True)
                     except ValueError:
                         pass
+                with self.db() as db:
+                    db.execute("UPDATE imports SET state='done' WHERE id=?",(job,))
         except Exception as exc:
             with self.db() as db:
                 db.execute("UPDATE imports SET state='interrupted',error=? WHERE id=?",(str(exc),job))

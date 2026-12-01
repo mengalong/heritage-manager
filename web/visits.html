@@ -14,6 +14,7 @@
   <main>
     <nav class="actions top-nav" aria-label="文博足迹">
       <button id="showVisits" aria-pressed="true">参观记录</button>
+      <button id="showVisitLibrary" aria-pressed="false">跨馆文物库</button>
       <button id="newVisit" class="primary">新建参观</button>
     </nav>
     <p id="pageError" role="alert" class="error"></p>
@@ -24,11 +25,17 @@
     <section id="visitDetail" aria-labelledby="detailTitle" hidden>
       <div class="heading">
         <div><h1 id="detailTitle"></h1><p id="detailMeta" class="muted"></p></div>
-        <div class="actions"><button id="editVisit">编辑参观</button><button id="pickFolder" class="primary">导入照片</button></div>
+        <div class="actions"><button id="editVisit">编辑参观</button><button id="pickFolder">导入照片</button><button id="analyseVisit">本机识别与建议分组</button><button id="showReview" class="primary">核对分组</button></div>
       </div>
       <p id="visitNotes" class="notes"></p>
       <div id="importJobs" aria-label="导入记录"></div>
+      <p id="analysisStatus" role="status" class="muted"></p>
       <div id="visitContent"></div>
+    </section>
+    <section id="visitLibrary" aria-labelledby="libraryTitle" hidden>
+      <h1 id="libraryTitle">跨馆文物库</h1>
+      <form id="facetFilters" class="facet-filters" aria-label="组合筛选"></form>
+      <div id="libraryContent"></div>
     </section>
   </main>
   <dialog id="visitEditor" aria-labelledby="visitEditorTitle">
@@ -50,6 +57,80 @@
     <label class="checkbox"><input type="checkbox" id="trashSources"> 导入成功后将原图移入废纸篓</label>
     <p class="error" role="alert" id="importError"></p>
     <div class="actions"><button type="button" data-close="importDialog">取消</button><button id="startImport" class="primary">复制到资料库</button></div>
+  </dialog>
+  <dialog id="visitReview" class="wide" aria-labelledby="reviewTitle">
+    <div class="heading"><h2 id="reviewTitle">核对分组</h2><button type="button" data-close="visitReview">关闭</button></div>
+    <div class="actions">
+      <button id="newGroup">新增分组</button><button id="saveGroups">保存分组草稿</button>
+      <label class="checkbox">将已选照片移到 <select id="groupDestination" aria-label="照片目标分组"></select></label>
+      <button id="moveGroupPhotos">移动</button>
+    </div>
+    <p id="reviewStatus" role="status" class="muted"></p>
+    <p id="reviewError" role="alert" class="error"></p>
+    <div id="reviewGroups"></div>
+  </dialog>
+  <dialog id="artifactEditor" class="wide" aria-labelledby="archiveEditTitle">
+    <form id="artifactForm">
+      <h2 id="archiveEditTitle">编辑文物档案</h2>
+      <label id="existingArtifactLabel">复访关联已有文物<select name="existing"></select></label>
+      <div id="archiveEditFields" class="edit-fields"></div>
+      <p id="archiveEditError" role="alert" class="error"></p>
+      <div class="actions"><button type="button" data-close="artifactEditor">取消</button><button class="primary" type="submit">确认保存</button></div>
+    </form>
+  </dialog>
+  <dialog id="visitViewer" class="viewer-dialog" aria-labelledby="viewerTitle">
+    <div class="heading"><h2 id="viewerTitle"></h2><button type="button" data-close="visitViewer">关闭</button></div>
+    <div class="viewer-layout">
+      <section aria-label="照片">
+        <div class="actions zoom-bar" aria-label="缩放">
+          <button id="photoZoomOut" aria-label="缩小">－</button><button id="photoFit">适应窗口</button>
+          <button id="photoZoomIn" aria-label="放大">＋</button><output id="photoPercent" aria-live="polite">100%</output>
+        </div>
+        <div id="photoStage" class="photo-stage"><img id="zoomPhoto" alt=""></div>
+        <div id="relatedPhotos" class="photo-thumbs"></div>
+      </section>
+      <section id="photoDetails" aria-label="照片和所属文物档案"></section>
+    </div>
+  </dialog>
+  <dialog id="photoEditor" aria-labelledby="photoEditTitle">
+    <form id="photoForm">
+      <h2 id="photoEditTitle">编辑照片</h2>
+      <label>照片名称<input name="name"></label>
+      <label>照片角色<input name="role" list="photoRoles"><datalist id="photoRoles"><option value="展签"><option value="全景"><option value="局部"><option value="环境照"></datalist></label>
+      <label>照片说明<textarea name="description"></textarea></label>
+      <label>备注<textarea name="notes"></textarea></label>
+      <p id="photoEditError" role="alert" class="error"></p>
+      <div class="actions"><button type="button" data-close="photoEditor">取消</button><button class="primary" type="submit">保存</button></div>
+    </form>
+  </dialog>
+  <dialog id="relationEditor" aria-labelledby="relationTitle">
+    <form id="relationForm">
+      <h2 id="relationTitle">关联文物</h2>
+      <div id="relationOptions" class="check-list"></div>
+      <p id="relationError" role="alert" class="error"></p>
+      <div class="actions"><button type="button" data-close="relationEditor">取消</button><button class="primary" type="submit">保存关联</button></div>
+    </form>
+  </dialog>
+  <dialog id="pinnedEditor" aria-labelledby="pinnedTitle">
+    <form id="pinnedForm">
+      <h2 id="pinnedTitle">文物属性展示设置</h2>
+      <div id="pinnedOptions" class="edit-fields"></div>
+      <p id="pinnedError" role="alert" class="error"></p>
+      <div class="actions"><button type="button" data-close="pinnedEditor">取消</button><button class="primary" type="submit">保存设置</button></div>
+    </form>
+  </dialog>
+  <dialog id="transferDialog" class="wide" aria-labelledby="transferTitle">
+    <form id="transferForm">
+      <h2 id="transferTitle">加入图鉴项目</h2>
+      <div class="edit-fields">
+        <label>目标项目<select name="project" required></select></label>
+        <label>已有文物条目<select name="target" required></select></label>
+      </div>
+      <ol id="transferPhotos" class="source-files"></ol>
+      <p id="transferStatus" role="status" class="muted"></p>
+      <p id="transferError" role="alert" class="error"></p>
+      <div class="actions"><button type="button" data-close="transferDialog">关闭</button><button class="primary" type="submit">加入图鉴项目</button></div>
+    </form>
   </dialog>
   <script>window.heritageToken='__TOKEN__';</script>
   <script src="/static/visits.js"></script>
