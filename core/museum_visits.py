@@ -28,6 +28,8 @@ from .visit_analysis import (
     chronology, era_suggestion, order_artifacts, preserve_legacy_address, suggest_groups,
 )
 
+HEIC_JPEG_DIR = Path('缓存','HEIC转JPEG')
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS visits (
  id TEXT PRIMARY KEY, venue TEXT NOT NULL, date TEXT NOT NULL,
@@ -839,7 +841,12 @@ class VisitLibrary:
             revision = self.draft(db,vid)['revision']
         pictures = []
         for index,photo in enumerate(selected,1):
-            source,_ = self.photo_path(photo['id'])
+            source,ext = self.photo_path(photo['id'])
+            if ext=='.heic':
+                try:
+                    source = self.heic_jpeg(photo['asset'],source)
+                except (OSError,ValueError) as exc:
+                    raise ValueError(f"{photo['original']} 的 JPEG 准备失败：{exc}") from exc
             pictures.append({'id':f'P{index:03d}','library_path':str(source.relative_to(self.root)),
                              'photo':photo['id'],'original':photo['original'],'captured':photo['captured']})
         request = {'visit':{key:visit[key] for key in ('venue','exhibition','date')},'photos':pictures}
@@ -867,12 +874,22 @@ class VisitLibrary:
             saved_periods = self.saved_periods(db) if row['state']!='done' else {}
         directory = self.file('豆包任务/'+row['id'])
         request = json.loads(row['request'])
-        photos = [{**photo,'path':str(self.file(photo['library_path']) if 'library_path' in photo
-                                      else self.file(f"豆包任务/{row['id']}/{photo['file']}"))}
-                  for photo in request['photos']]
-        input_directory = self.file('原图') if any('library_path' in photo for photo in photos) else directory
+        photos = []
+        input_directories = {}
+        for photo in request['photos']:
+            if 'library_path' in photo:
+                relative = Path(photo['library_path'])
+                path = self.file(relative)
+                folder,kind = (HEIC_JPEG_DIR,'JPEG 处理图') if relative.parent==HEIC_JPEG_DIR else ('原图','原图')
+                input_directories.setdefault(str(self.file(folder)),kind)
+            else:
+                path = self.file(f"豆包任务/{row['id']}/{photo['file']}")
+                input_directories.setdefault(str(directory),'照片')
+            photos.append({**photo,'path':str(path)})
         result = json.loads(row['result'])
-        return {**self.doubao_summary(row,photos,result),'directory':str(directory),'input_directory':str(input_directory),
+        return {**self.doubao_summary(row,photos,result),'directory':str(directory),
+                'input_directory':next(iter(input_directories),str(directory)),
+                'input_directories':[{'path':path,'kind':kind} for path,kind in input_directories.items()],
                 'prompt':visit_doubao.task_prompt(job,request['visit'],photos,directory,saved_periods),
                 'result':result,'photos':photos}
 
@@ -1305,6 +1322,12 @@ class VisitLibrary:
                 staged = Path(tmp) / 'image'
                 sha = copy_source(source,staged,row['identity'])
                 ext,captured,time_source,(width,height) = inspect_image(staged,row['name'],validate=True)
+                warning = ''
+                if ext=='.heic':
+                    try:
+                        self.heic_jpeg(sha,staged)
+                    except (OSError,ValueError) as exc:
+                        warning = f'原图已入库，JPEG 准备失败：{exc}'
                 with self.db() as db:
                     visit = self.require_visit(db,batch['visit'])
                     stored = db.execute('SELECT path FROM assets WHERE hash=?',(sha,)).fetchone()
@@ -1334,8 +1357,8 @@ class VisitLibrary:
                         db.execute("""INSERT INTO photos(id,visit,asset,position,original,captured,time_source)
                             VALUES (?,?,?,?,?,?,?)""",
                             (pid,visit['id'],sha,self.next_position(db,visit['id']),row['name'],captured,time_source))
-                    db.execute('UPDATE import_files SET state=?,photo=?,trash=? WHERE job=? AND position=?',
-                               (state,pid,'pending' if batch['trash'] else '',*keys))
+                    db.execute('UPDATE import_files SET state=?,photo=?,trash=?,error=? WHERE job=? AND position=?',
+                               (state,pid,'pending' if batch['trash'] else '',warning,*keys))
                 destination = None
         except Exception as exc:
             if destination and published:
@@ -1396,15 +1419,27 @@ class VisitLibrary:
         if target.is_file():
             return target.read_bytes()
         preview = self.jpeg(path,thumbnail=True)
+        self.write_jpeg_cache(target,preview)
+        return preview
+
+    def heic_jpeg(self,sha,source):
+        target = self.file(HEIC_JPEG_DIR / (sha+'.jpg'))
+        if not target.is_file():
+            self.write_jpeg_cache(target,self.jpeg(source))
+        return target
+
+    @staticmethod
+    def write_jpeg_cache(target,data):
         target.parent.mkdir(parents=True,exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as file:
-            draft = Path(file.name)
-            file.write(preview)
+        draft = None
         try:
+            with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as file:
+                draft = Path(file.name)
+                file.write(data)
             draft.replace(target)
         finally:
-            draft.unlink(missing_ok=True)
-        return preview
+            if draft:
+                draft.unlink(missing_ok=True)
 
     @staticmethod
     def jpeg(path, thumbnail=False):

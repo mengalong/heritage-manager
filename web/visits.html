@@ -90,7 +90,10 @@
       <p id="doubaoTaskStatus" role="status" class="muted"></p>
       <section id="doubaoPromptPanel">
         <p>在豆包电脑版选择「工作」里的「本地电脑」，粘贴并发送提示词。若豆包请求文件访问权限，请按用途授权以下目录。</p>
-        <p id="doubaoInputScope">读取原图的目录 <code id="doubaoInputDirectory"></code></p>
+        <div id="doubaoInputScope">
+          <p>读取照片的目录</p>
+          <ul id="doubaoInputDirectories"></ul>
+        </div>
         <p><span id="doubaoOutputLabel">保存结果的目录</span> <code id="doubaoDirectory"></code></p>
         <label>豆包提示词<textarea id="doubaoPrompt" rows="10" readonly></textarea></label>
         <div class="actions"><button id="copyDoubaoPrompt" type="button" class="primary">复制提示词</button><span id="doubaoCopyStatus" role="status" class="muted"></span></div>

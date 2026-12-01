@@ -1,8 +1,14 @@
 """Run after installing requirements: python tests/test_heic.py."""
-import io, sys, tempfile
+import hashlib
+import sys
+import tempfile
+import time
 from pathlib import Path
+from unittest.mock import patch
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.image_helpers import HEIF_AVAILABLE, valid, checked_image
+from core.museum_visits import HEIC_JPEG_DIR, VisitLibrary
 from server import validate_bytes
 from PIL import Image
 if not HEIF_AVAILABLE:
@@ -17,4 +23,56 @@ with tempfile.TemporaryDirectory() as t:
     with Image.open(out) as im:
         assert im.format=='JPEG' and im.size==(120,80)
     assert p.read_bytes()==raw
-print('PASS: HEIC 解码、上传校验、JPEG转换、原图保留')
+
+    root = Path(t)
+    source = root / '参观照片'
+    source.mkdir()
+    heic = source / '展签.HEIC'
+    exif = Image.Exif()
+    exif[36867] = '2026:11:05 13:54:43'
+    Image.new('RGB',(3000,1500),'green').save(heic,format='HEIF',exif=exif)
+    Image.new('RGB',(180,120),'blue').save(source/'文物.jpg')
+    raw_heic = heic.read_bytes()
+    library = VisitLibrary(root/'文博足迹')
+    token = library.scan(source)['token']
+    cache = library.root / HEIC_JPEG_DIR / (hashlib.sha256(raw_heic).hexdigest()+'.jpg')
+
+    def import_visit(exhibition):
+        visit = library.save_visit({'venue':'测试馆','exhibition':exhibition,'date':'2026-11-05'})['id']
+        library.start_import({'visit':visit,'token':token,'files':[0,1],'auto_analysis':False})
+        for _ in range(200):
+            batch, = library.imports(visit)
+            if batch['state']=='done':
+                return visit,batch
+            time.sleep(.025)
+        raise AssertionError('参观照片导入超时')
+
+    visit,batch = import_visit('通史展')
+    assert all(row['state']=='imported' and not row['error'] for row in batch['files'])
+    with Image.open(cache) as preview:
+        assert preview.format=='JPEG' and preview.size==(2600,1300)
+    photos = {photo['original']:photo for photo in library.detail(visit)['photos']}
+    picked = [photo['id'] for photo in photos.values()]
+    assert photos['展签.HEIC']['captured']=='2026-11-05T13:54:43'
+    original,extension = library.photo_path(photos['展签.HEIC']['id'])
+    assert extension=='.heic' and original.read_bytes()==raw_heic and heic.read_bytes()==raw_heic
+    ready_at = cache.stat().st_mtime_ns
+    job = library.create_doubao_job({'visit':visit,'photos':picked})
+    inputs = {photo['original']:Path(photo['path']) for photo in job['photos']}
+    assert inputs['展签.HEIC']==cache and inputs['文物.jpg'].is_relative_to(library.root/'原图')
+    assert {Path(folder['path']) for folder in job['input_directories']}=={cache.parent,library.root/'原图'}
+    assert str(cache) in job['prompt'] and str(original) not in job['prompt']
+    assert cache.stat().st_mtime_ns==ready_at
+    _,batch = import_visit('重用原图')
+    assert all(row['state']=='reused' and not row['error'] for row in batch['files'])
+    assert list(cache.parent.iterdir())==[cache] and cache.stat().st_mtime_ns==ready_at
+    cache.unlink()
+    with patch.object(library,'heic_jpeg',side_effect=OSError('测试缓存写入失败')):
+        _,batch = import_visit('缓存失败')
+        row = next(row for row in batch['files'] if row['name']=='展签.HEIC')
+        assert row['state']=='reused' and 'JPEG 准备失败' in row['error']
+        assert original.read_bytes()==raw_heic
+    legacy_job = library.create_doubao_job({'visit':visit,'photos':[photos['展签.HEIC']['id']]})
+    assert cache.is_file() and legacy_job['photos'][0]['path']==str(cache)
+    assert legacy_job['input_directories']==[{'path':str(cache.parent),'kind':'JPEG 处理图'}]
+print('PASS: HEIC 导入准备 JPEG、原图和拍摄时间保留、任务复用与缺失恢复')

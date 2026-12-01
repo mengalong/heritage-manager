@@ -434,8 +434,8 @@
     heading.append(elem('h3','基本资料'));
     if (controls) {
       const tools = elem('div','','actions');
-      tools.append(button('展示设置',openPinned,'quiet'),button('编辑档案',()=>openArtifactEditor(artifact),'edit-archive'),
-        button('加入图鉴项目',()=>openTransfer(artifact,context),'quiet'));
+      tools.append(button('展示设置',openPinned),button('编辑档案',()=>openArtifactEditor(artifact),'edit-archive'),
+        button('加入图鉴项目',()=>openTransfer(artifact,context)));
       heading.append(tools);
     }
     const inscriptionKeys=['inscription','inscription_reading'];
@@ -854,10 +854,14 @@
     $('doubaoError').textContent='';
     $('doubaoTaskStatus').textContent=doubaoStatus(job);
     $('doubaoDirectory').textContent=job.directory;
-    $('doubaoInputDirectory').textContent=job.input_directory;
-    const separateFolders=Boolean(job.input_directory && job.input_directory!==job.directory);
-    $('doubaoInputScope').hidden=!separateFolders;
-    $('doubaoOutputLabel').textContent=separateFolders?'保存结果的目录':'读取照片和保存结果的目录';
+    const inputs=job.input_directories.filter(input=>input.path!==job.directory);
+    $('doubaoInputDirectories').replaceChildren(...inputs.map(({path,kind})=>{
+      const item=elem('li',kind);
+      item.append(elem('code',path));
+      return item;
+    }));
+    $('doubaoInputScope').hidden=!inputs.length;
+    $('doubaoOutputLabel').textContent=inputs.length?'保存结果的目录':'读取照片和保存结果的目录';
     $('doubaoPrompt').value=job.prompt;
     $('doubaoPromptPanel').hidden=job.state==='done';
     $('doubaoCopyStatus').textContent='';
@@ -2060,13 +2064,15 @@
       section.replaceChildren(...jobs.map(job => {
         const done = job.files.filter(file => file.state !== 'pending').length;
         const failed = job.files.filter(file => file.state === 'failed').length;
+        const jpegWarnings = job.files.filter(file => ['imported','reused'].includes(file.state) && file.error).length;
         const reused = job.files.filter(file => file.state === 'reused').length;
         const trashFailed = job.files.filter(file => file.trash.startsWith('回收失败')).length;
         const box = elem('details','','box import-job');
         box.dataset.job = job.id;
         box.open = opened.has(job.id) || ['running','queued'].includes(job.state);
         const label = job.state==='interrupted' ? '导入已中断' : job.state==='done' ? '导入已结束' : '正在导入';
-        box.append(elem('summary',label+' · '+done+' / '+job.files.length+' 张 · 复用 '+reused+' · 失败 '+failed+' · 回收失败 '+trashFailed));
+        const jpegStatus=jpegWarnings?' · JPEG 准备失败 '+jpegWarnings:'';
+        box.append(elem('summary',label+' · '+done+' / '+job.files.length+' 张 · 复用 '+reused+' · 失败 '+failed+jpegStatus+' · 回收失败 '+trashFailed));
         const progress = document.createElement('progress');
         progress.max = job.files.length;
         progress.value = done;
