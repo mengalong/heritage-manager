@@ -24,7 +24,8 @@
     return value;
   }
   let current, source, editingVisit, catalogData;
-  let galleryMode = 'objects';
+  let galleryMode = 'objects', galleryBusy = false;
+  const checkedGroups = new Set();
   const libraryFilters = {};
   let route = 0, importTimer;
   const visitName = visit => [visit.venue,visit.exhibition].filter(Boolean).join(' · ');
@@ -48,6 +49,8 @@
     const library = !id && params.has('library');
     clearTimeout(importTimer);
     $('pageError').textContent = '';
+    $('galleryStatus').textContent = '';
+    checkedGroups.clear();
     $('visitHome').hidden = Boolean(id || library);
     $('visitDetail').hidden = !id;
     $('visitLibrary').hidden = !library;
@@ -118,70 +121,50 @@
       control.setAttribute('aria-pressed',String(galleryMode===mode));
       sidebar.append(control);
     }
-    let groups = [];
+    const jumps = elem('nav','','visit-jumps');
+    jumps.setAttribute('aria-label','跳到图册分组');
     if (galleryMode==='photos') {
+      const groups = [];
       for (const photo of orderedPhotos(current.photos)) {
         const label = photo.captured ? photo.captured.slice(0,13).replace('T',' · ')+'时' : '按导入顺序';
         if (groups.at(-1)?.[0]!==label) groups.push([label,[]]);
         groups.at(-1)[1].push(photo);
       }
-    } else {
-      const collected = new Map();
-      const referenced = new Set(current.photos.flatMap(photo => photo.artifacts));
-      const artifacts = current.artifacts.filter(artifact => referenced.has(artifact.id));
-      for (const artifact of artifacts) {
-        const group = galleryMode==='history' ? [artifact.scheme,artifact.period || '年代待考'].filter(Boolean).join(' · ') : artifact.name;
-        if (!collected.has(group)) collected.set(group,[]);
-        collected.get(group).push(artifact);
+      for (const [label,photos] of groups) {
+        const section = elem('section','','gallery-section');
+        section.append(elem('h2',label),photoGrid(photos,current));
+        jumps.append(button(label,()=>section.scrollIntoView({block:'start'})));
+        content.append(section);
       }
-      groups=[...collected];
-    }
-    const jumps = elem('nav','','visit-jumps');
-    jumps.setAttribute('aria-label','跳到图册分组');
-    for (const [label,items] of groups) {
-      const section = elem('section','','gallery-section');
-      section.append(elem('h2',label));
-      jumps.append(button(label,()=>section.scrollIntoView({block:'start'})));
-      if (galleryMode==='photos') section.append(photoGrid(items,current));
-      else for (const artifact of items) section.append(artifactBlock(artifact,current,galleryMode==='history' || items.length>1));
-      content.append(section);
-    }
-    if (galleryMode!=='photos') {
-      const ungrouped = new Map(current.photos.filter(photo=>!photo.artifacts.length).map(photo=>[photo.id,photo]));
-      if (galleryMode==='objects') {
-        const available = new Map(current.photos.map(photo=>[photo.id,photo]));
-        const suggestions = elem('section','','gallery-section');
-        suggestions.append(elem('h2','建议分组 · 待确认'));
-        for (const group of current.draft.groups) {
-          const photos = [];
-          for (const id of group.photos) {
-            const photo = available.get(id);
-            if (!photo) continue;
-            photos.push(photo);
-            available.delete(id);
-            ungrouped.delete(id);
+    } else {
+      const groups=visitGroups();
+      if (groups.some(group=>group.draft?.name)) content.append(batchConfirmControls());
+      let previous, section;
+      for (const group of groups) {
+        const card=visitGroupCard(group);
+        const jump=button(group.title,()=>card.scrollIntoView({block:'start'}));
+        if (group.draft) jump.append(elem('small','待确认'));
+        if (galleryMode==='history') {
+          const period=group.fields.period || (group.year!==Infinity && eraLabel(group.fields)) || '年代待考';
+          const label=[group.fields.scheme,period].filter(Boolean).join(' · ');
+          if (label!==previous) {
+            previous=label;
+            section=elem('section','','gallery-section');
+            section.append(elem('h2',label));
+            content.append(section);
+            const target=section;
+            jumps.append(button(label,()=>target.scrollIntoView({block:'start'})));
           }
-          if (!photos.length) continue;
-          const name = group.name || '未命名分组';
-          const card = elem('article','','box suggested-group');
-          const header = elem('div','','heading');
-          const title = elem('div');
-          const actions = elem('div','','actions');
-          title.append(elem('h3',name),elem('small',photos.length+' 张 · 待确认','muted'));
-          actions.append(button('编辑档案',()=>openDraftEditor(group)),button('核对本组',()=>openReview(group.id)));
-          header.append(title,actions);
-          card.append(header,photoGrid(photos,current));
-          suggestions.append(card);
-          const jump = button(name,()=>card.scrollIntoView({block:'start'}));
-          jump.append(elem('small','待确认'));
+          section.append(card);
+        } else {
+          content.append(card);
           jumps.append(jump);
         }
-        if (suggestions.childElementCount>1) content.append(suggestions);
       }
-      const loose = [...ungrouped.values()];
-      const scenes = loose.filter(photo=>photo.role==='环境照');
-      const pendingLabel = galleryMode==='objects' ? '未分组照片' : '待确认照片';
-      for (const [label,photos] of [['参观现场',scenes],[pendingLabel,loose.filter(photo=>photo.role!=='环境照')]]) {
+      const grouped=new Set(groups.flatMap(group=>group.photos.map(photo=>photo.id)));
+      const loose=current.photos.filter(photo=>!grouped.has(photo.id));
+      for (const [label,photos] of [['参观现场',loose.filter(photo=>photo.role==='环境照')],
+        ['未分组照片',loose.filter(photo=>photo.role!=='环境照')]]) {
         if (!photos.length) continue;
         const section = elem('section','','gallery-section');
         section.append(elem('h2',label),photoGrid(photos,current));
@@ -192,6 +175,141 @@
     sidebar.append(jumps);
     layout.append(sidebar,content);
     container.append(layout);
+    syncBatchControls();
+  }
+
+  function draftFields(group) {
+    return {...current.suggested_eras?.[group.id],...group.fields};
+  }
+
+  function visitGroups() {
+    const byId=new Map(current.photos.map(photo=>[photo.id,photo]));
+    const confirmed=new Map();
+    for (const photo of current.photos) for (const id of photo.artifacts) {
+      if (!confirmed.has(id)) confirmed.set(id,[]);
+      confirmed.get(id).push(photo);
+    }
+    const groups=[
+      ...current.draft.groups.map(draft=>({draft,fields:draftFields(draft),title:draft.name || '未命名分组',
+        photos:draft.photos.map(id=>byId.get(id)).filter(Boolean)})),
+      ...current.artifacts.map(artifact=>({artifact,fields:artifact,title:artifact.name,photos:confirmed.get(artifact.id) || []})),
+    ];
+    return groups.filter(group=>group.photos.length).map(group=>{
+      const {fields,photos}=group;
+      const year=Number(fields.start || fields.end) || catalogData.period_years?.[fields.period] || Infinity;
+      const phase=['早期','中期','晚期'].indexOf(fields.phase?.replace(fields.period || '', ''));
+      const captured=Math.min(...photos.map(photo=>Date.parse(photo.captured) || Infinity));
+      const position=Math.min(...photos.map(photo=>photo.position));
+      return {...group,year,phase:phase<0 ? 3 : phase,captured,position};
+    }).sort((a,b)=>(a.year-b.year) || (a.year!==Infinity && a.phase-b.phase) ||
+      (a.captured-b.captured) || (a.position-b.position));
+  }
+
+  function eraLabel(fields) {
+    if (fields.period) return [fields.period,fields.phase].filter(Boolean).join(' · ');
+    if (fields.era_raw) return fields.era_raw;
+    return [...new Set([fields.start,fields.end].filter(Boolean))].map(value=>Number(value)<0
+      ? '公元前'+Math.abs(Number(value))+'年' : value+'年').join('至');
+  }
+
+  function visitGroupCard(group) {
+    const {artifact,draft,fields,title,photos}=group;
+    const card=artifact ? artifactBlock(artifact,current,false,photos) : elem('article','','box suggested-group');
+    card.classList.add('visit-group');
+    const header=elem('div','','heading');
+    const heading=elem('div');
+    const actions=elem('div','','actions');
+    const era=eraLabel(fields);
+    const meta=elem('div','','group-meta muted');
+    heading.append(elem('h3',title),meta);
+    meta.append(elem('span',[era,photos.length+' 张',draft ? '待确认' : ''].filter(Boolean).join(' · ')));
+    const updated=(artifact || draft).updated_at;
+    if (updated) {
+      const date=new Date(updated);
+      const confirmed=artifact?.confirmed_at===updated;
+      const time=elem('time',(confirmed ? '确认于 ' : '更新于 ')+date.toLocaleString('sv-SE').slice(0,16));
+      time.dateTime=updated;
+      meta.append(time);
+    }
+    if (draft) {
+      const confirmButton=button('确认分组',()=>confirmVisitGroups([draft.id]),'primary');
+      confirmButton.disabled=!draft.name;
+      if (draft.name) {
+        const check=document.createElement('input');
+        check.type='checkbox';
+        check.dataset.confirmGroup=draft.id;
+        check.setAttribute('aria-label','选择「'+title+'」参与批量确认');
+        check.onchange=()=>{
+          if (check.checked) checkedGroups.add(draft.id);
+          else checkedGroups.delete(draft.id);
+          syncBatchControls();
+        };
+        actions.append(check);
+      } else confirmButton.title='请先填写分组名称';
+      actions.append(confirmButton,button('编辑档案',()=>openDraftEditor(draft)));
+      card.append(photoGrid(photos,current));
+    }
+    actions.append(button('编辑分组',()=>openReview((draft ? 'draft:' : 'artifact:')+(artifact || draft).id)));
+    header.append(heading,actions);
+    card.prepend(header);
+    return card;
+  }
+
+  function batchConfirmControls() {
+    const row=elem('div','','actions batch-confirm');
+    const label=elem('label','','checkbox');
+    const all=document.createElement('input');
+    all.type='checkbox';
+    all.id='selectConfirmGroups';
+    all.onchange=()=>{
+      checkedGroups.clear();
+      if (all.checked) for (const check of $('visitContent').querySelectorAll('[data-confirm-group]')) {
+        checkedGroups.add(check.dataset.confirmGroup);
+      }
+      syncBatchControls();
+    };
+    label.append(all,document.createTextNode('全选待确认分组'));
+    const confirmButton=button('批量确认',()=>confirmVisitGroups([...checkedGroups]),'primary');
+    confirmButton.id='batchConfirmGroups';
+    row.append(label,confirmButton);
+    return row;
+  }
+
+  function syncBatchControls() {
+    const all=$('selectConfirmGroups');
+    if (!all) return;
+    const checks=[...$('visitContent').querySelectorAll('[data-confirm-group]')];
+    const ids=new Set(checks.map(check=>check.dataset.confirmGroup));
+    for (const id of checkedGroups) if (!ids.has(id)) checkedGroups.delete(id);
+    for (const check of checks) check.checked=checkedGroups.has(check.dataset.confirmGroup);
+    all.checked=checkedGroups.size===checks.length;
+    all.indeterminate=checkedGroups.size>0 && !all.checked;
+    const control=$('batchConfirmGroups');
+    control.disabled=!checkedGroups.size;
+    control.textContent=checkedGroups.size ? '批量确认（'+checkedGroups.size+'）' : '批量确认';
+  }
+
+  async function confirmVisitGroups(ids) {
+    if (galleryBusy || !ids.length) return;
+    galleryBusy=true;
+    $('visitContent').inert=true;
+    $('galleryStatus').textContent='';
+    showAnalysisStatus();
+    const id=current.visit.id;
+    try {
+      const data=await api('confirm-groups',{visit:id,revision:current.draft.revision,ids});
+      if (current?.visit.id!==id) return;
+      for (const gid of ids) checkedGroups.delete(gid);
+      showDetail(data);
+      $('galleryStatus').textContent='已确认 '+ids.length+' 组。';
+      catalogData=await api('catalog').catch(()=>catalogData);
+    } catch (error) {
+      if (current?.visit.id===id) $('galleryStatus').textContent=error.message;
+    } finally {
+      galleryBusy=false;
+      $('visitContent').inert=false;
+      if (current) showAnalysisStatus();
+    }
   }
 
   function orderedPhotos(photos) {
@@ -206,9 +324,8 @@
     return grid;
   }
 
-  function artifactBlock(artifact,context,heading=true) {
+  function artifactBlock(artifact,context,heading=true,photos=context.photos.filter(photo=>photo.artifacts.includes(artifact.id))) {
     const card = elem('article','','box artifact-block');
-    const photos = context.photos.filter(photo=>photo.artifacts.includes(artifact.id));
     if (heading) card.append(elem('h3',artifact.name));
     card.append(photoGrid(photos,context,artifact),archivePanel(artifact,context));
     return card;
@@ -365,8 +482,8 @@
 
   function showAnalysisStatus() {
     const job = current.analysis, active=job?.state==='running';
-    $('analyseVisit').disabled = active || !pending(current).length;
-    $('showReview').disabled = !current.photos.length;
+    $('analyseVisit').disabled = galleryBusy || active || !pending(current).length;
+    $('showReview').disabled = galleryBusy || !current.photos.length;
     const state = {running:'正在识别',done:'识别结束',failed:'识别失败',interrupted:'识别已中断'};
     $('analysisStatus').textContent = job ? state[job.state]+' · '+job.done+' / '+job.total+' 张' +
       (job.error ? ' · '+job.error : '') : '';
@@ -383,15 +500,15 @@
   };
 
   $('showReview').onclick = () => openReview();
-  function openReview(groupId='') {
-    if (!current) return;
+  function openReview(ref='') {
+    if (!current || galleryBusy) return;
     review = structuredClone(current.draft);
     reviewedSelection.clear();
     $('groupDestination').value='';
     $('reviewError').textContent = '';
     renderReview();
     $('visitReview').showModal();
-    if (groupId) focusReviewGroup('draft:'+groupId);
+    if (ref) focusReviewGroup(ref);
   }
 
   function focusReviewGroup(ref) {
@@ -593,7 +710,8 @@
   }
 
   async function saveDraft(draft=review) {
-    const saved = await api('save-groups',{visit:current.visit.id,...draft});
+    const {suggested_eras,...saved} = await api('save-groups',{visit:current.visit.id,...draft});
+    current.suggested_eras=suggested_eras;
     current.draft=saved;
     renderDetail();
     return structuredClone(saved);
@@ -612,10 +730,11 @@
 
   function openDraftEditor(group,mode='draft') {
     const draft=$('visitReview').open ? review : current.draft;
+    const fields=draftFields(group);
     const anchor=current.photos.find(photo=>photo.id===group.anchor);
-    const description=group.fields.description ?? (anchor?.analysis.text || '').split('\n')
+    const description=fields.description ?? (anchor?.analysis.text || '').split('\n')
       .filter(line=>line.trim() && line.trim()!==group.name.trim()).join('\n');
-    openArtifactEditor({...group.fields,name:group.name,description},
+    openArtifactEditor({...fields,name:group.name,description},
       {mode,id:group.id,draft,visit:current.visit.id});
   }
 

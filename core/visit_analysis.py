@@ -8,10 +8,40 @@ from uuid import uuid4
 SCHEMES = {
     '中国通史': (
         '史前','旧石器时代','新石器时代','夏','商','西周','春秋','战国','秦','西汉','东汉',
-        '三国','西晋','东晋','南北朝','隋','唐','五代十国','辽','北宋','西夏','金','南宋','元','明','清','近现代',
+        '三国','西晋','东晋','南北朝','北魏','东魏','西魏','北齐','北周','隋','唐','五代十国','辽','北宋','西夏','金','南宋','元','明','清','近现代',
     ),
     '玛雅': ('前古典期','古典期','后古典期'),
 }
+
+# Approximate reference points for sorting undated objects, never written into their fields.
+# https://www.metmuseum.org/toah/ht/05/eac.html
+# https://resources.metmuseum.org/resources/metpublications/pdf/The_Arts_of_Korea_A_Resource_for_Educators.pdf#page=21
+# https://www.metmuseum.org/essays/ancient-maya-painted-ceramic
+PERIOD_YEARS = {
+    '史前':-10001,'旧石器时代':-10000,'新石器时代':-8000,'夏':-2070,'商':-1600,
+    '西周':-1046,'春秋':-770,'战国':-475,'秦':-221,'西汉':-206,'东汉':25,'三国':220,
+    '西晋':265,'东晋':317,'南北朝':386,'北魏':386,'东魏':534,'西魏':535,'北齐':550,'北周':557,
+    '隋':581,'唐':618,'五代十国':907,'辽':916,'北宋':960,'西夏':1038,'金':1115,'南宋':1127,
+    '元':1271,'明':1368,'清':1644,'近现代':1840,'前古典期':-2000,'古典期':250,'后古典期':900,
+}
+PERIOD_ALIASES = {
+    '旧石器':'旧石器时代','新石器':'新石器时代','前古典时期':'前古典期',
+    '古典时期':'古典期','后古典时期':'后古典期',
+}
+PERIOD_FORMS = {
+    scheme:{**{period:period for period in periods},**{
+        period+suffix:period for period in periods if len(period)==1 for suffix in ('代','朝')
+    },**{alias:period for alias,period in PERIOD_ALIASES.items() if period in periods}}
+    for scheme,periods in SCHEMES.items()
+}
+PERIOD_LABELS = {
+    scheme:re.compile(rf"({'|'.join(map(re.escape,sorted(forms,key=len,reverse=True)))})\s*(?:时期)?\s*(早期|中期|晚期)?\s*(.*)")
+    for scheme,forms in PERIOD_FORMS.items()
+}
+YEAR_RANGE = re.compile(
+    r'约?\s*(?P<era>公元前|公元|前)?\s*(?P<start>[0-9]{2,7})\s*(?P<unit>年)?'
+    r'(?:\s*[-—–－至~～一]\s*(?P<end_era>公元前|公元|前)?\s*(?P<end>[0-9]{2,7})\s*(?P<end_unit>年)?)?'
+)
 
 ARTIFACT_FIELDS = [
     ('name','文物名称'),('era_raw','年代原文'),('scheme','分期体系'),('period','历史时期'),
@@ -39,18 +69,32 @@ def seconds_apart(a,b):
     return abs((first-second).total_seconds())
 
 
+def years_from_label(label):
+    match = YEAR_RANGE.fullmatch(label.strip(' （）()'))
+    if not match or not any(match[key] for key in ('era','unit','end_era','end_unit')):
+        return {}
+    start_era = match['era'] or ''
+    end_era = match['end_era'] or start_era
+    start = int(match['start']) * (-1 if start_era.endswith('前') else 1)
+    end = int(match['end'] or match['start']) * (-1 if end_era.endswith('前') else 1)
+    return {'start':str(start),'end':str(end)} if start and end and start <= end else {}
+
+
 def era_suggestion(raw):
-    aliases = {'旧石器':'旧石器时代','新石器':'新石器时代','商朝':'商','夏朝':'夏','明代':'明','清代':'清',
-               '商代':'商','秦代':'秦','唐代':'唐','元代':'元','前古典时期':'前古典期','后古典时期':'后古典期'}
-    for scheme,periods in SCHEMES.items():
-        variants = dict(aliases)
-        variants.update((period,period) for period in periods if len(period)>1)
-        pattern = '|'.join(re.escape(k) for k in sorted(variants,key=len,reverse=True) if variants[k] in periods)
-        if not (match := re.search(pattern,raw)):
-            continue
-        phase = re.match(r'(早期|中期|晚期)',raw[match.end():])
-        return {'scheme':scheme,'period':variants[match[0]],'phase':phase[0] if phase else '',
-                'era_raw':match[0]+(phase[0] if phase else '')}
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    for line in lines[:12]:
+        label = re.sub(r'^(?:制作年代|文物年代|年代|时期)\s*[:：]\s*','',line)
+        if years := years_from_label(label):
+            return {'era_raw':label,**years}
+        for scheme,pattern in PERIOD_LABELS.items():
+            match = pattern.fullmatch(label)
+            if not match:
+                continue
+            period,phase,rest = match.groups()
+            years = years_from_label(rest)
+            if not rest or years or re.fullmatch(r'[（(].{1,38}[）)]',rest):
+                return {'scheme':scheme,'period':PERIOD_FORMS[scheme][period],'phase':phase or '',
+                        'era_raw':label,**years}
     return {}
 
 
@@ -69,7 +113,7 @@ def label_title(raw, confidence):
             continue
         if re.search(r'展厅|展览|入口|出口|博物馆|章节|单元|序言|^[\d\s]+年|^(时代|年代|时期|馆藏)|^起源$|示意图$',line):
             continue
-        if line in {period for values in SCHEMES.values() for period in values} or era_suggestion(line) and len(line)<=8:
+        if era_suggestion(line):
             continue
         return line
     return ''

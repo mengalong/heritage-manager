@@ -61,7 +61,12 @@ progress{width:100%;accent-color:var(--green)}
 .gallery-section>h2{margin-bottom:6px}
 .artifact-block{margin-bottom:8px}
 .suggested-group{margin-bottom:8px;scroll-margin-top:8px}
-.suggested-group h3{overflow-wrap:anywhere}
+.visit-group{scroll-margin-top:8px}
+.visit-group h3{overflow-wrap:anywhere}
+.visit-group .heading>div:first-child{min-width:0}
+.group-meta{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:13px}
+.batch-confirm{margin-bottom:8px;justify-content:space-between}
+#galleryStatus:not(:empty){margin-top:8px;color:var(--green)}
 .archive-panel{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
 .archive-panel details{margin:8px 0}
 .facts{margin:7px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:6px 11px}

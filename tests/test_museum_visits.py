@@ -175,6 +175,31 @@ server.main()
             assert remaining['artifact']['name']=='测试陶盆'
             assert [record['visit']['id'] for record in remaining['records']]==[other]
             assert len(list((app/'文博足迹'/'原图').rglob('*.png')))==3
+            # Direct batch confirmation can consume legacy suggestions without reopening the editor.
+            with sqlite3.connect(app/'文博足迹'/'档案.sqlite3') as db:
+                db.execute('UPDATE photos SET analysis=? WHERE id=?',(
+                    json.dumps({'text':'测试造像\n北魏（386—534年）\n展签说明'},ensure_ascii=False),third))
+            draft=post('save-groups',visit=vid,revision=removed['draft']['revision'],groups=[
+                {'id':'quick-a','name':'测试造像','photos':[third],'anchor':third},
+                {'id':'quick-b','name':'测试附图','photos':[second],'fields':{'period':'商','description':'手工说明'}},
+                {'id':'quick-empty','name':'','photos':[]},
+            ])
+            assert draft['suggested_eras']['quick-a']['start']=='386'
+            assert all(group['updated_at'] for group in draft['groups'])
+            prior=get('detail',id=vid)
+            post('confirm-groups',ok=False,visit=vid,revision=draft['revision'],ids=['quick-a','quick-empty'])
+            assert get('detail',id=vid)==prior
+            confirmed=post('confirm-groups',visit=vid,revision=draft['revision'],ids=['quick-a','quick-b'])
+            groups={artifact['name']:artifact for artifact in confirmed['artifacts']}
+            assert groups['测试造像']['period']=='北魏' and groups['测试造像']['end']=='534'
+            assert groups['测试造像']['description'].endswith('展签说明') and groups['测试附图']['description']=='手工说明'
+            assert groups['测试造像']['confirmed_at']==groups['测试附图']['confirmed_at']
+            assert groups['测试造像']['updated_at']==groups['测试造像']['confirmed_at']
+            assert [group['id'] for group in confirmed['draft']['groups']]==['quick-empty']
+            post('confirm-groups',ok=False,visit=vid,revision=draft['revision'],ids=['quick-a'])
+            post('save-artifact',id=groups['测试造像']['id'],fields={'material':'石灰岩'})
+            updated=next(row for row in get('detail',id=vid)['artifacts'] if row['name']=='测试造像')
+            assert updated['confirmed_at']==groups['测试造像']['confirmed_at'] and updated['updated_at']>=updated['confirmed_at']
             post('set-pinned',fields=['period','culture','collection'])
             assert get('catalog')['pinned']==['period','culture','collection']
             post('save-photo',id=second,name='鼎足局部',role='局部',description='照片说明')

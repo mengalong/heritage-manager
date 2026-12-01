@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 from contextlib import closing, contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -20,7 +20,9 @@ from PIL import Image, ImageOps
 
 from .image_helpers import EXTS, IMAGE_FORMAT_EXTENSIONS, require_heif
 from .projects import project_lock
-from .visit_analysis import ARTIFACT_FIELDS, FACETS, PINNED, SCHEMES, chronology, order_artifacts, suggest_groups
+from .visit_analysis import (
+    ARTIFACT_FIELDS, FACETS, PERIOD_YEARS, PINNED, SCHEMES, chronology, era_suggestion, order_artifacts, suggest_groups,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS visits (
@@ -49,7 +51,7 @@ CREATE TABLE IF NOT EXISTS import_files (
  photo TEXT REFERENCES photos(id), identity TEXT NOT NULL DEFAULT '', PRIMARY KEY(job,position)
 );
 CREATE TABLE IF NOT EXISTS artifacts (
- id TEXT PRIMARY KEY, fields TEXT NOT NULL
+ id TEXT PRIMARY KEY, fields TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS links (
  artifact TEXT NOT NULL REFERENCES artifacts(id), photo TEXT NOT NULL REFERENCES photos(id),
@@ -58,9 +60,10 @@ CREATE TABLE IF NOT EXISTS links (
 CREATE INDEX IF NOT EXISTS links_by_photo ON links(photo);
 CREATE TABLE IF NOT EXISTS visit_artifacts (
  visit TEXT NOT NULL REFERENCES visits(id), artifact TEXT NOT NULL REFERENCES artifacts(id),
+ confirmed_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '',
  PRIMARY KEY(visit,artifact)
 );
-INSERT OR IGNORE INTO visit_artifacts
+INSERT OR IGNORE INTO visit_artifacts (visit,artifact)
  SELECT DISTINCT p.visit,l.artifact FROM links l JOIN photos p ON p.id=l.photo;
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS analysis_jobs (
@@ -71,6 +74,10 @@ CREATE TABLE IF NOT EXISTS drafts (
  visit TEXT PRIMARY KEY REFERENCES visits(id), revision INTEGER NOT NULL, groups TEXT NOT NULL
 );
 """
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds')
 
 
 def digest(path):
@@ -177,8 +184,13 @@ class VisitLibrary:
                 db.execute('PRAGMA foreign_keys=ON')
                 if not self.initialized:
                     db.executescript(SCHEMA)
-                    if 'identity' not in {row['name'] for row in db.execute('PRAGMA table_info(import_files)')}:
-                        db.execute("ALTER TABLE import_files ADD COLUMN identity TEXT NOT NULL DEFAULT ''")
+                    with db:
+                        db.execute('BEGIN IMMEDIATE')
+                        for table,column in [('import_files','identity'),('artifacts','updated_at'),
+                                             ('visit_artifacts','confirmed_at'),('visit_artifacts','updated_at')]:
+                            columns = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
+                            if column not in columns:
+                                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
                     self.initialized = True
                 with db:
                     yield db
@@ -255,14 +267,34 @@ class VisitLibrary:
         with self.db() as db:
             visit = dict(self.require_visit(db,vid))
             photos = self.photo_rows(db,vid)
-            ids = {row['artifact'] for row in db.execute('SELECT artifact FROM visit_artifacts WHERE visit=?',(vid,))}
-            artifacts = order_artifacts([row for row in self.artifact_rows(db) if row['id'] in ids])
+            registered = {row['artifact']:row for row in db.execute('SELECT * FROM visit_artifacts WHERE visit=?',(vid,))}
+            artifacts = []
+            for row in self.artifact_rows(db):
+                if group := registered.get(row['id']):
+                    artifacts.append({**row,'confirmed_at':group['confirmed_at'],
+                                      'updated_at':max(row['updated_at'],group['updated_at'])})
             draft = self.draft(db,vid)
+            by_photo = {photo['id']:photo for photo in photos}
+            suggested_eras = self.draft_eras(draft['groups'],by_photo)
             job = db.execute('SELECT * FROM analysis_jobs WHERE visit=?',(vid,)).fetchone()
             analysis = dict(job) if job else None
             if analysis and analysis['state'] == 'running' and vid not in self.analysing:
                 analysis['state'] = 'interrupted'
-        return {'visit':visit,'photos':photos,'artifacts':artifacts,'draft':draft,'analysis':analysis}
+        return {'visit':visit,'photos':photos,'artifacts':order_artifacts(artifacts),'draft':draft,
+                'analysis':analysis,'suggested_eras':suggested_eras}
+
+    @staticmethod
+    def draft_era(group,photos):
+        fields = group['fields']
+        detected = era_suggestion(photos.get(group['anchor'],{}).get('analysis',{}).get('text',''))
+        if fields.get('period') and fields['period']==detected.get('period') and not {'start','end'} & fields.keys():
+            return {key:detected[key] for key in ('start','end') if key in detected}
+        if any(key in fields for key in ('period','era_raw','start','end')):
+            return {}
+        return detected
+
+    def draft_eras(self,groups,photos):
+        return {group['id']:era for group in groups if (era := self.draft_era(group,photos))}
 
     @staticmethod
     def photo_rows(db,vid):
@@ -287,7 +319,7 @@ class VisitLibrary:
             JOIN photos p ON p.id=l.photo JOIN visits v ON p.visit=v.id"""):
             venues.setdefault(row['artifact'],set()).add(row['venue'])
             visits.setdefault(row['artifact'],set()).add(row['id'])
-        return [{'id':row['id'],**json.loads(row['fields']),'venues':sorted(venues.get(row['id'],[])),
+        return [{'id':row['id'],**json.loads(row['fields']),'updated_at':row['updated_at'],'venues':sorted(venues.get(row['id'],[])),
                  'visits':sorted(visits.get(row['id'],[]))}
                 for row in db.execute('SELECT * FROM artifacts ORDER BY rowid')]
 
@@ -314,7 +346,8 @@ class VisitLibrary:
                     continue
                 matches.append({**row,'cover':cover.get(row['id'])})
         return {'items':order_artifacts(matches),'options':options,'pinned':self.pinned(),'fields':ARTIFACT_FIELDS,
-                'schemes':SCHEMES,'saved_periods':{scheme:sorted(periods) for scheme,periods in saved_periods.items()}}
+                'schemes':SCHEMES,'period_years':PERIOD_YEARS,
+                'saved_periods':{scheme:sorted(periods) for scheme,periods in saved_periods.items()}}
 
     def artifact_detail(self, aid):
         with self.db() as db:
@@ -348,8 +381,19 @@ class VisitLibrary:
         row = db.execute('SELECT revision,groups FROM drafts WHERE visit=?',(vid,)).fetchone()
         return {'revision':row['revision'],'groups':json.loads(row['groups'])} if row else {'revision':0,'groups':[]}
 
-    @staticmethod
-    def write_draft(db,vid,revision,groups):
+    def write_draft(self,db,vid,revision,groups):
+        previous = {group['id']:group for group in self.draft(db,vid)['groups']}
+        now = timestamp()
+        stamped = []
+        for group in groups:
+            old = previous.get(group['id'],{})
+            content = {key:value for key,value in group.items() if key!='updated_at'}
+            if content != {key:value for key,value in old.items() if key!='updated_at'}:
+                content['updated_at'] = now
+            elif old.get('updated_at'):
+                content['updated_at'] = old['updated_at']
+            stamped.append(content)
+        groups = stamped
         db.execute('INSERT OR REPLACE INTO drafts VALUES (?,?,?)',(vid,revision+1,json.dumps(groups,ensure_ascii=False)))
         return {'revision':revision+1,'groups':groups}
 
@@ -361,9 +405,10 @@ class VisitLibrary:
             draft = self.draft(db,vid)
             if data.get('revision') != draft['revision']:
                 raise ValueError('分组已更新，请刷新后重新操作')
-            available = {row['id'] for row in self.photo_rows(db,vid)}
+            available = {row['id']:row for row in self.photo_rows(db,vid)}
             cleaned = self.clean_groups(data['groups'],available)
-            return self.write_draft(db,vid,draft['revision'],cleaned)
+            saved = self.write_draft(db,vid,draft['revision'],cleaned)
+            return {**saved,'suggested_eras':self.draft_eras(saved['groups'],available)}
 
     def clean_groups(self,groups,available):
         if not isinstance(groups,list) or any(not isinstance(group,dict) for group in groups):
@@ -422,6 +467,7 @@ class VisitLibrary:
 
             target_draft = pending.get(target)
             target_artifact = archived.get(target)
+            changed_artifacts = set()
             for pid,sources in selected.items():
                 original = pending_by_photo.get(pid)
                 if original and original != target and (original in sources or target_draft is not None):
@@ -434,10 +480,14 @@ class VisitLibrary:
                 for source in sources - {target}:
                     if source in archived:
                         db.execute('DELETE FROM links WHERE artifact=? AND photo=?',(archived[source],pid))
+                        changed_artifacts.add(archived[source])
                 if target_draft is not None and original != target:
                     target_draft['photos'].append(pid)
                 if target_artifact:
-                    db.execute('INSERT OR IGNORE INTO links VALUES (?,?)',(target_artifact,pid))
+                    if db.execute('INSERT OR IGNORE INTO links VALUES (?,?)',(target_artifact,pid)).rowcount:
+                        changed_artifacts.add(target_artifact)
+            db.executemany('UPDATE visit_artifacts SET updated_at=? WHERE visit=? AND artifact=?',
+                           [(timestamp(),vid,aid) for aid in changed_artifacts])
             self.write_draft(db,vid,draft['revision'],groups)
         return self.detail(vid)
 
@@ -480,8 +530,11 @@ class VisitLibrary:
             row = db.execute('SELECT fields FROM artifacts WHERE id=?',(aid,)).fetchone()
             if not row:
                 raise ValueError('文物档案不存在')
-            fields = self.clean_fields({**json.loads(row['fields']),**data.get('fields',{})})
-            db.execute('UPDATE artifacts SET fields=? WHERE id=?',(json.dumps(fields,ensure_ascii=False),aid))
+            old = json.loads(row['fields'])
+            fields = self.clean_fields({**old,**data.get('fields',{})})
+            if fields != old:
+                db.execute('UPDATE artifacts SET fields=?,updated_at=? WHERE id=?',
+                           (json.dumps(fields,ensure_ascii=False),timestamp(),aid))
         return {'ok':True}
 
     def confirm(self,data):
@@ -495,20 +548,54 @@ class VisitLibrary:
             group = next((group for group in draft['groups'] if group['id']==data.get('group')),None)
             if not group or not group['photos']:
                 raise ValueError('分组需要至少一张照片')
-            if aid := data.get('artifact'):
-                if not db.execute('SELECT 1 FROM artifacts WHERE id=?',(aid,)).fetchone():
-                    raise ValueError('已选文物档案不存在')
-            else:
-                fields = self.clean_fields(data.get('fields',{}))
-                aid = uuid4().hex
-                db.execute('INSERT INTO artifacts VALUES (?,?)',(aid,json.dumps(fields,ensure_ascii=False)))
-            db.execute('INSERT OR IGNORE INTO visit_artifacts VALUES (?,?)',(vid,aid))
-            for pid in group['photos']:
-                db.execute('INSERT OR IGNORE INTO links VALUES (?,?)',(aid,pid))
-            if group['anchor']:
-                db.execute("UPDATE photos SET role='展签' WHERE id=? AND role=''",(group['anchor'],))
+            aid = self.archive_group(db,vid,group,data.get('fields',{}),data.get('artifact'),timestamp())
             self.write_draft(db,vid,draft['revision'],[other for other in draft['groups'] if other['id']!=group['id']])
         return {'id':aid}
+
+    def confirm_groups(self,data):
+        vid = data['visit']
+        ids = data.get('ids')
+        if not isinstance(ids,list) or not ids or any(not isinstance(gid,str) for gid in ids) or len(ids)!=len(set(ids)):
+            raise ValueError('请选择要确认的分组')
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.require_visit(db,vid)
+            draft = self.draft(db,vid)
+            if draft['revision'] != data.get('revision'):
+                raise ValueError('分组已更新，请刷新后重新确认')
+            groups = {group['id']:group for group in draft['groups']}
+            if any(gid not in groups or not groups[gid]['name'] or not groups[gid]['photos'] for gid in ids):
+                raise ValueError('请选择有名称和照片的待确认分组')
+            photos = {photo['id']:photo for photo in self.photo_rows(db,vid)}
+            now = timestamp()
+            for gid in ids:
+                group = groups[gid]
+                fields = {**self.draft_era(group,photos),**group['fields'],'name':group['name']}
+                if 'description' not in fields:
+                    anchor = photos.get(group['anchor'],{}).get('analysis',{}).get('text','')
+                    fields['description'] = '\n'.join(line for line in anchor.splitlines()
+                                                       if line.strip() and line.strip()!=group['name'])
+                self.archive_group(db,vid,group,fields,None,now)
+            confirmed = set(ids)
+            self.write_draft(db,vid,draft['revision'],[group for gid,group in groups.items() if gid not in confirmed])
+        return self.detail(vid)
+
+    def archive_group(self,db,vid,group,fields,aid,now):
+        if aid:
+            if not db.execute('SELECT 1 FROM artifacts WHERE id=?',(aid,)).fetchone():
+                raise ValueError('已选文物档案不存在')
+        else:
+            fields = self.clean_fields(fields)
+            aid = uuid4().hex
+            db.execute('INSERT INTO artifacts (id,fields,updated_at) VALUES (?,?,?)',
+                       (aid,json.dumps(fields,ensure_ascii=False),now))
+        db.execute("""INSERT INTO visit_artifacts (visit,artifact,confirmed_at,updated_at) VALUES (?,?,?,?)
+                      ON CONFLICT(visit,artifact) DO UPDATE SET
+                      confirmed_at=excluded.confirmed_at,updated_at=excluded.updated_at""",(vid,aid,now,now))
+        db.executemany('INSERT OR IGNORE INTO links VALUES (?,?)',[(aid,pid) for pid in group['photos']])
+        if group['anchor']:
+            db.execute("UPDATE photos SET role='展签' WHERE id=? AND role=''",(group['anchor'],))
+        return aid
 
     def save_photo(self,data):
         pid = data['id']
@@ -536,9 +623,12 @@ class VisitLibrary:
             if not photo or not set(ids).issubset(available):
                 raise ValueError('照片或文物档案不存在')
             vid = photo['visit']
+            before = {row['artifact'] for row in db.execute('SELECT artifact FROM links WHERE photo=?',(pid,))}
             db.execute('DELETE FROM links WHERE photo=?',(pid,))
             db.executemany('INSERT INTO links VALUES (?,?)',[(aid,pid) for aid in ids])
-            db.executemany('INSERT OR IGNORE INTO visit_artifacts VALUES (?,?)',[(vid,aid) for aid in ids])
+            db.executemany('INSERT OR IGNORE INTO visit_artifacts (visit,artifact) VALUES (?,?)',[(vid,aid) for aid in ids])
+            db.executemany('UPDATE visit_artifacts SET updated_at=? WHERE visit=? AND artifact=?',
+                           [(timestamp(),vid,aid) for aid in before.symmetric_difference(ids)])
             draft = self.draft(db,vid)
             if ids:
                 for group in draft['groups']:
