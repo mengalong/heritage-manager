@@ -46,6 +46,14 @@
 .search-pick-list li{padding:6px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .search-pick-list label{display:flex;align-items:flex-start;gap:6px;margin:0;font-size:14px}
 .search-pick-list small{display:block;color:var(--muted);font-size:12px}
+.search-picker-filters{margin-top:8px}
+.search-picker-filters button{padding:6px 10px}
+.search-picker-filters button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#fff}
+.search-picker-sort{margin-top:8px}
+.search-picker-sort label{margin:0}
+.search-picker-sort select{padding:6px 8px}
+.search-pick-list .search-picker-heading{padding:5px 4px;background:#e9eee7}
+.search-picker-heading h4{margin:0;font-size:13px;color:var(--green)}
 .search-target{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .search-target button{flex:none;padding:4px 8px}
 .search-selection h3{margin:0}
@@ -109,9 +117,21 @@
       <ul id="imageSearchTargets" class="search-pick-list"></ul>
     </section>
     <section aria-labelledby="imageSearchPickerTitle">
-      <h3 id="imageSearchPickerTitle">添加或取消选择文物</h3>
+      <h3 id="imageSearchPickerTitle">候选文物</h3>
       <label for="imageSearchPickerQuery">按名称、ID 或章节查找</label>
       <input id="imageSearchPickerQuery" type="search" placeholder="在当前项目的全部文物中查找">
+      <div id="imageSearchPickerFilters" class="actions search-picker-filters" role="group" aria-label="按图片状态筛选">
+        <button type="button" data-photo-filter="all" aria-pressed="true">全部 <span></span></button>
+        <button type="button" data-photo-filter="no" aria-pressed="false">无图 <span></span></button>
+        <button type="button" data-photo-filter="yes" aria-pressed="false">有图 <span></span></button>
+      </div>
+      <div class="actions search-picker-sort">
+        <label for="imageSearchPickerOrder">有图文物排序</label>
+        <select id="imageSearchPickerOrder">
+          <option value="asc">图片数从少到多</option>
+          <option value="desc">图片数从多到少</option>
+        </select>
+      </div>
       <ul id="imageSearchChoices" class="search-pick-list"></ul>
     </section>
   </div>

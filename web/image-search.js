@@ -19,7 +19,7 @@ function selectableArtworks() {
 
 function artworkSummary(item) {
   const line = txt('span',item.name);
-  const images = item.photos.length ? '已有 ' + item.photos.length + ' 张图' : '缺图';
+  const images = item.photos.length ? '已有 ' + item.photos.length + ' 张图' : '无图';
   line.append(txt('small',[item.id,item.chapter,images].filter(Boolean).join(' · ')));
   return line;
 }
@@ -66,24 +66,46 @@ function renderSearchChoices() {
   const query = $('imageSearchPickerQuery').value.trim().toLowerCase();
   const matches = selectableArtworks().filter(item =>
     [item.name,item.id,item.chapter,item.group].join(' ').toLowerCase().includes(query));
-  list.replaceChildren();
-  for (const item of matches) {
-    const row = txt('li','');
-    const label = document.createElement('label');
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.value = item.id;
-    checkbox.checked = searchSelection.has(item.id);
-    checkbox.onchange = () => {
-      if (checkbox.checked) searchSelection.add(item.id);
-      else searchSelection.delete(item.id);
-      renderSearchTargets();
-    };
-    label.append(checkbox,artworkSummary(item));
-    row.append(label);
-    list.append(row);
+  const withoutPhotos = matches.filter(item => !item.photos.length);
+  const withPhotos = matches.filter(item => item.photos.length);
+  const filters = $('imageSearchPickerFilters');
+  const filter = filters.querySelector('[aria-pressed="true"]').dataset.photoFilter;
+  const counts = {all:matches.length,no:withoutPhotos.length,yes:withPhotos.length};
+  for (const button of filters.querySelectorAll('button')) {
+    button.querySelector('span').textContent = counts[button.dataset.photoFilter];
   }
-  if (!matches.length) list.append(txt('li','未找到符合条件的文物。','foot'));
+  const order = $('imageSearchPickerOrder');
+  order.disabled = filter === 'no';
+  const direction = order.value === 'desc' ? -1 : 1;
+  withPhotos.sort((a,b) => direction * (a.photos.length - b.photos.length));
+
+  list.replaceChildren();
+  for (const [status,title,items] of [['no','无图',withoutPhotos],['yes','有图',withPhotos]]) {
+    if (!items.length || (filter !== 'all' && filter !== status)) continue;
+    if (filter === 'all') {
+      const heading = txt('li','','search-picker-heading');
+      heading.append(txt('h4',title + '（' + items.length + '）'));
+      list.append(heading);
+    }
+    for (const item of items) {
+      const row = txt('li','');
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = item.id;
+      checkbox.checked = searchSelection.has(item.id);
+      checkbox.onchange = () => {
+        if (checkbox.checked) searchSelection.add(item.id);
+        else searchSelection.delete(item.id);
+        renderSearchTargets();
+      };
+      label.append(checkbox,artworkSummary(item));
+      row.append(label);
+      list.append(row);
+    }
+  }
+  if (!list.children.length) list.append(txt('li','未找到符合条件的文物。','foot'));
+  list.scrollTop = 0;
 }
 
 function resetSearchSelection(useDefaults) {
@@ -571,8 +593,19 @@ $('imageSearchEnrich').onclick = enrichCandidates;
 $('imageSearchResetSelection').onclick = () => resetSearchSelection(true);
 $('imageSearchClearSelection').onclick = () => resetSearchSelection(false);
 $('imageSearchPickerQuery').oninput = renderSearchChoices;
+$('imageSearchPickerOrder').onchange = renderSearchChoices;
+for (const button of $('imageSearchPickerFilters').querySelectorAll('button')) {
+  button.onclick = () => {
+    $('imageSearchPickerFilters').querySelector('[aria-pressed="true"]').setAttribute('aria-pressed','false');
+    button.setAttribute('aria-pressed','true');
+    renderSearchChoices();
+  };
+}
 $('imageSearchClose').onclick = () => setSearchView('catalog');
-document.addEventListener('heritage-items-loaded',refreshSearchQueue);
+document.addEventListener('heritage-items-loaded',() => {
+  if (!$('imageSearchPage').hidden && !$('imageSearchSettings').hidden) setSearchSettings(true);
+  refreshSearchQueue();
+});
 $('project').addEventListener('change',refreshSearchQueue);
 if (pid()) refreshSearchQueue();
 $('imageSearchReviewClose').onclick = () => setSearchView('tasks');
