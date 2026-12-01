@@ -824,9 +824,19 @@ class Handler(BaseHTTPRequestHandler):
         if action=='photo':
             image,ext=VISITS.photo_path(query.get('id'))
             thumb=query.get('thumb')=='1'
+            if thumb:
+                return self.reply(VISITS.thumbnail(query.get('id'),image),ctype='image/jpeg')
             if not thumb and ext in ('.jpg','.png','.webp'):
-                return self.reply(image.read_bytes(),ctype=mimetypes.types_map[ext])
+                return self.reply(image.read_bytes(),ctype=mimetypes.guess_type('photo'+ext)[0])
             return self.reply(VISITS.jpeg(image,thumbnail=thumb),ctype='image/jpeg')
+        if action=='catalog':
+            return self.reply(VISITS.catalog(query))
+        if action=='artifact':
+            return self.reply(VISITS.artifact_detail(query.get('id')))
+        if action=='targets':
+            with LOCK:
+                p,rs=setup(query.get('project'))
+                return self.reply([{'id':r['artifact_id'],'name':r['name']} for r in rs])
         return self.reply({'error':'未知文博足迹接口'},404)
 
     def visit_post(self,action,data):
@@ -838,6 +848,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(VISITS.start_import(data))
         if action=='resume':
             return self.reply(VISITS.resume(data['job']))
+        if action=='to-project':
+            images=VISITS.project_images(data)
+            with LOCK:
+                if busy():
+                    raise ValueError('构建运行中，请完成后再修改图片')
+                p,rs=setup(data['project'])
+                with project_lock(p['root']):
+                    record=item(E.load(E.MAN),data['target'])
+                    return self.reply(import_image_rows(record,E.folder(record),images))
+        operations={
+            'analyse':VISITS.analyse,'save-groups':VISITS.save_groups,'confirm':VISITS.confirm,
+            'save-artifact':VISITS.save_artifact,'save-photo':VISITS.save_photo,
+            'set-links':VISITS.set_links,'set-pinned':VISITS.set_pinned,
+        }
+        if action in operations:
+            return self.reply(operations[action](data))
         return self.reply({'error':'未知文博足迹接口'},404)
 
 def main():
