@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>文博足迹 · Heritage Manager</title>
+  <link rel="stylesheet" href="/static/visits.css">
+</head>
+<body>
+  <header class="site-header">
+    <strong>Heritage Manager</strong>
+    <nav aria-label="主要功能"><a href="/">图鉴工坊</a><a href="/visits" aria-current="page">文博足迹</a></nav>
+  </header>
+  <main>
+    <nav class="actions top-nav" aria-label="文博足迹">
+      <button id="showVisits" aria-pressed="true">参观记录</button>
+      <button id="newVisit" class="primary">新建参观</button>
+    </nav>
+    <p id="pageError" role="alert" class="error"></p>
+    <section id="visitHome" aria-labelledby="visitTitle">
+      <h1 id="visitTitle">参观记录</h1>
+      <div id="visitList" class="visit-list"></div>
+    </section>
+    <section id="visitDetail" aria-labelledby="detailTitle" hidden>
+      <div class="heading">
+        <div><h1 id="detailTitle"></h1><p id="detailMeta" class="muted"></p></div>
+        <div class="actions"><button id="editVisit">编辑参观</button><button id="pickFolder" class="primary">导入照片</button></div>
+      </div>
+      <p id="visitNotes" class="notes"></p>
+      <div id="importJobs" aria-label="导入记录"></div>
+      <div id="visitContent"></div>
+    </section>
+  </main>
+  <dialog id="visitEditor" aria-labelledby="visitEditorTitle">
+    <form id="visitForm">
+      <h2 id="visitEditorTitle">新建参观</h2>
+      <label>场馆<input name="venue" maxlength="120" required></label>
+      <label>参观日期<input name="date" type="date" required></label>
+      <label>展览<input name="exhibition" maxlength="160"></label>
+      <label>参观备注<textarea name="notes" maxlength="12000"></textarea></label>
+      <p class="error" role="alert" id="visitFormError"></p>
+      <div class="actions"><button type="button" data-close="visitEditor">取消</button><button type="submit" class="primary">保存参观</button></div>
+    </form>
+  </dialog>
+  <dialog id="importDialog" class="wide" aria-labelledby="importTitle">
+    <h2 id="importTitle">预览待导入照片</h2>
+    <p id="importSource" class="muted"></p>
+    <div class="actions"><button id="selectAllSource">全选</button><button id="clearSource">清空选择</button><span id="selectionCount" role="status"></span></div>
+    <ol id="sourceFiles" class="source-files"></ol>
+    <label class="checkbox"><input type="checkbox" id="trashSources"> 导入成功后将原图移入废纸篓</label>
+    <p class="error" role="alert" id="importError"></p>
+    <div class="actions"><button type="button" data-close="importDialog">取消</button><button id="startImport" class="primary">复制到资料库</button></div>
+  </dialog>
+  <script>window.heritageToken='__TOKEN__';</script>
+  <script src="/static/visits.js"></script>
+</body>
+</html>

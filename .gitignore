@@ -27,6 +27,7 @@ config.local.toml
 # 项目数据及个人研究资料
 /projects/
 /workspace/
+/文博足迹/
 
 # 图片、缓存及输出成果
 manual_images/

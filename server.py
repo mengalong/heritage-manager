@@ -8,11 +8,13 @@ from PIL import Image, ImageOps
 from docx import Document
 from core import engine as E
 from core import image_search
-from core.projects import APP, config, project, projects, create, project_lock
+from core.museum_visits import VisitLibrary
+from core.projects import APP, config, project, projects, create, project_lock, workspace
 from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS, PACKAGE_REQUIRED_FIELDS
 
 LOCK=threading.RLock(); TOKEN=secrets.token_urlsafe(32); JOBS={}
 SEARCH_JOBS={}
+VISITS=VisitLibrary(workspace().parent/'文博足迹')
 LIMIT=300*1024*1024
 PACKAGE_LIMIT=200*1024*1024
 PACKAGE_UNPACKED_LIMIT=1024*1024*1024
@@ -598,6 +600,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.guard();u=urlsplit(self.path);q=parse_qs(u.query);pid=q.get('project',[None])[0]
             if u.path=='/':return self.reply((APP/'web/index.html').read_text(encoding='utf-8').replace('__TOKEN__',TOKEN),ctype='text/html; charset=utf-8')
+            if u.path=='/visits':
+                return self.reply((APP/'web/visits.html').read_text(encoding='utf-8').replace('__TOKEN__',TOKEN),ctype='text/html; charset=utf-8')
+            if u.path in ('/static/visits.js','/static/visits.css'):
+                path=APP/'web'/u.path.rsplit('/',1)[1]
+                kind='text/css' if path.suffix=='.css' else 'text/javascript'
+                return self.reply(path.read_bytes(),ctype=kind+'; charset=utf-8')
+            if u.path.startswith('/api/visits/'):
+                return self.visit_get(u.path.removeprefix('/api/visits/'),{key:values[0] for key,values in q.items()})
             if u.path=='/static/image-search.js':
                 return self.reply((APP/'web/image-search.js').read_bytes(),ctype='text/javascript; charset=utf-8')
             if u.path=='/api/projects':return self.reply([{'id':x['id'],'name':x['name']} for x in projects()])
@@ -660,6 +670,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=LIMIT:raise ValueError('请求为空或超过300MB')
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':raise ValueError('仅接受JSON请求')
             data=json.loads(self.rfile.read(n));action=urlsplit(self.path).path
+            if action.startswith('/api/visits/'):
+                return self.visit_post(action.removeprefix('/api/visits/'),data)
             if action=='/api/search-replacement-preview':
                 raw,_=replacement_bytes(data.get('data'))
                 return self.reply({'preview':'data:image/jpeg;base64,'+base64.b64encode(preview_jpeg(raw,(1600,1600))).decode('ascii')})
@@ -798,6 +810,35 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({'error':'未知接口'},404)
         except PermissionError as e:self.reply({'error':str(e)},403)
         except Exception as e:self.reply({'error':str(e)},400)
+
+    def visit_get(self,action,query):
+        if action=='list':
+            return self.reply(VISITS.visits())
+        if action=='detail':
+            return self.reply(VISITS.detail(query.get('id')))
+        if action=='imports':
+            return self.reply(VISITS.imports(query.get('id')))
+        if action=='source-photo':
+            image=VISITS.source_path(query.get('token'),int(query['index']))
+            return self.reply(VISITS.jpeg(image,thumbnail=True),ctype='image/jpeg')
+        if action=='photo':
+            image,ext=VISITS.photo_path(query.get('id'))
+            thumb=query.get('thumb')=='1'
+            if not thumb and ext in ('.jpg','.png','.webp'):
+                return self.reply(image.read_bytes(),ctype=mimetypes.types_map[ext])
+            return self.reply(VISITS.jpeg(image,thumbnail=thumb),ctype='image/jpeg')
+        return self.reply({'error':'未知文博足迹接口'},404)
+
+    def visit_post(self,action,data):
+        if action=='save-visit':
+            return self.reply(VISITS.save_visit(data))
+        if action=='choose':
+            return self.reply(VISITS.choose())
+        if action=='import':
+            return self.reply(VISITS.start_import(data))
+        if action=='resume':
+            return self.reply(VISITS.resume(data['job']))
+        return self.reply({'error':'未知文博足迹接口'},404)
 
 def main():
     a=argparse.ArgumentParser(description='Heritage Manager 1.8 本地Web服务');a.add_argument('--port',type=int,default=config()['server']['port']);a.add_argument('--no-browser',action='store_true');args=a.parse_args()
