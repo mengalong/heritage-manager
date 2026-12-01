@@ -114,9 +114,36 @@ dialog.viewer-dialog{width:min(96vw,1160px)}
 #photoDetails{min-width:0}
 #photoDetails .notes{margin:3px 0 7px}
 #viewerArchiveEditor{min-width:0}
-#viewerArchiveEditor form{display:flex;flex-direction:column;max-height:calc(90dvh - 96px)}
-#viewerArchiveEditor #archiveEditFields{overflow:auto;overscroll-behavior:contain;min-height:0;padding:0 4px 4px}
-#viewerArchiveEditor form>.actions{justify-content:flex-end;border-top:1px solid var(--line);padding-top:8px}
+#artifactEditor{width:min(96vw,1120px);max-height:92dvh;overflow:hidden}
+#artifactEditor:has([data-expanded-description]){width:min(96vw,1360px)}
+#artifactForm{display:flex;flex-direction:column;min-height:0}
+#artifactEditor #artifactForm{max-height:calc(92dvh - 36px)}
+#archiveEditFields{overflow:auto;overscroll-behavior:contain;min-height:0;padding:0 5px 8px}
+#artifactForm>.actions{justify-content:flex-end;border-top:1px solid var(--line);padding-top:10px;margin-top:3px}
+.archive-edit-columns{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:start;gap:18px}
+.archive-name{max-width:38rem;margin-bottom:12px}
+.archive-name label{grid-column:1/-1}
+.archive-description,.archive-attributes{min-width:0}
+.archive-description>.heading{margin-bottom:8px}
+.archive-description textarea{display:block;min-height:clamp(16rem,49dvh,33rem);line-height:1.65;padding:10px 12px}
+.archive-field-section{border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:10px}
+.archive-field-section:last-child{border:0;margin-bottom:0}
+.archive-field-section summary{font-weight:600}
+.archive-field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px}
+.archive-field-grid label{margin:0;align-content:start}
+.archive-field-section .archive-field-grid{margin-top:8px}
+.archive-field-grid :is(input,select){padding:5px 8px}
+.archive-field-grid label.full-row,.archive-field-grid .period-field{grid-column:1/-1}
+.archive-field-grid .period-field{margin:0}
+.archive-field-grid :is([data-archive-field="start"],[data-archive-field="end"]){max-width:11ch}
+.archive-field-grid textarea{min-height:7rem}
+[data-expanded-description] .archive-edit-columns{grid-template-columns:minmax(0,1fr)}
+[data-expanded-description] .archive-attributes{display:none}
+#artifactEditor [data-expanded-description] .archive-description textarea{min-height:clamp(17rem,61dvh,54rem)}
+#viewerArchiveEditor form{max-height:calc(90dvh - 96px)}
+#viewerArchiveEditor .archive-edit-columns{grid-template-columns:minmax(0,1fr)}
+#viewerArchiveEditor .archive-description textarea{min-height:clamp(12rem,31dvh,23rem)}
+#viewerArchiveEditor [data-expanded-description] .archive-description textarea{min-height:clamp(12rem,53dvh,38rem)}
 .viewer-dialog.editing-archive .photo-thumbs{display:flex;overflow:auto}
 .viewer-dialog.editing-archive .photo-thumbs button{flex:0 0 78px}
 @media(min-width:721px){
@@ -128,6 +155,9 @@ dialog.viewer-dialog{width:min(96vw,1160px)}
   .visit-directory{position:static;max-height:none;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto}
   .visit-jumps{grid-column:1/-1;max-height:10rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
   .viewer-dialog.editing-archive .photo-stage{height:clamp(125px,27dvh,245px)}
+  .archive-edit-columns{grid-template-columns:minmax(0,1fr);gap:12px}
   #viewerArchiveEditor form{max-height:40dvh}
+  #viewerArchiveEditor .archive-description textarea,
+  #viewerArchiveEditor [data-expanded-description] .archive-description textarea{min-height:clamp(7rem,calc(40dvh - 9rem),15rem)}
 }
 @media(max-width:560px){.source-row{grid-template-columns:55px minmax(0,1fr)}.source-row img{width:55px;height:47px}.source-row>.actions{grid-column:2}.period-field{grid-column:1/-1}}

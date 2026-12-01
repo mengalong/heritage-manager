@@ -838,9 +838,10 @@
     const fields=$('archiveEditFields');
     const periodChoices=document.createElement('select');
     periodChoices.setAttribute('aria-label','选择历史时期');
-    fields.replaceChildren(...catalogData.fields.map(([key,label])=>{
+    const editorFields=new Map(catalogData.fields.map(([key,label])=>{
       const multiline=['description','notes','context','provenance'].includes(key);
       const field=elem('label',label,multiline?'full-row':'');
+      field.dataset.archiveField=key;
       const input=document.createElement(multiline?'textarea':'input');
       input.name=key;
       input.value=artifact[key] || '';
@@ -854,7 +855,7 @@
           if (periodChoices.value) input.value=periodChoices.value;
           periodChoices.selectedIndex=0;
         };
-        return row;
+        return [key,row];
       }
       if(['scheme','phase'].includes(key)){
         const list=document.createElement('datalist');
@@ -864,8 +865,47 @@
         input.setAttribute('list',list.id);
         field.append(input,list);
       } else field.append(input);
-      return field;
+      return [key,field];
     }));
+    fields.removeAttribute('data-expanded-description');
+    const fieldGrid=keys=>{
+      const grid=elem('div','','archive-field-grid');
+      grid.append(...keys.map(key=>editorFields.get(key)).filter(Boolean));
+      for (const key of keys) editorFields.delete(key);
+      return grid;
+    };
+    const attributes=elem('div','','archive-attributes');
+    const primary=elem('div','','archive-edit-columns');
+    const description=elem('section','','archive-description');
+    const longText=editorFields.get('description').querySelector('textarea');
+    longText.setAttribute('aria-label','文物说明');
+    const expand=button('展开编辑',()=>{
+      const expanded=fields.toggleAttribute('data-expanded-description');
+      expand.textContent=expanded ? '返回完整表单' : '展开编辑';
+      expand.setAttribute('aria-pressed',String(expanded));
+      fields.scrollTop=0;
+      longText.focus({preventScroll:true});
+    });
+    expand.setAttribute('aria-pressed','false');
+    const descriptionHeader=elem('div','','heading');
+    descriptionHeader.append(elem('h3','文物说明'),expand);
+    description.append(descriptionHeader,longText);
+    editorFields.delete('description');
+    const name=fieldGrid(['name']);
+    name.classList.add('archive-name');
+    for (const [title,keys] of [
+      ['基本属性',['type','kind','material','dimensions','collection','catalog']],
+      ['年代',['era_raw','scheme','period','phase','start','end']],
+    ]) {
+      const section=elem('section','','archive-field-section');
+      section.append(elem('h3',title),fieldGrid(keys));
+      attributes.append(section);
+    }
+    const more=elem('details','','archive-field-section');
+    more.append(elem('summary','更多属性与备注'),fieldGrid([...editorFields.keys()]));
+    attributes.append(more);
+    primary.append(description,attributes);
+    fields.replaceChildren(name,primary);
     const schemeField=fields.querySelector('[name=scheme]');
     const fillPeriods=()=>{
       const scheme=schemeField.value.trim();
