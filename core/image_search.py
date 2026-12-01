@@ -53,11 +53,16 @@ DETAIL_LABELS = {
 }
 
 
-def candidate_title(title,artifact_name,index):
+def candidate_title(title,artifact_name):
+    title=title.strip()
+    legacy_prefix,separator,number=title.rpartition(' · 候选图 ')
+    if separator and number.isdecimal() and legacy_prefix in (artifact_name,'文物'):
+        title=''
     if HAN.search(title):
         return title
-    prefix=artifact_name if HAN.search(artifact_name) else '文物'
-    return f'{prefix} · 候选图 {index}'
+    if not title or HAN.search(artifact_name):
+        return artifact_name or '图片'
+    return title
 
 
 class TextParser(HTMLParser):
@@ -475,7 +480,7 @@ def discover(record, limit, client, validate, keyword=''):
             hashes.add(digest)
             meta = {**candidate.meta,'图片来源':candidate.source_url,'获取方式':'批量搜图审核'}
             original_title=meta.get('图片名称') or ''
-            meta['图片名称']=candidate_title(original_title,record['name'],len(pictures)+1)
+            meta['图片名称']=candidate_title(original_title,record['name'])
             pictures.append({
                 'id':digest,'ext':ext,'raw':raw,'source':candidate.source_url,
                 'provider':candidate.provider,'evidence':candidate.evidence,'meta':meta,

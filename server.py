@@ -392,6 +392,7 @@ def image_search_queue(project,records):
             rows.append({
                 'id':aid,'name':record['name'],'state':current,
                 'count':len(draft['candidates']) if draft else 0,
+                'pending':bool(draft and draft['state']=='review'),
                 'warnings':draft['warnings'] if draft else [],
             })
     done=sum(status not in ('queued','searching') for status in recent.values())
@@ -400,11 +401,11 @@ def image_search_queue(project,records):
 
 def search_candidates(draft,record):
     result={}
-    for index,candidate in enumerate(draft['candidates'],1):
+    for candidate in draft['candidates']:
         source_meta=candidate['meta']
         title=source_meta.get('图片名称') or ''
-        meta={**source_meta,'图片名称':image_search.candidate_title(title,record['name'],index)}
         original=candidate.get('original_title',title)
+        meta={**source_meta,'图片名称':image_search.candidate_title(title or original,record['name'])}
         result[candidate['id']]={**candidate,'original_title':original,'meta':meta}
     return result
 

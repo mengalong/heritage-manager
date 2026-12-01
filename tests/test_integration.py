@@ -63,6 +63,9 @@ class FixtureSearchSources:
         return pic(url.rsplit('/',1)[-1])
 
 def verify_search_providers():
+    assert image_search.candidate_title('测试文物 · 候选图 2','测试文物')=='测试文物'
+    assert image_search.candidate_title('原始中文图名','测试文物')=='原始中文图名'
+    assert image_search.candidate_title('Original photo','Artifact')=='Original photo'
     client=PublicSources()
     try:
         client.fetch=lambda url,*args: (
@@ -289,12 +292,12 @@ def main():
             final_progress=get('search-queue').json()
             assert final_progress['done']==final_progress['total']==3 and not final_progress['running']
             assert queue['AM0001']['state']=='review' and [photo['name'] for photo in first()['photos']]==prior_names
-            assert queue['AM0002']['state']=='review' and queue['AM0002']['count']==3
+            assert queue['AM0002']['state']=='review' and queue['AM0002']['count']==3 and queue['AM0002']['pending']
             assert queue['AM0003']['state']=='missing' and not items()[1]['photos']
             assert not get('search-queue',project='ancient_china').json()['rows']
             draft=get('search-draft',id='AM0002').json()
             one,two,three=draft['candidates']
-            assert one['meta']['图片名称']=='测试文物2 · 候选图 1' and one['original_title']=='cyan'
+            assert one['meta']['图片名称']=='测试文物2' and one['original_title']=='cyan'
             assert three['thumbnail'].startswith('data:image/jpeg;base64,')
             assert get('search-photo',id='AM0002',revision=draft['revision'],file=two['id']).headers['Content-Type']=='image/jpeg'
             metadata=post('search-source-details',id='AM0002',revision=draft['revision'],candidate=three['id'],url=three['source'])
@@ -329,7 +332,7 @@ def main():
             ])
             assert saved['new_images']==3 and wait_search()['AM0002']['state']=='imported'
             approved=items()[1]['photos']
-            assert [photo['meta']['图片名称'] for photo in approved]==['经人工审核的第三张','测试文物2 · 候选图 1','手动替换图']
+            assert [photo['meta']['图片名称'] for photo in approved]==['经人工审核的第三张','测试文物2','手动替换图']
             assert all(approved[0]['meta'][field]==value for field,value in corrected.items())
             assert approved[0]['meta']['许可']=='CC BY 4.0'
             assert approved[0]['meta']['文物详情页']==three['source'] and approved[0]['meta']['原始图片标题']=='orange'

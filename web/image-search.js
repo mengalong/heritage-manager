@@ -5,6 +5,7 @@ const searchLabels = {
 };
 let searchQueue = null, searchTimer, searchRequest = 0, searchStarting = false;
 let searchReview = null, searchReviewBusy = false;
+let searchReviewRequest = 0;
 let searchQueueProject = null, searchSelectionScope = '';
 const searchSelection = new Set();
 
@@ -119,23 +120,24 @@ function showSearchProgress() {
 
 function drawSearchQueue() {
   showSearchProgress();
-  if (!$('imageSearchDialog').open) return;
+  const pending = searchQueue?.rows.filter(row => row.pending).length || 0;
+  const inbox = $('projectSearchTasks');
+  inbox.hidden = pending === 0;
+  inbox.textContent = '搜图任务 · ' + pending + ' 件待审核';
+  if ($('imageSearchPage').hidden) return;
   updateSearchStart();
   const list = $('imageSearchQueue');
   list.replaceChildren();
   if (!searchQueue) return;
-  const {running,rows,error,batch_ids} = searchQueue;
+  const {running,rows,error} = searchQueue;
   if (error) $('imageSearchError').textContent = error;
-  if (!rows.length) list.append(txt('p','还没有搜图结果。','foot'));
-  const batchIds = new Set(batch_ids || []);
+  if (!rows.length) {
+    list.append(txt('p','当前项目还没有搜图任务。','empty'));
+    return;
+  }
+  const groups = {'待审核':[], '进行中':[], '已结束':[]};
   const selectableIds = new Set(selectableArtworks().map(item => item.id));
-  if (batchIds.size) list.append(txt('strong',searchQueue.kind==='enrich'?'本批候选补齐进度':'本批搜图名单和进度'));
-  let olderHeading = false;
   for (const row of rows) {
-    if (!batchIds.has(row.id) && !olderHeading) {
-      olderHeading = true;
-      list.append(txt('strong','先前搜图结果'));
-    }
     const card = txt('div','','search-row');
     card.dataset.artifactId = row.id;
     card.append(txt('strong',row.id + ' · ' + row.name));
@@ -163,7 +165,15 @@ function drawSearchQueue() {
       };
       card.append(retry);
     }
-    list.append(card);
+    const group = row.state === 'review' ? '待审核'
+      : ['queued','searching'].includes(row.state) ? '进行中' : '已结束';
+    groups[group].push(card);
+  }
+  for (const [name,cards] of Object.entries(groups)) {
+    if (!cards.length) continue;
+    const section = txt('section','','search-task-group');
+    section.append(txt('h3',name + '（' + cards.length + '）'),...cards);
+    list.append(section);
   }
 }
 
@@ -172,6 +182,8 @@ async function refreshSearchQueue() {
   const version = ++searchRequest;
   const project = pid();
   if (searchQueueProject !== project) {
+    if (!$('imageSearchReviewPage').hidden) setSearchView('tasks');
+    setSearchSettings(false);
     searchQueueProject = project;
     searchQueue = null;
     drawSearchQueue();
@@ -225,17 +237,19 @@ async function enrichCandidates() {
 }
 
 async function openSearchReview(row) {
+  const request = ++searchReviewRequest;
+  const project = pid();
   try {
     const draft = await api(query('search-draft',{id:row.id}));
-    if (!$('imageSearchDialog').open || $('imageSearchReview').open) return;
+    if (request !== searchReviewRequest || project !== pid() || $('imageSearchPage').hidden) return;
     const original = draft.candidates.map(candidate => ({...candidate,changes:{}}));
     searchReview = {row,revision:draft.revision,original,selected:[...original]};
     $('imageSearchReviewTitle').textContent = '审核 · ' + row.name;
     $('imageSearchReviewError').textContent = '';
     renderSearchReview();
-    $('imageSearchReview').showModal();
+    setSearchView('review');
   } catch (error) {
-    $('imageSearchError').textContent = error.message;
+    if (request === searchReviewRequest) $('imageSearchError').textContent = error.message;
   }
 }
 
@@ -335,7 +349,7 @@ function candidateVisual(candidate,picture,index,row,revision) {
       const data = await b64(image);
       const {preview:thumbnail} = await post('search-replacement-preview',{data});
       candidate.replacement = {
-        data,thumbnail,name:image.name,meta:{'图片名称':row.name + ' · 补充图 ' + (index+1)},changes:{},
+        data,thumbnail,name:image.name,meta:{'图片名称':inferredName(image.name,row.name)},changes:{},
       };
     });
   };
@@ -415,7 +429,9 @@ function moveSearchCandidate(index,offset) {
 function updateSearchReviewControls() {
   $('imageSearchCandidates').inert = searchReviewBusy;
   $('imageSearchAccept').disabled = searchReviewBusy || !searchReview?.selected.length;
-  for (const id of ['imageSearchReviewClose','imageSearchRestore','imageSearchSkip']) $(id).disabled = searchReviewBusy;
+  for (const id of ['imageSearchReviewClose','imageSearchRestore','imageSearchSkip','project','showSearchTasks','newProject']) {
+    $(id).disabled = searchReviewBusy;
+  }
 }
 
 async function saveSearchReview(action) {
@@ -433,7 +449,7 @@ async function saveSearchReview(action) {
           detail_url:picture.detailUrl,...(candidate.replacement?{replacement:picture.data}:{})};
       }) : [],
     });
-    $('imageSearchReview').close();
+    setSearchView('tasks');
     await load();
     await refreshSearchQueue();
     toast(action === 'skip' ? '已跳过这件文物的候选图。'
@@ -446,8 +462,25 @@ async function saveSearchReview(action) {
   }
 }
 
-$('batchSearch').onclick = () => {
-  if (!pid()) return;
+function setSearchView(view) {
+  searchReviewRequest++;
+  $('artifactHome').hidden = view !== 'catalog';
+  $('imageSearchPage').hidden = view !== 'tasks';
+  $('imageSearchReviewPage').hidden = view !== 'review';
+  if (view !== 'review') {
+    searchReview = null;
+    $('imageSearchCandidates').replaceChildren();
+  }
+  if (view === 'tasks') drawSearchQueue();
+  if (view === 'catalog') $('batchSearch').focus({preventScroll:true});
+  else $(view === 'review' ? 'imageSearchReviewTitle' : 'imageSearchTitle').focus({preventScroll:true});
+  window.scrollTo(0,0);
+}
+
+function setSearchSettings(open) {
+  $('imageSearchSettings').hidden = !open;
+  $('imageSearchConfigure').setAttribute('aria-expanded',String(open));
+  if (!open) return;
   const scope = JSON.stringify([pid(),$('sourceDoc').value,$('search').value,$('group').value,$('filter').value]);
   if (scope !== searchSelectionScope) {
     searchSelectionScope = scope;
@@ -457,26 +490,29 @@ $('batchSearch').onclick = () => {
     renderSearchTargets();
     renderSearchChoices();
   }
+}
+
+function openSearchTasks(configure=false) {
+  if (!pid() || searchReviewBusy) return;
   $('imageSearchError').textContent = '';
-  $('imageSearchDialog').showModal();
-  drawSearchQueue();
+  setSearchView('tasks');
   refreshSearchQueue();
-};
+  setSearchSettings(configure);
+}
+
+$('batchSearch').onclick = () => openSearchTasks(true);
+$('showSearchTasks').onclick = $('projectSearchTasks').onclick = () => openSearchTasks();
+$('imageSearchConfigure').onclick = () => setSearchSettings($('imageSearchSettings').hidden);
 $('imageSearchStart').onclick = () => startSearch([...searchSelection]);
 $('imageSearchEnrich').onclick = enrichCandidates;
 $('imageSearchResetSelection').onclick = () => resetSearchSelection(true);
 $('imageSearchClearSelection').onclick = () => resetSearchSelection(false);
 $('imageSearchPickerQuery').oninput = renderSearchChoices;
-$('imageSearchClose').onclick = () => $('imageSearchDialog').close();
+$('imageSearchClose').onclick = () => setSearchView('catalog');
 document.addEventListener('heritage-items-loaded',refreshSearchQueue);
 $('project').addEventListener('change',refreshSearchQueue);
 if (pid()) refreshSearchQueue();
-$('imageSearchReviewClose').onclick = () => $('imageSearchReview').close();
-$('imageSearchReview').addEventListener('cancel',event => {if (searchReviewBusy) event.preventDefault()});
-$('imageSearchReview').addEventListener('close',() => {
-  searchReview = null;
-  $('imageSearchCandidates').replaceChildren();
-});
+$('imageSearchReviewClose').onclick = () => setSearchView('tasks');
 $('imageSearchRestore').onclick = () => {
   searchReview.selected = [...searchReview.original];
   renderSearchReview();
