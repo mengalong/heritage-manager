@@ -289,9 +289,11 @@ server.main()
             imported(doubao_visit)
             initial=get('detail',id=doubao_visit)
             assert initial['analysis'] is None
+            assert initial['doubao_photo_states']=={}
             photo1,photo2,photo3=[photo['id'] for photo in initial['photos']]
             post('create-doubao-job',ok=False,visit=doubao_visit,photos=[photo1,first])
             job=post('create-doubao-job',visit=doubao_visit,photos=[photo2,photo1])
+            assert get('detail',id=doubao_visit)['doubao_photo_states']=={photo1:'waiting',photo2:'waiting'}
             directory=Path(job['directory'])
             assert not list(directory.iterdir())
             originals=(app/'文博足迹'/'原图').resolve()
@@ -329,11 +331,13 @@ server.main()
                     'conflicts':'商中期见馆藏说明，商晚期见展览图录。'}
             reply(job,[sample],[],override='另一个任务')
             assert '任务编号' in completed(job,'invalid')['error']
+            assert get('detail',id=doubao_visit)['doubao_photo_states']=={photo1:'invalid',photo2:'invalid'}
             assert not get('detail',id=doubao_visit)['draft']['groups']
             reply(job,[sample],[])
             complete=completed(job,'done')
             assert complete['applied']==1 and complete['candidates']==0
             autoloaded=get('detail',id=doubao_visit)
+            assert autoloaded['doubao_photo_states']=={photo1:'done',photo2:'done'}
             loaded_group=autoloaded['draft']['groups'][0]
             assert loaded_group['photos']==[photo1,photo2] and loaded_group['anchor']==photo1
             assert '商中期' in loaded_group['fields']['notes'] and source_url in loaded_group['fields']['notes']
@@ -346,6 +350,8 @@ server.main()
             post('confirm-groups',visit=doubao_visit,revision=autoloaded['draft']['revision'],ids=[loaded_group['id']])
 
             archived_task=post('create-doubao-job',visit=doubao_visit,photos=[photo1,photo2,photo3])
+            assert get('detail',id=doubao_visit)['doubao_photo_states']=={
+                photo1:'waiting',photo2:'waiting',photo3:'waiting'}
             legacy_folder=Path(archived_task['directory'])
             with sqlite3.connect(app/'文博足迹'/'档案.sqlite3') as db:
                 request=json.loads(db.execute('SELECT request FROM doubao_jobs WHERE id=?',(archived_task['id'],)).fetchone()[0])
@@ -367,6 +373,8 @@ server.main()
             candidate=completed(archived_task,'done')
             assert candidate['candidates']==1 and candidate['unassigned']==1 and candidate['applied']==0
             assert '已归档' in candidate['result']['groups'][0]['candidate_reason']
+            assert get('detail',id=doubao_visit)['doubao_photo_states']=={
+                photo1:'done',photo2:'done',photo3:'unassigned'}
             assert get('detail',id=doubao_visit)['artifacts'][0]['name']=='三羊铜罍'
             for _ in range(20):
                 if not list(legacy_folder.glob('P*.jpg')):

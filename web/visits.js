@@ -95,6 +95,7 @@
     showAnalysisStatus();
     renderDoubaoJobs();
     renderDetail();
+    if($('doubaoDialog').open && !$('doubaoSelection').hidden)renderDoubaoSelection();
   }
 
   function inheritedPhotoName(photo,context) {
@@ -634,6 +635,8 @@
   const reviewedSelection = new Map();
   let doubaoOpen = null, doubaoCreating = false, doubaoAdoption = null;
   const doubaoSelection = new Set();
+  const doubaoPhotoLabels={todo:'待整理',done:'已整理',waiting:'等待结果',invalid:'结果待修正',unassigned:'未归组'};
+  const doubaoPhotoState=photo=>current.doubao_photo_states?.[photo.id] || 'todo';
 
   function doubaoStatus(job) {
     if(job.state==='done') {
@@ -663,17 +666,25 @@
     list.append(panel);
   }
 
+  function filteredDoubaoPhotos() {
+    const filter=$('doubaoPhotoFilter').value;
+    return current.photos.filter(photo=>filter==='all' || doubaoPhotoState(photo)===filter);
+  }
+
   function syncDoubaoSelection() {
+    const pending=current.photos.filter(photo=>doubaoPhotoState(photo)==='todo').length;
     $('doubaoSelectionCount').textContent=doubaoCreating ? '正在准备 '+doubaoSelection.size+' 张照片…'
-      : '已选择 '+doubaoSelection.size+' / '+current.photos.length+' 张';
+      : '已选择 '+doubaoSelection.size+' / '+current.photos.length+' 张 · 待整理 '+pending+' 张';
     $('createDoubaoJob').disabled=doubaoCreating || !doubaoSelection.size;
-    $('selectAllDoubao').disabled=doubaoCreating;
+    $('selectPendingDoubao').disabled=doubaoCreating || !pending;
+    $('selectAllDoubao').disabled=doubaoCreating || !filteredDoubaoPhotos().length;
     $('clearDoubao').disabled=doubaoCreating;
+    $('doubaoPhotoFilter').disabled=doubaoCreating;
     $('doubaoPhotos').inert=doubaoCreating;
   }
 
   function renderDoubaoSelection() {
-    const rows=current.photos.map(photo=>{
+    const rows=filteredDoubaoPhotos().map(photo=>{
       const row=elem('li','','source-row');
       const image=document.createElement('img');
       image.alt='';
@@ -689,11 +700,16 @@
         syncDoubaoSelection();
       };
       const caption=elem('span',photo.original);
+      const state=doubaoPhotoState(photo);
+      const badge=elem('span',doubaoPhotoLabels[state],'status-chip doubao-photo-state');
+      badge.dataset.state=state;
+      caption.append(badge);
       caption.append(elem('small',[photo.captured?.replace('T',' '),photo.artifacts.length?'已归档':''].filter(Boolean).join(' · ')));
       label.append(selected,caption);
       row.append(image,label);
       return row;
     });
+    if(!rows.length)rows.push(elem('li','当前状态下没有照片。','empty'));
     $('doubaoPhotos').replaceChildren(...rows);
     syncDoubaoSelection();
   }
@@ -702,15 +718,24 @@
     if(!current?.photos.length)return;
     doubaoOpen=null;
     doubaoSelection.clear();
+    $('doubaoPhotoFilter').value=current.photos.some(photo=>doubaoPhotoState(photo)==='todo')?'todo':'all';
     $('doubaoError').textContent='';
     $('doubaoSelection').hidden=false;
     $('doubaoTask').hidden=true;
     $('doubaoAdoption').hidden=true;
     renderDoubaoSelection();
     $('doubaoDialog').showModal();
+    refreshJobs();
+  };
+  $('doubaoPhotoFilter').onchange=renderDoubaoSelection;
+  $('selectPendingDoubao').onclick=()=>{
+    doubaoSelection.clear();
+    $('doubaoPhotoFilter').value='todo';
+    filteredDoubaoPhotos().forEach(photo=>doubaoSelection.add(photo.id));
+    renderDoubaoSelection();
   };
   $('selectAllDoubao').onclick=()=>{
-    current.photos.forEach(photo=>doubaoSelection.add(photo.id));
+    filteredDoubaoPhotos().forEach(photo=>doubaoSelection.add(photo.id));
     renderDoubaoSelection();
   };
   $('clearDoubao').onclick=()=>{doubaoSelection.clear();renderDoubaoSelection();};
@@ -1903,7 +1928,12 @@
         else {
           current.analysis=data.analysis;
           showAnalysisStatus();
-          if(doubaoChanged){current.doubao_jobs=data.doubao_jobs;renderDoubaoJobs();}
+          if(doubaoChanged){
+            current.doubao_jobs=data.doubao_jobs;
+            current.doubao_photo_states=data.doubao_photo_states;
+            renderDoubaoJobs();
+            if($('doubaoDialog').open && !$('doubaoSelection').hidden)renderDoubaoSelection();
+          }
         }
       }
       if(doubaoChanged && doubaoOpen && $('doubaoDialog').open){

@@ -308,10 +308,10 @@ class VisitLibrary:
             analysis = dict(job) if job else None
             if analysis and analysis['state'] == 'running' and vid not in self.analysing:
                 analysis['state'] = 'interrupted'
-            doubao_jobs = [self.doubao_summary(row) for row in db.execute(
-                'SELECT * FROM doubao_jobs WHERE visit=? ORDER BY rowid DESC',(vid,))]
+            doubao_jobs, doubao_photo_states = self.doubao_visit_status(db,vid)
         return {'visit':visit,'photos':photos,'artifacts':order_artifacts(artifacts),'draft':draft,
-                'analysis':analysis,'suggested_eras':suggested_eras,'research':research,'doubao_jobs':doubao_jobs}
+                'analysis':analysis,'suggested_eras':suggested_eras,'research':research,
+                'doubao_jobs':doubao_jobs,'doubao_photo_states':doubao_photo_states}
 
     def research_result(self,row):
         state = row['state']
@@ -739,13 +739,25 @@ class VisitLibrary:
             yield {'bytes':raw,'ext':ext,'meta':meta}
 
     @staticmethod
-    def doubao_summary(row):
-        result = json.loads(row['result'])
+    def doubao_summary(row,photos,result):
         return {'id':row['id'],'created_at':row['created_at'],'state':row['state'],'error':row['error'],
-                'count':len(json.loads(row['request'])['photos']),
+                'count':len(photos),
                 'applied':result.get('applied',0),'candidates':result.get('candidates',0),
                 'adopted':sum(bool(group.get('adoptions')) for group in result.get('groups',[])),
                 'unassigned':len(result.get('unassigned',[]))}
+
+    def doubao_visit_status(self,db,vid):
+        jobs, states = [], {}
+        rows = db.execute('SELECT * FROM doubao_jobs WHERE visit=? ORDER BY rowid DESC',(vid,))
+        for row in rows:
+            photos = json.loads(row['request'])['photos']
+            result = json.loads(row['result'])
+            jobs.append(self.doubao_summary(row,photos,result))
+            unassigned = set(result.get('unassigned',[]))
+            for photo in photos:
+                state = 'unassigned' if row['state']=='done' and photo['id'] in unassigned else row['state']
+                states.setdefault(photo['photo'],state)
+        return jobs,states
 
     def create_doubao_job(self,data):
         vid = data.get('visit')
@@ -794,9 +806,10 @@ class VisitLibrary:
                                       else self.file(f"豆包任务/{row['id']}/{photo['file']}"))}
                   for photo in request['photos']]
         input_directory = self.file('原图') if any('library_path' in photo for photo in photos) else directory
-        return {**self.doubao_summary(row),'directory':str(directory),'input_directory':str(input_directory),
+        result = json.loads(row['result'])
+        return {**self.doubao_summary(row,photos,result),'directory':str(directory),'input_directory':str(input_directory),
                 'prompt':visit_doubao.task_prompt(job,request['visit'],photos,directory),
-                'result':json.loads(row['result']),'photos':photos}
+                'result':result,'photos':photos}
 
     def doubao_adoption(self,vid,job,index):
         with self.db() as db:

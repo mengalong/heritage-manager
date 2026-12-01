@@ -42,6 +42,10 @@ summary{cursor:pointer;color:var(--green)}
 #doubaoDirectory,#doubaoInputDirectory{display:block;overflow-wrap:anywhere;margin:4px 0 8px;color:var(--muted)}
 #doubaoPrompt{line-height:1.6}
 #doubaoPhotos small{font-size:13px}
+.doubao-photo-filter{display:flex;align-items:center;gap:8px}
+.doubao-photo-filter select{width:auto}
+.doubao-photo-state{margin-inline-start:6px}
+.doubao-photo-state[data-state=done]{color:var(--green)}
 .doubao-result-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;margin:10px 0}
 #doubaoResult details{padding:8px 10px;background:var(--editable);border-radius:var(--radius);overflow-wrap:anywhere}
 #doubaoResult li{overflow-wrap:anywhere}

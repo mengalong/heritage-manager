@@ -68,7 +68,18 @@
     <div class="heading"><h2 id="doubaoTitle">豆包本机整理</h2><button type="button" data-close="doubaoDialog" class="quiet">关闭</button></div>
     <section id="doubaoSelection">
       <div class="actions">
-        <button id="selectAllDoubao" type="button">全选</button>
+        <label for="doubaoPhotoFilter" class="doubao-photo-filter">照片状态
+          <select id="doubaoPhotoFilter">
+            <option value="todo">待整理</option>
+            <option value="all">全部照片</option>
+            <option value="done">已整理</option>
+            <option value="waiting">等待结果</option>
+            <option value="invalid">结果待修正</option>
+            <option value="unassigned">未归组</option>
+          </select>
+        </label>
+        <button id="selectPendingDoubao" type="button">全选待整理</button>
+        <button id="selectAllDoubao" type="button">全选当前列表</button>
         <button id="clearDoubao" type="button">清空选择</button>
         <span id="doubaoSelectionCount" class="muted" role="status"></span>
       </div>
