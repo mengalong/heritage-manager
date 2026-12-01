@@ -316,17 +316,20 @@ server.main()
                     time.sleep(.06)
                 raise AssertionError(f"豆包任务实际状态 {loaded['state']}，预期 {state}：{loaded['error']}")
 
-            def reply(job_info,groups,unassigned,override=None):
+            def reply(job_info,groups,unassigned,override=None,scenes=()):
                 folder=Path(job_info['directory'])
                 draft_path=folder/'result.tmp'
                 draft_path.write_text(json.dumps({
                     'version':1,'job_id':override or job_info['id'],'groups':groups,'unassigned':unassigned,
+                    **({'scenes':scenes} if scenes else {}),
                 },ensure_ascii=False),encoding='utf-8')
                 draft_path.replace(folder/'result.json')
 
-            sample={'fields':{'name':'三羊铜罍','period':'商','description':'文物说明\n\n第二段'},
+            assert '场馆外观' in job['prompt'] and '前古典期' in job['prompt']
+            assert '全景、局部、展签、环境照、其他' in job['prompt']
+            sample={'fields':{'name':'三羊铜罍','period':'商代中期','era_raw':'商代中期','description':'文物说明\n\n第二段'},
                     'photos':[{'id':'P001','role':'展签','label_text':'三羊铜罍\n商代'},
-                              {'id':'P002','role':'全景','name':'器物全景','description':'照片说明'}],
+                              {'id':'P002','role':'整体照','name':'器物全景','description':'照片说明'}],
                     'sources':[{'title':'馆藏信息','url':source_url,'fields':['period']}],
                     'conflicts':'商中期见馆藏说明，商晚期见展览图录。'}
             reply(job,[sample],[],override='另一个任务')
@@ -340,10 +343,14 @@ server.main()
             assert autoloaded['doubao_photo_states']=={photo1:'done',photo2:'done'}
             loaded_group=autoloaded['draft']['groups'][0]
             assert loaded_group['photos']==[photo1,photo2] and loaded_group['anchor']==photo1
+            assert [loaded_group['fields'][key] for key in ('scheme','period','phase','era_raw')]==[
+                '中国通史','商','中期','商代中期']
+            assert 'start' not in loaded_group['fields'] and 'end' not in loaded_group['fields']
             assert '商中期' in loaded_group['fields']['notes'] and source_url in loaded_group['fields']['notes']
             by_id={photo['id']:photo for photo in autoloaded['photos']}
             assert by_id[photo1]['meta']['doubao_label_text']=='三羊铜罍\n商代'
-            assert by_id[photo2]['name']=='器物全景' and by_id[photo2]['description']=='照片说明'
+            assert (by_id[photo2]['name'],by_id[photo2]['description'],by_id[photo2]['role'])==(
+                '器物全景','照片说明','全景')
             assert not by_id[photo3]['role']
             assert [path.name for path in directory.iterdir()]==['result.json']
             assert [path.read_bytes() for path in paths]==original_bytes
@@ -422,7 +429,33 @@ server.main()
             reply(changing,[{'fields':{'name':'自动候选'},'photos':[{'id':'P001'}]}],[])
             assert completed(changing,'done')['candidates']==1
             assert get('detail',id=doubao_visit)['draft']['revision']==saved['revision']
-            print('PASS: 文博足迹原有流程、豆包目录任务、自动回填、归档候选逐项采纳及冲突保护')
+
+            post('save-groups',visit=doubao_visit,revision=saved['revision'],groups=[])
+            scene_task=post('create-doubao-job',visit=doubao_visit,photos=[photo1,photo3])
+            lobby={'category':'入口与公共空间','name':'博物馆大厅',
+                   'photos':[{'id':'P001'},{'id':'P002','name':'大厅入口','description':'展厅指示牌'}]}
+            reply(scene_task,[],['P002'],scenes=[lobby])
+            assert '重复' in completed(scene_task,'invalid')['error']
+            reply(scene_task,[],[],scenes=[lobby])
+            scene_job=completed(scene_task,'done')
+            assert (scene_job['scene_photos'],scene_job['scene_skipped'],scene_job['unassigned'])==(1,1,0)
+            assert '已有文物分组' in scene_job['result']['scenes'][0]['skipped']['P001']
+            scene_detail=get('detail',id=doubao_visit)
+            scene_photo=next(photo for photo in scene_detail['photos'] if photo['id']==photo3)
+            assert scene_photo['meta']['scene']=={'category':'入口与公共空间','name':'博物馆大厅'}
+            assert (scene_photo['name'],scene_photo['role'],scene_photo['description'])==('大厅入口','环境照','展厅指示牌')
+            assert scene_detail['doubao_photo_states'][photo3]=='done' and not scene_photo['artifacts']
+            assert next(row for row in get('list') if row['id']==doubao_visit)['pending_count']==0
+            post('save-photo',id=photo3,scene_name='博物馆大门',scene_category='场馆外观')
+            retry=post('create-doubao-job',visit=doubao_visit,photos=[photo3])
+            reply(retry,[],[],scenes=[{**lobby,'photos':[{'id':'P001'}]}])
+            assert completed(retry,'done')['scene_skipped']==1
+            scene_detail=get('detail',id=doubao_visit)
+            assert scene_detail['photos'][2]['meta']['scene']['name']=='博物馆大门'
+            moved=post('move-photos',visit=doubao_visit,**scene_detail['draft'],target='ungrouped',
+                       moves=[{'photo':photo3,'source':'scene'}])
+            assert not moved['photos'][2]['meta'].get('scene') and not moved['photos'][2]['role']
+            print('PASS: 文博足迹、豆包结果与采纳、规范词表、场景归组及人工调整保护')
         finally:
             proc.terminate()
             proc.wait(timeout=15)

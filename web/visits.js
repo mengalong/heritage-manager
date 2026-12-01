@@ -104,8 +104,25 @@
       return artifacts.find(item=>item.id===photo.artifacts[0])?.name;
     }
     if (!photo.artifacts.length) {
-      return context.draft?.groups.find(group=>group.photos.includes(photo.id))?.name;
+      return context.draft?.groups.find(group=>group.photos.includes(photo.id))?.name || photo.meta.scene?.name;
     }
+  }
+
+  function sceneOf(photo,context) {
+    if (photo.meta.scene && !photo.artifacts.length
+        && !context.draft?.groups.some(group=>group.photos.includes(photo.id))) return photo.meta.scene;
+  }
+
+  function sceneGroups(photos) {
+    const byName=new Map();
+    for (const photo of orderedPhotos(photos)) {
+      const scene=photo.meta.scene;
+      if (!scene) continue;
+      const key=JSON.stringify([scene.category,scene.name]);
+      if (!byName.has(key)) byName.set(key,{...scene,photos:[]});
+      byName.get(key).photos.push(photo);
+    }
+    return [...byName.values()];
   }
 
   function photoDisplayName(photo,context,groupName) {
@@ -188,8 +205,17 @@
       }
       const grouped=new Set(groups.flatMap(group=>group.photos.map(photo=>photo.id)));
       const loose=current.photos.filter(photo=>!grouped.has(photo.id));
-      for (const [label,photos] of [['参观现场',loose.filter(photo=>photo.role==='环境照')],
-        ['未分组照片',loose.filter(photo=>photo.role!=='环境照')]]) {
+      for (const {name,category,photos} of sceneGroups(loose)) {
+        const section=elem('section','','gallery-section');
+        section.append(elem('h2',name));
+        if (category!==name) section.append(elem('p',category,'muted'));
+        section.append(photoGrid(photos,current,null,name));
+        jumps.append(jumpTo(name,section));
+        content.append(section);
+      }
+      const uncategorized=loose.filter(photo=>!photo.meta.scene);
+      for (const [label,photos] of [['参观现场',uncategorized.filter(photo=>photo.role==='环境照')],
+        ['未分组照片',uncategorized.filter(photo=>photo.role!=='环境照')]]) {
         if (!photos.length) continue;
         const section = elem('section','','gallery-section');
         section.append(elem('h2',label),photoGrid(photos,current));
@@ -630,7 +656,7 @@
     finally { sourceCount(); }
   };
 
-  const pending = data => data.photos.filter(photo=>!photo.artifacts.length && photo.role!=='环境照');
+  const pending = data => data.photos.filter(photo=>!photo.artifacts.length && photo.role!=='环境照' && !photo.meta.scene);
   let review, archiveEdit, viewer, reviewBusy=false;
   const reviewedSelection = new Map();
   let doubaoOpen = null, doubaoCreating = false, doubaoAdoption = null;
@@ -641,6 +667,8 @@
   function doubaoStatus(job) {
     if(job.state==='done') {
       return '结果已加载 · '+job.applied+' 组待确认 · '+job.candidates+' 组候选'+
+        (job.scene_photos?' · '+job.scene_photos+' 张已归入场景':'')+
+        (job.scene_skipped?' · '+job.scene_skipped+' 张保留原分组':'')+
         (job.adopted?' · '+job.adopted+' 组已采纳':'')+' · '+job.unassigned+' 张未归组';
     }
     if(job.state==='invalid') return '结果待修正 · '+job.error;
@@ -827,6 +855,19 @@
       if(group.candidate_reason && group.photos.some(photo=>archivedKeys.has(photo.id))){
         row.append(button('采纳豆包结果',()=>openDoubaoAdoption(job.id,index)));
       }
+      result.append(row);
+    }
+    for(const scene of job.result.scenes || []){
+      const details=elem('details');
+      details.append(elem('summary',[scene.name,scene.category===scene.name?'':scene.category].filter(Boolean).join(' · ')));
+      const photos=elem('ul');
+      for(const photo of scene.photos){
+        const lines=[photo.name || filenames.get(photo.id),photo.description,scene.skipped?.[photo.id]];
+        photos.append(elem('li',lines.filter(Boolean).join(' · ')));
+      }
+      details.append(photos);
+      const row=elem('div','','doubao-result-row');
+      row.append(details);
       result.append(row);
     }
     if(job.result.unassigned.length)result.append(elem('p','未归组 · '+job.result.unassigned.map(id=>filenames.get(id)).join('、'),'notes'));
@@ -1017,9 +1058,11 @@
   function renderReview(message='') {
     const container=$('reviewGroups'), lookup=new Map(current.photos.map(photo=>[photo.id,photo]));
     const used=new Set(review.groups.flatMap(group=>group.photos));
-    const loose = current.photos.filter(photo=>!photo.artifacts.length && !used.has(photo.id)).map(photo=>photo.id);
+    const loose = current.photos.filter(photo=>!photo.artifacts.length && !used.has(photo.id));
     const sections = [
-      {ref:'ungrouped',name:'未分组照片',photos:loose},
+      {ref:'ungrouped',name:'未分组照片',photos:loose.filter(photo=>!photo.meta.scene).map(photo=>photo.id)},
+      ...sceneGroups(loose).map((scene,index)=>({ref:'scene:'+index,source:'scene',name:scene.name,
+        photos:scene.photos.map(photo=>photo.id)})),
       ...review.groups.map(draft=>({ref:'draft:'+draft.id,draft,photos:draft.photos})),
       ...current.artifacts.map(artifact=>({ref:'artifact:'+artifact.id,name:artifact.name,artifact,
         photos:current.photos.filter(photo=>photo.artifacts.includes(artifact.id)).map(photo=>photo.id)})),
@@ -1062,7 +1105,7 @@
         head.append(title);
       }
       const selectionKey=photo=>JSON.stringify([group.ref,photo.id]);
-      const selectPhoto=photo=>reviewedSelection.set(selectionKey(photo),{photo:photo.id,source:group.ref});
+      const selectPhoto=photo=>reviewedSelection.set(selectionKey(photo),{photo:photo.id,source:group.source || group.ref});
       const toggle=button('选择整组',()=>{
         photos.forEach(selectPhoto);
         renderReview();
@@ -1643,6 +1686,7 @@
 
   function renderViewer() {
     const {photo,context,artifact}=viewer;
+    const scene=sceneOf(photo,context);
     const info=$('photoDetails');
     const photoRecord=elem('section','','photo-record');
     const heading=elem('div','','heading');
@@ -1651,6 +1695,7 @@
     heading.append(elem('h3','照片详情'),actions);
     photoRecord.append(heading,facts([
       ['照片名称',photo.name || artifact?.name || inheritedPhotoName(photo,context)],['照片角色',photo.role],['拍摄时间',photo.captured?.replace('T',' ')],
+      ['场景分组',scene?.name],['场景分类',scene?.category],
       ['时间来源',photo.time_source],['原始文件名',photo.original],
       ['原图尺寸',photo.width+' × '+photo.height],['参观出处',visitName(context.visit)+' · '+context.visit.date],
     ]));
@@ -1670,14 +1715,19 @@
       archiveRecord.append(label);
     }
     if(artifact) archiveRecord.append(elem('h3','所属文物 · '+artifact.name),archivePanel(artifact,context));
-    else archiveRecord.append(elem('p','本张照片暂无关联文物。','muted'));
-    info.append(archiveRecord);
+    else if(!scene) archiveRecord.append(elem('p','本张照片暂无关联文物。','muted'));
+    if(archiveRecord.children.length) info.append(archiveRecord);
     if(hasRecognition(photo) || context.draft?.groups.some(group=>group.anchor===photo.id)){
       const raw=elem('details');
       raw.append(elem('summary','此图展签文字'),recognitionPanel(photo));
       info.append(raw);
     }
-    const related=artifact?context.photos.filter(item=>item.artifacts.includes(artifact.id)):context.photos;
+    let related=context.photos;
+    if (artifact) related=related.filter(item=>item.artifacts.includes(artifact.id));
+    if (scene) related=related.filter(item=>{
+      const candidate=sceneOf(item,context);
+      return candidate?.name===scene.name && candidate.category===scene.category;
+    });
     const position=related.findIndex(item=>item.id===photo.id);
     viewer.related=related;
     viewer.position=position;
@@ -1686,7 +1736,7 @@
     $('visitPhotoPosition').textContent=(position+1)+' / '+related.length;
     $('visitPhotoNavigation').hidden=related.length<2;
     $('relatedPhotos').hidden=related.length<2;
-    $('relatedPhotos').setAttribute('aria-label',artifact ? '同组照片' : '本次参观照片');
+    $('relatedPhotos').setAttribute('aria-label',artifact || scene ? '同组照片' : '本次参观照片');
     $('relatedPhotos').replaceChildren(...related.map((item,index)=>{
       const thumbnail=button('',()=>showViewer(item,context,artifact));
       thumbnail.setAttribute('aria-pressed',String(item.id===photo.id));
@@ -1704,6 +1754,23 @@
     for(const key of ['name','role','description']) fields[key].value=photo[key] || '';
     fields.name.placeholder=artifact?.name || inheritedPhotoName(photo,context) || photo.original;
     fields.notes.value=photo.meta.notes || '';
+    $('photoRoles').replaceChildren(...catalogData.photo_roles.map(role=>new Option(role)));
+    const scene=sceneOf(photo,context);
+    const editingScene=!photo.artifacts.length && !context.draft?.groups.some(group=>group.photos.includes(photo.id));
+    for(const field of [fields.scene_category,fields.scene_name]){
+      field.disabled=!editingScene;
+      field.closest('label').hidden=!editingScene;
+    }
+    fields.scene_category.replaceChildren(new Option('选择分类',''),...catalogData.scene_categories.map(category=>new Option(category)));
+    fields.scene_category.value=scene?.category || '';
+    fields.scene_name.value=scene?.name || '';
+    const choices=sceneGroups(context.photos.filter(item=>sceneOf(item,context)));
+    function showSceneNames() {
+      $('sceneNames').replaceChildren(...choices.filter(item=>item.category===fields.scene_category.value)
+        .map(item=>new Option(item.name)));
+    }
+    fields.scene_category.onchange=showSceneNames;
+    showSceneNames();
     $('photoEditError').textContent='';
     $('photoEditor').showModal();
   }
@@ -1923,8 +1990,11 @@
       const researchChanged=JSON.stringify(data.research)!==JSON.stringify(current.research) ||
         data.artifacts.some(artifact=>JSON.stringify(artifact.research)!==JSON.stringify(current.artifacts.find(item=>item.id===artifact.id)?.research));
       const doubaoChanged=JSON.stringify(data.doubao_jobs)!==JSON.stringify(current.doubao_jobs);
+      const doubaoScenesLoaded=doubaoChanged && data.doubao_jobs.some(job=>job.scene_photos
+        && current.doubao_jobs?.find(item=>item.id===job.id)?.state!=='done');
       if (data.draft.revision>=current.draft.revision) {
-        if (data.photos.length !== current.photos.length || analysisChanged || researchChanged || data.draft.revision>current.draft.revision) showDetail(data);
+        if (data.photos.length !== current.photos.length || analysisChanged || researchChanged
+          || doubaoScenesLoaded || data.draft.revision>current.draft.revision) showDetail(data);
         else {
           current.analysis=data.analysis;
           showAnalysisStatus();

@@ -183,7 +183,9 @@
     <form id="photoForm">
       <h2 id="photoEditTitle">编辑照片</h2>
       <label>照片名称<input name="name"></label>
-      <label>照片角色<input name="role" list="photoRoles"><datalist id="photoRoles"><option value="展签"><option value="全景"><option value="局部"><option value="环境照"></datalist></label>
+      <label>照片角色<input name="role" list="photoRoles"><datalist id="photoRoles"></datalist></label>
+      <label>场景分类<select name="scene_category"></select></label>
+      <label>场景分组<input name="scene_name" list="sceneNames" maxlength="160"><datalist id="sceneNames"></datalist></label>
       <label>照片说明<textarea name="description"></textarea></label>
       <label>备注<textarea name="notes"></textarea></label>
       <p id="photoEditError" role="alert" class="error"></p>

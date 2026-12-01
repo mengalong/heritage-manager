@@ -14,6 +14,7 @@ import threading
 import time
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
+from itertools import chain
 from pathlib import Path
 from uuid import uuid4
 
@@ -282,7 +283,8 @@ class VisitLibrary:
                 SELECT v.*,
                 (SELECT count(*) FROM photos p WHERE p.visit=v.id) AS photo_count,
                 (SELECT count(DISTINCT l.artifact) FROM links l JOIN photos p ON p.id=l.photo WHERE p.visit=v.id) AS artifact_count,
-                (SELECT count(*) FROM photos p WHERE p.visit=v.id AND p.role!='环境照' AND NOT EXISTS
+                (SELECT count(*) FROM photos p WHERE p.visit=v.id AND p.role!='环境照'
+                 AND json_extract(p.meta,'$.scene.name') IS NULL AND NOT EXISTS
                  (SELECT 1 FROM links l WHERE l.photo=p.id)) AS pending_count
                 FROM visits v ORDER BY date DESC,rowid DESC
             """)]
@@ -365,16 +367,22 @@ class VisitLibrary:
                               'research':research.get((aid,fields.get('name')))})
         return artifacts
 
+    @staticmethod
+    def saved_periods(db,artifacts=None):
+        periods = {}
+        if artifacts is None:
+            artifacts = (json.loads(row['fields']) for row in db.execute('SELECT fields FROM artifacts'))
+        drafts = (group.get('fields',{}) for row in db.execute('SELECT groups FROM drafts')
+                  for group in json.loads(row['groups']))
+        for record in chain(artifacts,drafts):
+            if period := record.get('period'):
+                periods.setdefault(record.get('scheme',''),set()).add(period)
+        return {scheme:sorted(values) for scheme,values in periods.items()}
+
     def catalog(self, filters):
         with self.db() as db:
             rows = self.artifact_rows(db)
-            saved_fields = list(rows)
-            for draft in db.execute('SELECT groups FROM drafts'):
-                saved_fields.extend(group.get('fields',{}) for group in json.loads(draft['groups']))
-            saved_periods = {}
-            for fields in saved_fields:
-                if period := fields.get('period'):
-                    saved_periods.setdefault(fields.get('scheme',''),set()).add(period)
+            saved_periods = self.saved_periods(db,rows)
             cover = {}
             for row in db.execute("""SELECT l.artifact,l.photo FROM links l JOIN photos p ON l.photo=p.id
                 ORDER BY CASE p.role WHEN '全景' THEN 0 WHEN '展签' THEN 2 ELSE 1 END,p.position"""):
@@ -388,8 +396,8 @@ class VisitLibrary:
                     continue
                 matches.append({**row,'cover':cover.get(row['id'])})
         return {'items':order_artifacts(matches),'options':options,'pinned':self.pinned(),'fields':ARTIFACT_FIELDS,
-                'schemes':SCHEMES,'period_years':PERIOD_YEARS,
-                'saved_periods':{scheme:sorted(periods) for scheme,periods in saved_periods.items()}}
+                'schemes':SCHEMES,'period_years':PERIOD_YEARS,'saved_periods':saved_periods,
+                'photo_roles':visit_doubao.PHOTO_ROLES,'scene_categories':visit_doubao.SCENE_CATEGORIES}
 
     def artifact_detail(self, aid):
         with self.db() as db:
@@ -508,7 +516,8 @@ class VisitLibrary:
                 sources = {'artifact:'+aid for aid in photos[pid]['artifacts']}
                 if pid in pending_by_photo:
                     sources.add(pending_by_photo[pid])
-                if source not in (sources or {'ungrouped'}):
+                loose_source = 'scene' if photos[pid]['meta'].get('scene') else 'ungrouped'
+                if source not in (sources or {loose_source}):
                     raise ValueError('照片归属已变化，请刷新后重新操作')
                 selected.setdefault(pid,set()).add(source)
 
@@ -516,6 +525,13 @@ class VisitLibrary:
             target_artifact = archived.get(target)
             changed_artifacts = set()
             for pid,sources in selected.items():
+                photo = photos[pid]
+                if 'scene' in sources:
+                    photo['meta'].pop('scene')
+                    photo['meta']['scene_manual'] = True
+                    role = '' if photo['role']=='环境照' else photo['role']
+                    db.execute('UPDATE photos SET role=?,meta=? WHERE id=?',
+                               (role,json.dumps(photo['meta'],ensure_ascii=False),pid))
                 original = pending_by_photo.get(pid)
                 if original and original != target and (original in sources or target_draft is not None):
                     group = pending[original]
@@ -654,8 +670,27 @@ class VisitLibrary:
             if not row:
                 raise ValueError('照片不存在')
             meta = json.loads(row['meta'])
+            role = text(data.get('role',row['role']),80)
             if 'notes' in data:
                 meta['notes'] = text(data['notes'],12000)
+            if 'scene_name' in data:
+                name = text(data['scene_name'],160)
+                category = visit_doubao.scene_category(text(data.get('scene_category',''),80))
+                scene = {'category':category,'name':name} if name else None
+                if scene != meta.get('scene'):
+                    if scene:
+                        draft = self.draft(db,row['visit'])
+                        if db.execute('SELECT 1 FROM links WHERE photo=?',(pid,)).fetchone() or any(
+                            pid in group['photos'] for group in draft['groups']
+                        ):
+                            raise ValueError('请先将照片移出文物分组，再设置场景分组')
+                        meta['scene'] = scene
+                        role = '环境照'
+                    else:
+                        meta.pop('scene',None)
+                        if role=='环境照':
+                            role = ''
+                    meta['scene_manual'] = True
             if 'ocr_correction' in data:
                 correction = data['ocr_correction']
                 if correction is None:
@@ -665,7 +700,7 @@ class VisitLibrary:
                 else:
                     raise ValueError('展签文字须为不超过 120000 字符的文本')
             db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
-                       (text(data.get('name',row['name']),500),text(data.get('role',row['role']),80),
+                       (text(data.get('name',row['name']),500),role,
                         text(data.get('description',row['description']),12000),json.dumps(meta,ensure_ascii=False),pid))
         return {'ok':True}
 
@@ -743,6 +778,8 @@ class VisitLibrary:
         return {'id':row['id'],'created_at':row['created_at'],'state':row['state'],'error':row['error'],
                 'count':len(photos),
                 'applied':result.get('applied',0),'candidates':result.get('candidates',0),
+                'scene_photos':sum(len(scene['photos'])-len(scene.get('skipped',{})) for scene in result.get('scenes',[])),
+                'scene_skipped':sum(len(scene.get('skipped',{})) for scene in result.get('scenes',[])),
                 'adopted':sum(bool(group.get('adoptions')) for group in result.get('groups',[])),
                 'unassigned':len(result.get('unassigned',[]))}
 
@@ -800,6 +837,7 @@ class VisitLibrary:
             row = db.execute('SELECT * FROM doubao_jobs WHERE id=? AND visit=?',(job,vid)).fetchone()
             if not row:
                 raise ValueError('豆包任务不存在')
+            saved_periods = self.saved_periods(db) if row['state']!='done' else {}
         directory = self.file('豆包任务/'+row['id'])
         request = json.loads(row['request'])
         photos = [{**photo,'path':str(self.file(photo['library_path']) if 'library_path' in photo
@@ -808,7 +846,7 @@ class VisitLibrary:
         input_directory = self.file('原图') if any('library_path' in photo for photo in photos) else directory
         result = json.loads(row['result'])
         return {**self.doubao_summary(row,photos,result),'directory':str(directory),'input_directory':str(input_directory),
-                'prompt':visit_doubao.task_prompt(job,request['visit'],photos,directory),
+                'prompt':visit_doubao.task_prompt(job,request['visit'],photos,directory,saved_periods),
                 'result':result,'photos':photos}
 
     def doubao_adoption(self,vid,job,index):
@@ -944,6 +982,7 @@ class VisitLibrary:
                 return False
             available = {photo['id']:photo for photo in self.photo_rows(db,vid)}
             draft = self.draft(db,vid)
+            revision_changed = draft['revision']!=row['revision']
             new_groups = []
             replaced = set()
             for group in result['groups']:
@@ -951,17 +990,23 @@ class VisitLibrary:
                 if any(pid not in available or available[pid]['artifacts'] for pid in members):
                     group['candidate_reason'] = '包含已归档或不再可用的照片'
                     continue
-                if draft['revision']!=row['revision']:
+                if revision_changed:
                     group['candidate_reason'] = '任务开始后分组已更新'
+                    continue
+                if any(available[pid]['meta'].get('scene') and available[pid]['meta'].get('scene_manual')
+                       for pid in members):
+                    group['candidate_reason'] = '包含已手动归入场景的照片'
                     continue
                 fields = {**group['fields'],'notes':text(visit_doubao.evidence_notes(group),12000)}
                 anchor = ''
                 for photo,pid in zip(group['photos'],members):
                     saved = available[pid]
                     role = saved['role'] or photo['role']
+                    meta = saved['meta']
+                    if meta.pop('scene',None) and role=='环境照':
+                        role = photo['role'] if photo['role']!='环境照' else ''
                     if role=='展签' and not anchor:
                         anchor = pid
-                    meta = saved['meta']
                     if photo['label_text'] and not meta.get('doubao_label_text'):
                         meta['doubao_label_text'] = photo['label_text']
                     db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
@@ -978,6 +1023,23 @@ class VisitLibrary:
                         remaining.append({**group,'photos':members,'anchor':group['anchor'] if group['anchor'] in members else ''})
                 groups = self.clean_groups(remaining+new_groups,available)
                 self.write_draft(db,vid,draft['revision'],groups)
+            draft_members = {pid for group in draft['groups'] for pid in group['photos']}
+            for scene in result['scenes']:
+                skipped = {}
+                for photo in scene['photos']:
+                    pid = ids[photo['id']]
+                    saved = available.get(pid)
+                    if not saved or saved['artifacts'] or pid in draft_members:
+                        skipped[photo['id']] = '照片已有文物分组或不再可用'
+                    elif saved['meta'].get('scene_manual'):
+                        skipped[photo['id']] = '场景分组已手动调整'
+                    else:
+                        meta = {**saved['meta'],'scene':{key:scene[key] for key in ('category','name')}}
+                        db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
+                                   (saved['name'] or photo['name'],'环境照',saved['description'] or photo['description'],
+                                    json.dumps(meta,ensure_ascii=False),pid))
+                if skipped:
+                    scene['skipped'] = skipped
             report = {**result,'applied':len(new_groups),'candidates':len(result['groups'])-len(new_groups)}
             db.execute("UPDATE doubao_jobs SET state='done',error='',result=? WHERE id=?",
                        (json.dumps(report,ensure_ascii=False),row['id']))
@@ -992,9 +1054,9 @@ class VisitLibrary:
             photos = chronology(self.photo_rows(db,vid))
             if not photos:
                 raise ValueError('请先导入照片')
-            if not any(not photo['artifacts'] and photo['role']!='环境照' for photo in photos):
+            if not any(not photo['artifacts'] and photo['role']!='环境照' and not photo['meta'].get('scene') for photo in photos):
                 raise ValueError('本次参观的照片均已归档')
-            photos = [photo for photo in photos if photo['role']!='环境照']
+            photos = [photo for photo in photos if photo['role']!='环境照' and not photo['meta'].get('scene')]
             draft = self.draft(db,vid)
             if draft['groups'] and not automatic and data.get('replace') is not True:
                 raise ValueError('已有待确认分组，请确认是否重新生成建议')
@@ -1041,6 +1103,7 @@ class VisitLibrary:
                 db.execute("UPDATE analysis_jobs SET state='done' WHERE visit=?",(vid,))
                 seen = {photo['id'] for photo in photos}
                 supplement = any(photo['id'] not in seen and not photo['artifacts'] and photo['role']!='环境照'
+                                 and not photo['meta'].get('scene')
                                  for photo in self.photo_rows(db,vid))
         except Exception as exc:
             with self.db() as db:
