@@ -1,17 +1,98 @@
 :root {
+  color-scheme: light;
   --site-width: 1440px;
-  --site-gutter: clamp(12px, 2vw, 24px);
-  --ui-font: system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --catalog-font: "Songti SC", "Noto Serif CJK SC", "SimSun", serif;
+  --site-gutter: clamp(14px, 2.7vw, 36px);
+  --ui-font: "Inter", "Noto Sans CJK SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --catalog-font: "Noto Serif CJK SC", "Songti SC", "SimSun", serif;
+  --paper: #f7f4ec;
+  --panel: #fdfbf6;
+  --editable: #f4f1e9;
+  --soft: #ece9e1;
+  --line: #e8e4db;
+  --control-line: #948d80;
+  --ink: #4b4843;
+  --title: #33312e;
+  --muted: #706c66;
+  --green: #1a4036;
+  --accent: #4a7468;
+  --error: #903c2b;
+  --viewer-bg: #282b2a;
+  --viewer-text: #eeeae4;
+  --viewer-muted: #c1bdb4;
+  --scrim: rgba(20, 20, 20, .55);
+  --radius: 4px;
+  --panel-radius: 6px;
+  --panel-padding: clamp(14px, 2vw, 20px);
+  font: 15px/1.6 var(--ui-font);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; color: var(--ink); background: var(--paper); }
+a { color: var(--green); }
+h1, h2, h3 { color: var(--title); font-weight: 500; }
+h1 { font: 500 clamp(25px, 2.3vw, 28px)/1.32 var(--catalog-font); }
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius);
+}
+button {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 14px;
+  line-height: 1.4;
+  background: transparent;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--soft); }
+button:disabled { opacity: .55; cursor: default; }
+button.primary {
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+button.primary:hover:not(:disabled) { filter: brightness(1.12); }
+button.quiet { border-color: transparent; color: var(--muted); }
+button.danger { color: var(--error); }
+button[aria-pressed="true"]:not(.primary) { background: var(--soft); color: var(--green); }
+input:not([type="checkbox"]), select, textarea {
+  min-height: 36px;
+  padding: 6px 9px;
+  background: var(--editable);
+}
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+input[type="checkbox"], progress { accent-color: var(--green); }
+textarea { resize: vertical; }
+:is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+dialog {
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  padding: var(--panel-padding);
+  color: var(--ink);
+  background: var(--panel);
+}
+dialog::backdrop { background: var(--scrim); }
+summary { cursor: pointer; }
+:is(dialog, .visit-jumps, .source-files, .search-pick-list, .package-images, #photoDetails, #viewerArchiveEditor, #archiveEditFields) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--control-line) transparent;
+}
+@media (any-pointer: coarse) {
+  button { min-height: 40px; }
 }
 .site-header {
-  background: #193e35;
+  background: var(--green);
   color: #fff;
 }
 .site-header-inner {
   max-width: var(--site-width);
   margin: 0 auto;
-  padding: 15px var(--site-gutter);
+  min-height: 48px;
+  padding: 5px var(--site-gutter);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -24,13 +105,13 @@
   gap: 9px;
   color: inherit;
   text-decoration: none;
-  font-size: clamp(20px, 2.1vw, 24px);
-  font-weight: 750;
+  font-size: 16px;
+  font-weight: 500;
 }
 .site-brand small {
-  color: #d5e8dd;
-  font-size: 12px;
-  font-weight: 500;
+  color: var(--viewer-text);
+  font-size: 13px;
+  font-weight: 400;
 }
 .site-nav {
   display: flex;
@@ -38,19 +119,18 @@
   gap: 4px;
 }
 .site-nav a {
-  padding: 7px 12px;
-  border-radius: 6px;
-  color: #ecf4ef;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  color: var(--viewer-text);
   text-decoration: none;
-  font-weight: 600;
+  font-size: 14px;
 }
 .site-nav a:hover {
   background: #ffffff16;
 }
 .site-nav a[aria-current="page"] {
-  background: #ffffff26;
   color: #fff;
-  box-shadow: inset 0 -2px #b8d9c6;
+  box-shadow: inset 0 -2px var(--viewer-text);
 }
 .site-header a:focus-visible {
   outline: 2px solid #fff;
