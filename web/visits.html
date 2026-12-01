@@ -83,17 +83,27 @@
     </form>
   </dialog>
   <dialog id="visitViewer" class="viewer-dialog" aria-labelledby="viewerTitle">
-    <div class="heading"><h2 id="viewerTitle"></h2><button id="closeVisitViewer" type="button" data-close="visitViewer">关闭</button></div>
+    <header class="heading viewer-header">
+      <div><h2 id="viewerTitle"></h2><p id="viewerMeta"></p></div>
+      <div class="actions"><button id="editViewerArchive" type="button" hidden>编辑档案</button><button id="togglePhotoDetails" type="button" aria-controls="photoDetails viewerArchiveEditor" aria-expanded="false">照片与档案</button><button id="closeVisitViewer" type="button" data-close="visitViewer">关闭</button></div>
+    </header>
     <div class="viewer-layout">
-      <section aria-label="照片">
-        <div class="actions zoom-bar" aria-label="缩放">
-          <button id="photoZoomOut" aria-label="缩小">－</button><button id="photoFit">适应窗口</button>
-          <button id="photoZoomIn" aria-label="放大">＋</button><output id="photoPercent" aria-live="polite">100%</output>
-        </div>
+      <section class="viewer-media" aria-label="照片">
         <div id="photoStage" class="photo-stage"><img id="zoomPhoto" alt=""></div>
-        <div id="relatedPhotos" class="photo-thumbs"></div>
+        <div class="viewer-toolbar">
+          <div id="visitPhotoNavigation" class="actions" aria-label="切换照片">
+            <button id="previousVisitPhoto" type="button" aria-label="上一张照片">上一张</button>
+            <span id="visitPhotoPosition" role="status"></span>
+            <button id="nextVisitPhoto" type="button" aria-label="下一张照片">下一张</button>
+          </div>
+          <div class="actions viewer-zoom" aria-label="缩放">
+            <button id="photoZoomOut" type="button" aria-label="缩小">−</button><button id="photoFit" type="button">适应窗口</button>
+            <button id="photoZoomIn" type="button" aria-label="放大">＋</button><output id="photoPercent" aria-live="polite">100%</output>
+          </div>
+        </div>
+        <div id="relatedPhotos" class="photo-thumbs" aria-label="同组照片"></div>
       </section>
-      <section id="photoDetails" aria-label="照片和所属文物档案"></section>
+      <section id="photoDetails" aria-label="照片和所属文物档案" hidden></section>
       <section id="viewerArchiveEditor" aria-labelledby="archiveEditTitle" hidden></section>
     </div>
   </dialog>

@@ -331,8 +331,8 @@
     return card;
   }
 
-  function facts(entries) {
-    const dl = elem('dl','','facts');
+  function facts(entries,style='facts') {
+    const dl = elem('dl','',style);
     for (const [key,value] of entries) if (value) {
       const pair = elem('div');
       pair.append(elem('dt',key),elem('dd',value));
@@ -343,8 +343,9 @@
 
   function archivePanel(artifact,context,controls=true) {
     const panel = elem('section','','archive-panel');
+    const basics = elem('section','','archive-section');
     const heading = elem('div','','heading');
-    heading.append(elem('h3','文物属性'));
+    heading.append(elem('h3','基本资料'));
     if (controls) {
       const tools = elem('div','','actions');
       tools.append(button('展示设置',openPinned),button('编辑档案',()=>openArtifactEditor(artifact),'edit-archive'),
@@ -352,12 +353,19 @@
       heading.append(tools);
     }
     const fields = catalogData.fields.filter(([key])=>!['name','description'].includes(key));
-    panel.append(heading,facts(fields.filter(([key])=>catalogData.pinned.includes(key))
-      .map(([key,label])=>[label,archiveValue(artifact,key)])));
+    const pinned=fields.filter(([key])=>catalogData.pinned.includes(key) && artifact[key]);
+    basics.append(heading,pinned.length ? facts(pinned.map(([key,label])=>[label,archiveValue(artifact,key)]),'archive-facts')
+      : elem('p','暂无常显属性。','muted'));
     const extra = fields.filter(([key])=>!catalogData.pinned.includes(key) && artifact[key]);
     const more = elem('details');
     more.append(elem('summary',extra.length ? '更多属性（'+extra.length+'）' : '更多属性'),
-      extra.length ? facts(extra.map(([key,label])=>[label,archiveValue(artifact,key)])) : elem('p','暂无更多属性。','muted'));
+      extra.length ? facts(extra.map(([key,label])=>[label,archiveValue(artifact,key)]),'archive-facts') : elem('p','暂无更多属性。','muted'));
+    basics.append(more);
+    const narrative=elem('section','','archive-section');
+    narrative.append(elem('h3','文物说明'),
+      elem('p',artifact.description || '暂无说明，可在编辑档案中补充。',artifact.description?'archive-narrative notes':'muted'));
+    const source=elem('section','','archive-section');
+    source.append(elem('h3','展签'));
     const signs = context.photos.filter(photo=>photo.artifacts.includes(artifact.id) && photo.role==='展签');
     const sign = elem('details');
     sign.append(elem('summary','展签与识别原文'));
@@ -367,7 +375,8 @@
       entry.append(button('查看展签原图',()=>showViewer(photo,context,artifact)),recognitionPanel(photo));
       sign.append(entry);
     }
-    panel.append(more,elem('h3','文物说明'),elem('p',artifact.description || '暂无说明，可在编辑档案中补充。',artifact.description?'notes':'muted'),sign);
+    source.append(sign);
+    panel.append(basics,narrative,source);
     return panel;
   }
   const archiveValue = (artifact,key) => artifact[key] && ['start','end'].includes(key) && Number(artifact[key])<0
@@ -929,12 +938,8 @@
     fields.hidden=false;
     if (inline) {
       $('viewerArchiveEditor').append($('artifactForm'));
-      $('viewerArchiveEditor').hidden=false;
-      $('photoDetails').hidden=true;
-      $('visitViewer').classList.add('editing-archive');
-      $('visitViewer').scrollTop=0;
+      setViewerDetails(true);
       $('archiveEditTitle').focus({preventScroll:true});
-      applyZoom();
     } else {
       $('artifactEditor').showModal();
     }
@@ -948,19 +953,17 @@
 
   function closeArtifactEditor(force=false) {
     if (!archiveEdit || (archiveEdit.saving && !force)) return;
-    if (archiveEdit.inline) {
+    const {inline}=archiveEdit;
+    archiveEdit=null;
+    if (inline) {
       $('artifactEditor').append($('artifactForm'));
-      $('viewerArchiveEditor').hidden=true;
-      $('photoDetails').hidden=false;
-      $('visitViewer').classList.remove('editing-archive');
+      setViewerDetails($('visitViewer').open && $('visitViewer').hasAttribute('data-details-open'));
       if ($('visitViewer').open) {
-        applyZoom();
         $('photoDetails').querySelector('.edit-archive')?.focus({preventScroll:true});
       }
     } else {
       $('artifactEditor').close();
     }
-    archiveEdit=null;
   }
   $('cancelArtifactEdit').onclick=()=>closeArtifactEditor();
   $('visitViewer').addEventListener('cancel',event=>{
@@ -1099,17 +1102,52 @@
     const ids=new Set(photo.artifacts);
     const linked=(context.artifacts || catalogData.items).filter(item=>ids.has(item.id));
     const artifact=linked.find(item=>item.id===preferred?.id) || linked[0];
-    const changed=viewer?.photo.id!==photo.id || !$('visitViewer').open;
+    const opening=!$('visitViewer').open;
+    const changed=viewer?.photo.id!==photo.id || opening;
     viewer={photo,context,artifact};
-    $('viewerTitle').textContent=photo.name || photo.original;
+    const title=artifact?.name || photo.name || photo.original;
+    $('viewerTitle').textContent=title;
+    $('viewerMeta').textContent=[...new Set([photo.name,photo.role,photo.captured?.slice(0,10)]
+      .filter(value=>value && value!==title))].join(' · ');
     if(changed){
       $('zoomPhoto').src=url('photo',{id:photo.id});
       $('zoomPhoto').alt=photo.name || photo.original;
       fitPhoto();
     }
     renderViewer();
-    if(!$('visitViewer').open)$('visitViewer').showModal();
+    if (opening) {
+      setViewerDetails(false);
+      $('visitViewer').showModal();
+      $('relatedPhotos').querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
   }
+
+  function setViewerDetails(open) {
+    const editing=Boolean(archiveEdit?.inline);
+    $('visitViewer').toggleAttribute('data-details-open',open);
+    $('photoDetails').hidden=!open || editing;
+    $('viewerArchiveEditor').hidden=!open || !editing;
+    const toggle=$('togglePhotoDetails');
+    toggle.textContent=open ? '收起档案' : editing ? '继续编辑' : '照片与档案';
+    toggle.setAttribute('aria-expanded',String(open));
+    $('editViewerArchive').hidden=open || editing || !viewer?.artifact;
+    if ($('visitViewer').open) applyZoom();
+  }
+  $('editViewerArchive').onclick=()=>openArtifactEditor(viewer.artifact);
+  $('togglePhotoDetails').onclick=()=>setViewerDetails(!$('visitViewer').hasAttribute('data-details-open'));
+
+  function stepViewer(offset) {
+    const {related,position,context,artifact}=viewer;
+    const next=related[position+offset];
+    if (next) showViewer(next,context,artifact);
+  }
+  $('previousVisitPhoto').onclick=()=>stepViewer(-1);
+  $('nextVisitPhoto').onclick=()=>stepViewer(1);
+  $('visitViewer').addEventListener('keydown',event=>{
+    if (!['ArrowLeft','ArrowRight'].includes(event.key) || event.target.closest('input,textarea,select,[contenteditable]')) return;
+    event.preventDefault();
+    stepViewer(event.key==='ArrowLeft' ? -1 : 1);
+  });
 
   function renderViewer() {
     const {photo,context,artifact}=viewer;
@@ -1144,14 +1182,25 @@
     if(artifact) info.append(elem('h3','所属文物 · '+artifact.name),archivePanel(artifact,context));
     else info.append(elem('p','本张照片暂无关联文物。','muted'));
     const related=artifact?context.photos.filter(item=>item.artifacts.includes(artifact.id)):context.photos;
-    $('relatedPhotos').replaceChildren(...related.map(item=>{
+    const position=related.findIndex(item=>item.id===photo.id);
+    viewer.related=related;
+    viewer.position=position;
+    $('previousVisitPhoto').disabled=position<=0;
+    $('nextVisitPhoto').disabled=position>=related.length-1;
+    $('visitPhotoPosition').textContent=(position+1)+' / '+related.length;
+    $('visitPhotoNavigation').hidden=related.length<2;
+    $('relatedPhotos').hidden=related.length<2;
+    $('relatedPhotos').setAttribute('aria-label',artifact ? '同组照片' : '本次参观照片');
+    $('relatedPhotos').replaceChildren(...related.map((item,index)=>{
       const thumbnail=button('',()=>showViewer(item,context,artifact));
       thumbnail.setAttribute('aria-pressed',String(item.id===photo.id));
+      thumbnail.setAttribute('aria-label','查看第 '+(index+1)+' 张照片');
       const img=document.createElement('img');
       img.src=url('photo',{id:item.id,thumb:1});img.loading='lazy';img.alt='';
       thumbnail.append(img,elem('span',item.name || item.role || item.original));
       return thumbnail;
     }));
+    $('relatedPhotos').querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
 
   function openPhotoEditor() {
@@ -1218,6 +1267,7 @@
 
   let zoom=1, panX=0, panY=0, dragging;
   const stage=$('photoStage');
+  new ResizeObserver(()=>{if ($('visitViewer').open) applyZoom();}).observe(stage);
   function applyZoom() {
     const extra=Math.max(0,zoom-1);
     const image=$('zoomPhoto');

@@ -1,4 +1,4 @@
-:root{color-scheme:light;--paper:#f6f5ef;--panel:#fff;--line:#d8e0d8;--ink:#1d3029;--muted:#5a6d64;--green:#245c4d;--soft:#e8efe9;font:15px/1.55 system-ui,sans-serif}
+:root{color-scheme:light;--paper:#f7f5ef;--panel:#fff;--line:#dddcd2;--ink:#1e3029;--muted:#596861;--green:#245c4d;--soft:#e8efe9;font:15px/1.6 var(--ui-font)}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;color:var(--ink);background:var(--paper)}
@@ -16,9 +16,9 @@ input[type=checkbox]{accent-color:var(--green)}
 a{color:var(--green)}
 main{max-width:var(--site-width);margin:auto;padding:18px var(--site-gutter)}
 h1,h2,h3,p,figure{margin:0}
-h1{font-size:25px}
-h2{font-size:20px}
-h3{font-size:17px}
+h1{font:650 clamp(26px,2.6vw,36px)/1.28 var(--catalog-font);margin-bottom:4px}
+h2{font-size:20px;line-height:1.35}
+h3{font-size:16px;line-height:1.45}
 .actions,.heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .heading{justify-content:space-between}
 .top-nav{border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px}
@@ -62,13 +62,24 @@ progress{width:100%;accent-color:var(--green)}
 .artifact-block{margin-bottom:8px}
 .suggested-group{margin-bottom:8px;scroll-margin-top:8px}
 .visit-group{scroll-margin-top:8px}
-.visit-group h3{overflow-wrap:anywhere}
+.visit-group>.heading h3{font:650 22px/1.35 var(--catalog-font);overflow-wrap:anywhere}
 .visit-group .heading>div:first-child{min-width:0}
 .group-meta{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:13px}
 .batch-confirm{margin-bottom:8px;justify-content:space-between}
 #galleryStatus:not(:empty){margin-top:8px;color:var(--green)}
-.archive-panel{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
-.archive-panel details{margin:8px 0}
+.archive-panel{margin-top:14px;border-top:1px solid var(--line)}
+.archive-section{padding:14px 0}
+.archive-section+.archive-section{border-top:1px solid var(--line)}
+.archive-section:last-child{padding-bottom:4px}
+.archive-section h3{font:650 19px/1.4 var(--catalog-font)}
+.archive-section details{margin:7px 0 0}
+.archive-section .heading{margin-bottom:8px}
+.archive-section>p{margin-top:6px}
+.archive-narrative{max-width:70ch;line-height:1.85}
+.archive-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:0 18px;margin:8px 0}
+.archive-facts>div{display:grid;grid-template-columns:minmax(6em,29%) minmax(0,1fr);gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.archive-facts dt{font-size:13px;color:var(--muted)}
+.archive-facts dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .sign-entry+.sign-entry{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
 .recognition-panel{margin-top:6px}
 .recognition-status:empty{display:none}
@@ -101,19 +112,33 @@ progress{width:100%;accent-color:var(--green)}
   .review-group{padding:8px}
 }
 .check-list{max-height:45vh;overflow:auto}
-dialog.viewer-dialog{width:min(96vw,1160px)}
-.viewer-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(245px,1fr);gap:14px;margin-top:5px;align-items:start}
-.zoom-bar{margin-bottom:5px}
-.photo-stage{position:relative;height:clamp(245px,51vh,620px);overflow:hidden;border-radius:6px;background:#18241e;touch-action:pan-y}
+body:has(.viewer-dialog[open]){overflow:hidden}
+dialog.viewer-dialog{position:fixed;inset:0;width:100dvw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;overflow:hidden;background:#181c1a;color:#f1f3f0}
+.viewer-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+.viewer-header{padding:10px clamp(12px,2vw,24px);border-bottom:1px solid #393f3b;gap:6px 16px}
+.viewer-header>div:first-child{min-width:0;flex:1;overflow-wrap:anywhere}
+.viewer-header h2{margin:0;font:650 clamp(18px,2.1vw,25px)/1.3 var(--catalog-font)}
+#viewerMeta{font-size:13px;color:#b9c5be}
+#viewerMeta:empty{display:none}
+.viewer-layout{display:grid;grid-template-columns:minmax(0,1fr);min-height:0}
+.viewer-dialog[data-details-open] .viewer-layout{grid-template-columns:minmax(0,1fr) clamp(320px,35vw,480px)}
+.viewer-media{min-width:0;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto auto;padding:8px clamp(8px,1.5vw,20px) 10px}
+.photo-stage{position:relative;min-height:0;overflow:hidden;background:#121513;touch-action:pan-y}
 .photo-stage[data-pannable]{cursor:grab;touch-action:none}
 .photo-stage.dragging{cursor:grabbing}
 .photo-stage img{position:absolute;left:50%;top:50%;max-width:100%;max-height:100%;object-fit:contain;transform-origin:center;pointer-events:none;user-select:none}
-.photo-thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:4px;margin-top:6px}
-.photo-thumbs button{display:grid;align-content:start;gap:4px;min-width:0;font-size:12px;overflow-wrap:anywhere;padding:4px}
-.photo-thumbs img{display:block;width:100%;height:54px;object-fit:contain;background:#eeece7}
-#photoDetails{min-width:0}
+.viewer-toolbar{display:flex;justify-content:space-between;align-items:center;gap:5px 12px;flex-wrap:wrap;padding:8px 0 0}
+.viewer-toolbar .actions{gap:5px}
+.viewer-zoom{margin-inline-start:auto}
+.viewer-toolbar :is(output,[role="status"]){min-width:4ch;text-align:center;color:#d6ddd8;font-size:13px;font-variant-numeric:tabular-nums}
+.viewer-header button,.viewer-toolbar button,.photo-thumbs button{color:#f1f3f0;background:#262d29;border-color:#55625b;padding:5px 9px}
+.viewer-header button:hover,.viewer-toolbar button:hover,.photo-thumbs button:hover,.viewer-header button[aria-expanded="true"],.photo-thumbs button[aria-pressed="true"]{color:#fff;background:#35483e;border-color:#a1b6a9}
+.photo-thumbs{display:flex;overflow:auto;gap:5px;margin-top:8px}
+.photo-thumbs button{display:grid;align-content:start;gap:2px;flex:0 0 88px;min-width:0;font-size:11px;padding:3px}
+.photo-thumbs button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.photo-thumbs img{display:block;width:100%;height:48px;object-fit:contain;background:#161b18}
+#photoDetails,#viewerArchiveEditor{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 16px;background:var(--panel);color:var(--ink);border-left:1px solid var(--line)}
 #photoDetails .notes{margin:3px 0 7px}
-#viewerArchiveEditor{min-width:0}
 #artifactEditor{width:min(96vw,1120px);max-height:92dvh;overflow:hidden}
 #artifactEditor:has([data-expanded-description]){width:min(96vw,1360px)}
 #artifactForm{display:flex;flex-direction:column;min-height:0}
@@ -140,23 +165,19 @@ dialog.viewer-dialog{width:min(96vw,1160px)}
 [data-expanded-description] .archive-edit-columns{grid-template-columns:minmax(0,1fr)}
 [data-expanded-description] .archive-attributes{display:none}
 #artifactEditor [data-expanded-description] .archive-description textarea{min-height:clamp(17rem,61dvh,54rem)}
-#viewerArchiveEditor form{max-height:calc(90dvh - 96px)}
+#viewerArchiveEditor form{height:100%}
 #viewerArchiveEditor .archive-edit-columns{grid-template-columns:minmax(0,1fr)}
 #viewerArchiveEditor .archive-description textarea{min-height:clamp(12rem,31dvh,23rem)}
 #viewerArchiveEditor [data-expanded-description] .archive-description textarea{min-height:clamp(12rem,53dvh,38rem)}
-.viewer-dialog.editing-archive .photo-thumbs{display:flex;overflow:auto}
-.viewer-dialog.editing-archive .photo-thumbs button{flex:0 0 78px}
-@media(min-width:721px){
-  #photoDetails{max-height:calc(90dvh - 96px);overflow:auto;overscroll-behavior:contain;padding-inline-end:4px}
-}
 @media(max-width:720px){
-  .viewer-layout,.visit-layout{grid-template-columns:minmax(0,1fr)}
+  .viewer-dialog[data-details-open] .viewer-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1.05fr)}
+  #photoDetails,#viewerArchiveEditor{border-left:0;border-top:1px solid var(--line)}
+  .viewer-toolbar button{padding-inline:6px}
+  .visit-layout{grid-template-columns:minmax(0,1fr)}
   .visit-layout{gap:10px}
   .visit-directory{position:static;max-height:none;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto}
   .visit-jumps{grid-column:1/-1;max-height:10rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
-  .viewer-dialog.editing-archive .photo-stage{height:clamp(125px,27dvh,245px)}
   .archive-edit-columns{grid-template-columns:minmax(0,1fr);gap:12px}
-  #viewerArchiveEditor form{max-height:40dvh}
   #viewerArchiveEditor .archive-description textarea,
   #viewerArchiveEditor [data-expanded-description] .archive-description textarea{min-height:clamp(7rem,calc(40dvh - 9rem),15rem)}
 }
