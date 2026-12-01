@@ -821,6 +821,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(VISITS.detail(query.get('id')))
         if action=='imports':
             return self.reply(VISITS.imports(query.get('id')))
+        if action=='doubao-job':
+            return self.reply(VISITS.doubao_job(query.get('visit'),query.get('id')))
         if action=='source-photo':
             image=VISITS.source_path(query.get('token'),int(query['index']))
             return self.reply(VISITS.jpeg(image,thumbnail=True),ctype='image/jpeg')
@@ -876,6 +878,7 @@ class Handler(BaseHTTPRequestHandler):
                     record=item(E.load(E.MAN),data['target'])
                     return self.reply(import_image_rows(record,E.folder(record),images))
         operations={
+            'create-doubao-job':VISITS.create_doubao_job,
             'analyse':VISITS.analyse,'save-groups':VISITS.save_groups,'confirm':VISITS.confirm,'confirm-groups':VISITS.confirm_groups,
             'move-photos':VISITS.move_photos,'remove-archived-group':VISITS.remove_archived_group,
             'save-artifact':VISITS.save_artifact,'save-photo':VISITS.save_photo,
@@ -888,8 +891,12 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     a=argparse.ArgumentParser(description='Heritage Manager 1.8 本地Web服务');a.add_argument('--port',type=int,default=config()['server']['port']);a.add_argument('--no-browser',action='store_true');args=a.parse_args()
     s=ThreadingHTTPServer(('127.0.0.1',args.port),Handler);url=f'http://127.0.0.1:{s.server_port}';print(url,flush=True)
+    stop=threading.Event()
+    threading.Thread(target=VISITS.watch_doubao_jobs,args=(stop,),daemon=True).start()
     if not args.no_browser:webbrowser.open(url)
     try:s.serve_forever()
     except KeyboardInterrupt:pass
-    finally:s.server_close()
+    finally:
+        stop.set()
+        s.server_close()
 if __name__=='__main__':main()

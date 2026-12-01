@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -19,7 +20,7 @@ from uuid import uuid4
 
 from PIL import Image, ImageOps
 
-from . import image_search
+from . import image_search, visit_doubao
 from .image_helpers import EXTS, IMAGE_FORMAT_EXTENSIONS, require_heif
 from .projects import config, project_lock
 from .visit_analysis import (
@@ -45,7 +46,8 @@ CREATE TABLE IF NOT EXISTS photos (
 );
 CREATE TABLE IF NOT EXISTS imports (
  id TEXT PRIMARY KEY, visit TEXT NOT NULL REFERENCES visits(id), source TEXT NOT NULL,
- trash INTEGER NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''
+ trash INTEGER NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT '',
+ auto_analysis INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS import_files (
  job TEXT NOT NULL REFERENCES imports(id), position INTEGER NOT NULL, name TEXT NOT NULL,
@@ -80,6 +82,11 @@ CREATE TABLE IF NOT EXISTS visit_research (
  artifact TEXT REFERENCES artifacts(id), state TEXT NOT NULL, results TEXT NOT NULL DEFAULT '[]',
  PRIMARY KEY(visit,group_id)
 );
+CREATE TABLE IF NOT EXISTS doubao_jobs (
+ id TEXT PRIMARY KEY, visit TEXT NOT NULL REFERENCES visits(id), created_at TEXT NOT NULL,
+ request TEXT NOT NULL, revision INTEGER NOT NULL, state TEXT NOT NULL,
+ result TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', signature TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -88,7 +95,8 @@ def timestamp():
 
 
 def recognition_text(photo):
-    return photo.get('meta',{}).get('ocr_correction',photo.get('analysis',{}).get('text',''))
+    meta = photo.get('meta',{})
+    return meta.get('ocr_correction',photo.get('analysis',{}).get('text') or meta.get('doubao_label_text',''))
 
 
 def digest(path):
@@ -198,11 +206,16 @@ class VisitLibrary:
                     db.executescript(SCHEMA)
                     with db:
                         db.execute('BEGIN IMMEDIATE')
-                        for table,column in [('import_files','identity'),('artifacts','updated_at'),
-                                             ('visit_artifacts','confirmed_at'),('visit_artifacts','updated_at')]:
+                        for table,column,definition in [
+                            ('import_files','identity',"TEXT NOT NULL DEFAULT ''"),
+                            ('artifacts','updated_at',"TEXT NOT NULL DEFAULT ''"),
+                            ('visit_artifacts','confirmed_at',"TEXT NOT NULL DEFAULT ''"),
+                            ('visit_artifacts','updated_at',"TEXT NOT NULL DEFAULT ''"),
+                            ('imports','auto_analysis','INTEGER NOT NULL DEFAULT 1'),
+                        ]:
                             columns = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
                             if column not in columns:
-                                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+                                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
                     self.initialized = True
                 with db:
                     yield db
@@ -296,8 +309,10 @@ class VisitLibrary:
             analysis = dict(job) if job else None
             if analysis and analysis['state'] == 'running' and vid not in self.analysing:
                 analysis['state'] = 'interrupted'
+            doubao_jobs = [self.doubao_summary(row) for row in db.execute(
+                'SELECT * FROM doubao_jobs WHERE visit=? ORDER BY rowid DESC',(vid,))]
         return {'visit':visit,'photos':photos,'artifacts':order_artifacts(artifacts),'draft':draft,
-                'analysis':analysis,'suggested_eras':suggested_eras,'research':research}
+                'analysis':analysis,'suggested_eras':suggested_eras,'research':research,'doubao_jobs':doubao_jobs}
 
     def research_result(self,row):
         state = row['state']
@@ -724,6 +739,157 @@ class VisitLibrary:
                 raise ValueError('照片的库内原图校验失败')
             yield {'bytes':raw,'ext':ext,'meta':meta}
 
+    @staticmethod
+    def doubao_summary(row):
+        result = json.loads(row['result'])
+        return {'id':row['id'],'created_at':row['created_at'],'state':row['state'],'error':row['error'],
+                'count':len(json.loads(row['request'])['photos']),
+                'applied':result.get('applied',0),'candidates':result.get('candidates',0),
+                'unassigned':len(result.get('unassigned',[]))}
+
+    def create_doubao_job(self,data):
+        vid = data.get('visit')
+        selection = data.get('photos')
+        if not isinstance(selection,list) or not selection or any(not isinstance(pid,str) for pid in selection):
+            raise ValueError('请选择要交给豆包整理的照片')
+        wanted = set(selection)
+        if len(wanted)!=len(selection):
+            raise ValueError('照片选择不能重复')
+        with self.db() as db:
+            visit = dict(self.require_visit(db,vid))
+            selected = [photo for photo in chronology(self.photo_rows(db,vid)) if photo['id'] in wanted]
+            if len(selected)!=len(wanted):
+                raise ValueError('照片选择包含其他参观的照片')
+            revision = self.draft(db,vid)['revision']
+        job = uuid4().hex
+        directory = self.file('豆包任务/'+job)
+        directory.mkdir(parents=True)
+        pictures = []
+        try:
+            for index,photo in enumerate(selected,1):
+                key = f'P{index:03d}'
+                name = key+'.jpg'
+                source,_ = self.photo_path(photo['id'])
+                (directory / name).write_bytes(self.jpeg(source))
+                pictures.append({'id':key,'file':name,'photo':photo['id'],
+                                 'original':photo['original'],'captured':photo['captured']})
+            request = {'visit':{key:visit[key] for key in ('venue','exhibition','date')},'photos':pictures}
+            with self.db() as db:
+                db.execute("""INSERT INTO doubao_jobs (id,visit,created_at,request,revision,state)
+                              VALUES (?,?,?,?,?,'waiting')""",
+                           (job,vid,timestamp(),json.dumps(request,ensure_ascii=False),revision))
+        except (OSError,ValueError,sqlite3.Error):
+            shutil.rmtree(directory,ignore_errors=True)
+            raise
+        return self.doubao_job(vid,job)
+
+    def doubao_job(self,vid,job):
+        with self.db() as db:
+            row = db.execute('SELECT * FROM doubao_jobs WHERE id=? AND visit=?',(job,vid)).fetchone()
+            if not row:
+                raise ValueError('豆包任务不存在')
+        directory = self.file('豆包任务/'+row['id'])
+        request = json.loads(row['request'])
+        return {**self.doubao_summary(row),'directory':str(directory),
+                'prompt':visit_doubao.task_prompt(job,request['visit'],request['photos'],directory),
+                'result':json.loads(row['result']),'photos':request['photos']}
+
+    def watch_doubao_jobs(self,stop):
+        while not stop.wait(2):
+            try:
+                if (self.root / '档案.sqlite3').is_file():
+                    self.poll_doubao_jobs()
+            except (OSError,sqlite3.Error,ValueError) as exc:
+                print('豆包任务检查失败：'+str(exc),file=sys.stderr)
+
+    def poll_doubao_jobs(self):
+        with self.db() as db:
+            rows = db.execute("SELECT * FROM doubao_jobs WHERE state IN ('waiting','invalid')").fetchall()
+        for row in rows:
+            try:
+                directory = self.file('豆包任务/'+row['id'])
+                path = directory / 'result.json'
+                if not path.exists() and not path.is_symlink():
+                    continue
+                info = path.lstat()
+                signature = f'{info.st_ino}:{info.st_mtime_ns}:{info.st_size}'
+                if row['signature']==signature:
+                    continue
+            except (OSError,ValueError):
+                continue
+            pictures = json.loads(row['request'])['photos']
+            try:
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError('结果须为任务目录内的实际 JSON 文件')
+                with os.fdopen(os.open(path,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK),'rb') as file:
+                    if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                        raise ValueError('结果须为实际文件')
+                    raw = file.read(32*1024*1024+1)
+                if len(raw)>32*1024*1024:
+                    raise ValueError('结果文件超过 32 MB')
+                result = visit_doubao.checked_result(raw.decode('utf-8-sig'),row['id'],
+                    (photo['id'] for photo in pictures),self.clean_fields,text)
+            except (OSError,ValueError,RecursionError) as exc:
+                with self.db() as db:
+                    db.execute("""UPDATE doubao_jobs SET state='invalid',error=?,signature=?
+                                  WHERE id=? AND state IN ('waiting','invalid')""",
+                               (str(exc),signature,row['id']))
+                continue
+            if self.apply_doubao_result(row,pictures,result):
+                for photo in pictures:
+                    try:
+                        (directory / photo['file']).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+    def apply_doubao_result(self,row,pictures,result):
+        vid = row['visit']
+        ids = {photo['id']:photo['photo'] for photo in pictures}
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT state FROM doubao_jobs WHERE id=?',(row['id'],)).fetchone()['state']=='done':
+                return False
+            available = {photo['id']:photo for photo in self.photo_rows(db,vid)}
+            draft = self.draft(db,vid)
+            new_groups = []
+            replaced = set()
+            for group in result['groups']:
+                members = [ids[photo['id']] for photo in group['photos']]
+                if any(pid not in available or available[pid]['artifacts'] for pid in members):
+                    group['candidate_reason'] = '包含已归档或不再可用的照片'
+                    continue
+                if draft['revision']!=row['revision']:
+                    group['candidate_reason'] = '任务开始后分组已更新'
+                    continue
+                fields = {**group['fields'],'notes':text(visit_doubao.evidence_notes(group),12000)}
+                anchor = ''
+                for photo,pid in zip(group['photos'],members):
+                    saved = available[pid]
+                    role = saved['role'] or photo['role']
+                    if role=='展签' and not anchor:
+                        anchor = pid
+                    meta = saved['meta']
+                    if photo['label_text'] and not meta.get('doubao_label_text'):
+                        meta['doubao_label_text'] = photo['label_text']
+                    db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
+                               (saved['name'] or photo['name'],role,saved['description'] or photo['description'],
+                                json.dumps(meta,ensure_ascii=False),pid))
+                replaced.update(members)
+                new_groups.append({'id':uuid4().hex,'name':fields['name'],'fields':fields,
+                                   'photos':members,'anchor':anchor})
+            if new_groups:
+                remaining = []
+                for group in draft['groups']:
+                    members = [pid for pid in group['photos'] if pid not in replaced]
+                    if members or not group['photos']:
+                        remaining.append({**group,'photos':members,'anchor':group['anchor'] if group['anchor'] in members else ''})
+                groups = self.clean_groups(remaining+new_groups,available)
+                self.write_draft(db,vid,draft['revision'],groups)
+            report = {**result,'applied':len(new_groups),'candidates':len(result['groups'])-len(new_groups)}
+            db.execute("UPDATE doubao_jobs SET state='done',error='',result=? WHERE id=?",
+                       (json.dumps(report,ensure_ascii=False),row['id']))
+        return True
+
     def analyse(self,data,automatic=False):
         vid = data['visit']
         with self.db() as db:
@@ -882,8 +1048,8 @@ class VisitLibrary:
         job = uuid4().hex
         with self.db() as db:
             self.require_visit(db,data['visit'])
-            db.execute('INSERT INTO imports(id,visit,source,trash,state) VALUES (?,?,?,?,?)',
-                       (job,data['visit'],str(directory),data.get('trash') is True,'queued'))
+            db.execute('INSERT INTO imports(id,visit,source,trash,state,auto_analysis) VALUES (?,?,?,?,?,?)',
+                       (job,data['visit'],str(directory),data.get('trash') is True,'queued',data.get('auto_analysis') is not False))
             db.executemany('INSERT INTO import_files(job,position,name,identity) VALUES (?,?,?,?)',
                            [(job,position,files[index]['name'],files[index]['identity']) for position,index in enumerate(selection)])
         return self.resume(job)
@@ -913,7 +1079,7 @@ class VisitLibrary:
                 with self.db() as db:
                     added = db.execute("""SELECT 1 FROM import_files i JOIN photos p ON p.id=i.photo
                         WHERE i.job=? AND p.analysis IS NULL LIMIT 1""",(job,)).fetchone()
-                if added and sys.platform=='darwin':
+                if added and batch['auto_analysis'] and sys.platform=='darwin':
                     try:
                         self.analyse({'visit':batch['visit']},automatic=True)
                     except ValueError:
