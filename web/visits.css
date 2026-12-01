@@ -42,8 +42,21 @@ summary{cursor:pointer;color:var(--green)}
 #doubaoDirectory,#doubaoInputDirectory{display:block;overflow-wrap:anywhere;margin:4px 0 8px;color:var(--muted)}
 #doubaoPrompt{line-height:1.6}
 #doubaoPhotos small{font-size:13px}
-#doubaoResult details{margin:10px 0;padding:8px 10px;background:var(--editable);border-radius:var(--radius)}
+.doubao-result-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;margin:10px 0}
+#doubaoResult details{padding:8px 10px;background:var(--editable);border-radius:var(--radius);overflow-wrap:anywhere}
 #doubaoResult li{overflow-wrap:anywhere}
+.doubao-result-row>button{margin:4px 0}
+#doubaoAdoptionTargetName{margin:6px 0 12px}
+.doubao-change-list{width:100%;table-layout:fixed;border-collapse:collapse;margin:8px 0 12px}
+.doubao-change-list :is(th,td){padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.doubao-change-list th:first-child{width:28%}
+.doubao-change-list thead th{font-weight:500;color:var(--muted);font-size:13px}
+.doubao-change-list td label{align-items:start;margin:0}
+.doubao-change-list td input{margin:4px 0 0}
+.doubao-change-list small{display:block;color:var(--muted)}
+.doubao-change-list .notes{margin:0}
+.doubao-adoption-footer{position:sticky;bottom:0;justify-content:space-between;background:var(--panel);padding:8px 0}
+@media(max-width:560px){.doubao-result-row{grid-template-columns:minmax(0,1fr)}.doubao-change-list :is(th,td){padding:5px}}
 progress{width:100%;accent-color:var(--green)}
 .photo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,152px),1fr));gap:8px;margin:9px 0}
 .photo-card{background:var(--editable);overflow:hidden;border-radius:var(--radius);min-width:0}

@@ -357,7 +357,11 @@ server.main()
             legacy_job=get('doubao-job',visit=doubao_visit,id=archived_task['id'])
             assert legacy_job['input_directory']==legacy_job['directory']
             assert str(legacy_folder/'P001.jpg') in legacy_job['prompt']
-            reply(archived_task,[sample],['P003'])
+            suggestion={**sample,'fields':{**sample['fields'],'name':'三羊罍候选名','collection':'候选馆藏',
+                                           'description':'候选说明'},
+                        'photos':[{'id':'P001','role':'展签','label_text':'新展签文字'},
+                                  {'id':'P002','name':'候选全景名称','description':'候选照片说明'}]}
+            reply(archived_task,[suggestion],['P003'])
             candidate=completed(archived_task,'done')
             assert candidate['candidates']==1 and candidate['unassigned']==1 and candidate['applied']==0
             assert '已归档' in candidate['result']['groups'][0]['candidate_reason']
@@ -369,6 +373,38 @@ server.main()
             assert not list(legacy_folder.glob('P*.jpg'))
             assert [path.read_bytes() for path in paths]==original_bytes
 
+            arguments={'visit':doubao_visit,'job':archived_task['id'],'group':0}
+            preview=get('doubao-candidate',**arguments)
+            target,=preview['targets']
+            candidates={change['id']:change for change in target['changes']}
+            assert candidates['artifact:name']['current']=='三羊铜罍'
+            assert candidates['artifact:name']['suggested']=='三羊罍候选名'
+            assert candidates[photo2+':name']['current']=='器物全景'
+            assert get('detail',id=doubao_visit)['doubao_jobs'][0]['adopted']==0
+            selection=['artifact:collection',photo2+':name',photo1+':label_text']
+            submit={**arguments,'target':target['id'],'version':target['version'],'changes':selection}
+            post('adopt-doubao-result',ok=False,**{**submit,'target':aid})
+            post('save-artifact',id=target['id'],fields={'collection':'手工补过的馆藏'})
+            post('adopt-doubao-result',ok=False,**submit)
+            assert get('detail',id=doubao_visit)['artifacts'][0]['collection']=='手工补过的馆藏'
+            updated_target,=get('doubao-candidate',**arguments)['targets']
+            assert post('adopt-doubao-result',**{**submit,'version':updated_target['version']})['updated']==3
+            after=get('detail',id=doubao_visit)
+            saved_artifact,=after['artifacts']
+            assert (saved_artifact['name'],saved_artifact['description'],saved_artifact['collection'])==(
+                '三羊铜罍','文物说明\n\n第二段','候选馆藏')
+            saved_photos={photo['id']:photo for photo in after['photos']}
+            assert saved_photos[photo2]['name']=='候选全景名称'
+            assert saved_photos[photo2]['description']=='照片说明'
+            assert saved_photos[photo1]['meta']['ocr_correction']=='新展签文字'
+            assert saved_photos[photo1]['meta']['doubao_label_text']=='三羊铜罍\n商代'
+            assert saved_photos[photo1]['artifacts']==[target['id']] and not saved_photos[photo3]['artifacts']
+            assert after['doubao_jobs'][0]['adopted']==1
+            post('adopt-doubao-result',ok=False,**{**submit,'version':updated_target['version']})
+            remaining_changes=get('doubao-candidate',**arguments)['targets'][0]['changes']
+            assert selection[0] not in {change['id'] for change in remaining_changes}
+            assert 'artifact:name' in {change['id'] for change in remaining_changes}
+
             changing=post('create-doubao-job',visit=doubao_visit,photos=[photo3])
             current_draft=get('detail',id=doubao_visit)['draft']
             saved=post('save-groups',visit=doubao_visit,revision=current_draft['revision'],
@@ -376,7 +412,7 @@ server.main()
             reply(changing,[{'fields':{'name':'自动候选'},'photos':[{'id':'P001'}]}],[])
             assert completed(changing,'done')['candidates']==1
             assert get('detail',id=doubao_visit)['draft']['revision']==saved['revision']
-            print('PASS: 文博足迹原有流程，以及豆包目录任务、部分选图、自动回填和分组冲突保护')
+            print('PASS: 文博足迹原有流程、豆包目录任务、自动回填、归档候选逐项采纳及冲突保护')
         finally:
             proc.terminate()
             proc.wait(timeout=15)

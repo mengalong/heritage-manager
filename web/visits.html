@@ -86,6 +86,20 @@
       </section>
       <div id="doubaoResult"></div>
     </section>
+    <form id="doubaoAdoption" hidden>
+      <div class="heading"><h3 id="doubaoAdoptionTitle"></h3><button id="doubaoAdoptionBack" type="button">返回结果</button></div>
+      <label id="doubaoTargetLabel" hidden>要更新的档案<select id="doubaoAdoptionTarget"></select></label>
+      <p id="doubaoAdoptionTargetName" class="muted"></p>
+      <div id="doubaoCompareControls" class="actions">
+        <button id="doubaoSelectChanges" type="button">全选变化</button>
+        <button id="doubaoClearChanges" type="button">清空选择</button>
+      </div>
+      <div id="doubaoChanges"></div>
+      <div class="actions doubao-adoption-footer">
+        <span id="doubaoAdoptionCount" class="muted" role="status"></span>
+        <button id="doubaoAdoptionSave" type="submit" class="primary">确认更新所选字段</button>
+      </div>
+    </form>
     <p id="doubaoError" role="alert" class="error"></p>
   </dialog>
   <dialog id="visitReview" class="wide" aria-labelledby="reviewTitle">

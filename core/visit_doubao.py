@@ -1,6 +1,7 @@
 """On-disk exchange format for a manually started Doubao Work task."""
 
 import json
+from hashlib import sha256
 from urllib.parse import urlsplit
 
 from .visit_analysis import ARTIFACT_FIELDS
@@ -109,3 +110,31 @@ def evidence_notes(group):
             for source in group['sources']
         ))
     return '\n\n'.join(filter(None,notes))
+
+
+def adoption_target(group, artifact, photos, recognition_text):
+    current = artifact['fields']
+    proposed = dict(group['fields'])
+    old_notes = current.get('notes','')
+    notes = evidence_notes(group)
+    if notes and notes not in old_notes:
+        proposed['notes'] = '\n\n'.join(filter(None,(old_notes,notes)))[:12000]
+    else:
+        proposed.pop('notes',None)
+    changes = []
+    for key,label in ARTIFACT_FIELDS:
+        before,after = current.get(key,''),proposed.get(key,'')
+        if after and before!=after:
+            label = '备注与出处（追加）' if key=='notes' else label
+            changes.append({'id':'artifact:'+key,'field':key,'label':label,'current':before,'suggested':after})
+    for photo,candidate in photos:
+        name = photo['original']+(' · 同时关联其他文物' if len(photo['artifacts'])>1 else '')
+        for key,label in [('name','照片名称'),('role','照片角色'),('description','照片说明'),('label_text','展签文字')]:
+            before = recognition_text(photo) if key=='label_text' else photo[key]
+            after = candidate.get(key,'')
+            if after and before!=after:
+                changes.append({'id':photo['id']+':'+key,'photo':photo['id'],'photo_name':name,'field':key,
+                                'label':label,'current':before,'suggested':after})
+    target = {'id':artifact['id'],'name':current['name'],'changes':changes}
+    target['version'] = sha256(json.dumps(target,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+    return target
