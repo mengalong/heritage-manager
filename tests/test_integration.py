@@ -183,7 +183,7 @@ def main():
             r=subprocess.run([sys.executable,str(app/script),*map(str,params)],cwd=td,text=True,capture_output=True,timeout=120)
             assert (r.returncode==0)==ok, r.stdout+r.stderr
             return r.stdout+r.stderr
-        assert '1.8.2' in run('build.py','--version')
+        assert '1.9.0' in run('build.py','--version')
         run('migrate_project.py','--source',old,'--dry-run');assert not (app/'projects/ancient_america').exists()
         run('migrate_project.py','--source',old);p=app/'projects/ancient_america';assert (p/'documents/原始手册.docx').read_bytes()==src_doc.read_bytes();assert (p/'manifest.json').read_bytes()==(old/'manifest.json').read_bytes()
         assert all((old/k).read_bytes()==v for k,v in before.items());assert (p/'output/历史成果.txt').exists();assert (p/'cache/render/old.jpg').exists()
@@ -201,6 +201,7 @@ def main():
             url=proc.stdout.readline().strip();assert url.startswith('http://127.0.0.1:'),url
             ss=requests.Session();ss.trust_env=False
             page=ss.get(url,timeout=10);assert page.status_code==200 and page.headers.get('Cache-Control')=='no-store'
+            assert 'V1.9.0' in page.text
             token=re.search(r"token='([^']+)'",page.text)[1];headers={'X-Heritage-Token':token,'Origin':url}
             def get(action,**params):
                 return ss.get(url+'/api/'+action,params={'project':'ancient_america',**params},timeout=30)
