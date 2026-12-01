@@ -98,6 +98,10 @@ progress{width:100%;accent-color:var(--green)}
 .archive-section>p{margin-top:6px}
 .archive-narrative{max-width:70ch;line-height:1.75}
 .archive-narrative a{overflow-wrap:anywhere}
+.archive-section h4{margin:8px 0 4px}
+.archive-sources{margin:8px 0 0;padding-left:20px;overflow-wrap:anywhere}
+.archive-sources li+li{margin-top:5px}
+.archive-sources small{display:block}
 .description-search{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:10px 0}
 .description-search label{margin:0}
 .description-search label:first-child{flex:1 1 220px;min-width:0}
@@ -202,6 +206,11 @@ dialog.viewer-dialog{position:fixed;inset:0;width:100dvw;height:100dvh;max-width
 .archive-field-grid .period-field{margin:0}
 .archive-field-grid :is([data-archive-field="start"],[data-archive-field="end"]){max-width:11ch}
 .archive-field-grid textarea{min-height:7rem}
+.archive-source-row{margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:6px}
+.archive-source-row details{margin:8px 0}
+.archive-source-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:2px 6px;
+  margin-top:6px;max-height:12rem;overflow:auto}
+.archive-source-options label{margin:0}
 [data-expanded-description] .archive-edit-columns{grid-template-columns:minmax(0,1fr)}
 [data-expanded-description] .archive-attributes{display:none}
 #artifactEditor [data-expanded-description] .archive-description textarea{min-height:clamp(17rem,61dvh,54rem)}

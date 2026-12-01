@@ -4,7 +4,7 @@ import json
 from hashlib import sha256
 from urllib.parse import urlsplit
 
-from .visit_analysis import ARTIFACT_FIELDS, SCHEMES, era_suggestion
+from .visit_analysis import ARTIFACT_FIELDS, NOTES_LIMIT, OBJECT_STATUSES, SCHEMES, era_suggestion
 
 PHOTO_ROLES = ('全景','局部','展签','环境照','其他')
 ROLE_ALIASES = {
@@ -14,6 +14,51 @@ ROLE_ALIASES = {
     '场景照':'环境照','现场照':'环境照','其他照片':'其他',
 }
 SCENE_CATEGORIES = ('场馆外观','入口与公共空间','展厅与展陈','展览导览','参观记录','其他场景')
+STATUS_ALIASES = {'原品':'原件','真品':'原件','复制件':'复制品','仿制品':'复制品','复原品':'复原件'}
+
+
+def merge_sources(*lists):
+    sources = {}
+    for entries in lists:
+        for source in entries:
+            key = source['url'] or source['title']
+            item = sources.setdefault(key,{**source,'fields':[]})
+            if not item['title']:
+                item['title'] = source['title']
+            item['fields'] = list(dict.fromkeys(item['fields']+source['fields']))
+    return list(sources.values())
+
+
+def without_source_fields(sources, removed):
+    result = []
+    for source in sources:
+        remaining = [key for key in source['fields'] if key not in removed]
+        if remaining or not source['fields']:
+            result.append({**source,'fields':remaining})
+    return result
+
+
+def clean_sources(value, clean_text):
+    if not isinstance(value,list):
+        raise ValueError('资料出处必须使用数组')
+    allowed = dict(ARTIFACT_FIELDS)
+    sources = []
+    for source in value:
+        if not isinstance(source,dict):
+            raise ValueError('资料出处格式无效')
+        title = clean_text(source.get('title',''),500)
+        url = clean_text(source.get('url',''),1800)
+        keys = source.get('fields',[])
+        if not isinstance(keys,list) or any(not isinstance(key,str) or key not in allowed and key!='address'
+                                           for key in keys):
+            raise ValueError('出处含未知的文物字段')
+        if url:
+            parts = urlsplit(url)
+            if parts.scheme not in ('http','https') or not parts.hostname or parts.username is not None:
+                raise ValueError('资料出处需使用可访问的网页地址')
+        if title or url:
+            sources.append({'title':title,'url':url,'fields':[key for key in keys if key in allowed]})
+    return merge_sources(sources)
 
 
 def role_value(value):
@@ -70,10 +115,12 @@ def task_prompt(job_id, visit, photos, directory, saved_periods):
 
 把同一件文物的全景、局部和展签放在 groups。可辨认的历史建筑、考古遗址和遗迹也放在 groups。角色 role 只用以下词：{'、'.join(PHOTO_ROLES)}。具体角度或所拍部位写在照片名称和说明里，文物展签原文放在 label_text。
 非文物照片放在 scenes。category 只用以下词：{'、'.join(SCENE_CATEGORIES)}。同一场景用一个清楚具体的分组名称，例如「博物馆大门」「博物馆大厅」「通史展序厅」「展览导览图」。未知具体展品但看得出是展柜、墙面或展览文字时，按可见内容归到相应场景，例如「展柜待辨」或「展览说明牌」，不要猜测文物名称。照片写可见内容，场景照由系统标为环境照。
-结合展签和联网查证完善文物资料，优先引用馆藏页面、展览图录和考古报告。参观场馆和馆藏机构分别判断。
-无依据的字段留空。存在分歧时，把各说法及出处写进 conflicts，争议字段留空。sources 的 fields 记录该来源支持的字段键名。
+结合展签和联网查证完善文物资料，优先引用馆藏页面、展览图录和考古报告。馆藏信息只填写 collection（馆藏机构），有依据时填机构正式名称。借展或展示复制品时，不能把拍摄场馆直接当作馆藏机构。只知道地址、不知道机构时留空。
+无依据的字段留空。存在分歧时，把各说法及出处写进 conflicts，争议字段留空。sources 的 fields 记录该来源直接支持的已填写字段键名。通用参考可以用空数组。
 每个照片编号必须在 groups、scenes、unassigned 中恰好出现一次。能辨认画面就尽量归组。只有文件无法读取或画面无法判断时，才放入 unassigned。
 fields 使用以下字段：{fields}。字段值用文本。type 是上位文物类目（如青铜器），kind 是具体器类（如鼎），material 是实际材质（如青铜），arch_type 是特定考古文化下有依据的类型（如仰韶文化的半坡类型）。
+object_status 判断画面所拍实物，使用「{'、'.join(OBJECT_STATUSES)}」。已知所拍为复制品、复原件、拓片或模型时，original_ref 写对应原件的名称、馆藏编号或可核实的馆藏链接。若原件与展出件的年代都可查证，年代字段用于原件的历史归类，展出件的制作时间另写入 notes 并注明。
+original_function 填有依据的原用途。inscription 抄录文物本体上的铭文并保留换行，inscription_reading 写释读、译文或解释。展签原文仍放在照片的 label_text。
 年代原文放 era_raw。scheme 与 period 按下列词表优先使用规范名称，例如商代 → 商，前古典时期 → 前古典期：
 {schemes}
 phase 的早中晚分段用「早期」「中期」「晚期」。专门分期或词表未覆盖的体系与时期，只有资料明确记载时才按规范名称填写，附上出处。资料只写朝代或时期时，不从朝代起止年推算单件文物年代。start 和 end 仅有依据时填写整数年份文本，公元前用负数，不用 0。
@@ -119,29 +166,19 @@ def checked_result(raw, job_id, selected, clean_fields, clean_text):
         return photos
 
     groups = []
-    field_names = dict(ARTIFACT_FIELDS)
     for group in array(data.get('groups'), '分组'):
         if not isinstance(group, dict):
             raise ValueError('分组格式无效')
-        fields = clean_fields(group.get('fields'))
+        data_fields = group.get('fields')
+        if isinstance(data_fields,dict) and 'object_status' in data_fields:
+            status = clean_text(data_fields['object_status'],80)
+            if status and status not in OBJECT_STATUSES:
+                data_fields = {**data_fields,'object_status':STATUS_ALIASES.get(status,'待鉴别')}
+        fields = clean_fields(data_fields)
         fields['name'] = clean_text(fields['name'],160)
         normalize_era(fields)
         photos = photos_in(group)
-        sources = []
-        for source in array(group.get('sources', []), '资料出处'):
-            if not isinstance(source, dict):
-                raise ValueError('资料出处格式无效')
-            title = clean_text(source.get('title',''),500)
-            url = clean_text(source.get('url',''),1800)
-            keys = array(source.get('fields', []), '出处支持字段')
-            if any(not isinstance(key,str) or key not in field_names for key in keys):
-                raise ValueError('出处含未知的文物字段')
-            if url:
-                parts = urlsplit(url)
-                if parts.scheme not in ('http','https') or not parts.hostname or parts.username is not None:
-                    raise ValueError('资料出处需使用可访问的网页地址')
-            if title or url:
-                sources.append({'title':title,'url':url,'fields':keys})
+        sources = clean_sources(group.get('sources',[]),clean_text)
         conflicts = clean_text(group.get('conflicts',''),12000)
         groups.append({'fields':fields,'photos':photos,'sources':sources,'conflicts':conflicts})
     scenes = []
@@ -158,17 +195,31 @@ def checked_result(raw, job_id, selected, clean_fields, clean_text):
 
 
 def evidence_notes(group):
-    fields = dict(ARTIFACT_FIELDS)
     notes = [group['fields'].get('notes','')]
     if group['conflicts']:
         notes.append('资料分歧\n'+group['conflicts'])
-    if group['sources']:
-        notes.append('资料出处\n'+'\n'.join(
-            ' · '.join(filter(None,(source['title'],source['url'],
-                                  '、'.join(fields[key] for key in source['fields']))))
-            for source in group['sources']
-        ))
     return '\n\n'.join(filter(None,notes))
+
+
+def source_changes(current, proposed, sources):
+    def display(items):
+        return '\n'.join(' · '.join(filter(None,(item['title'],item['url']))) for item in items)
+
+    previous = current.get('sources',[])
+    for key,label in [('', '通用参考'),*ARTIFACT_FIELDS]:
+        if key and not proposed.get(key):
+            continue
+        keys = [key] if key else []
+        before = [{**source,'fields':keys} for source in previous if key in (source['fields'] or [''])]
+        suggested = [{**source,'fields':keys} for source in sources if key in (source['fields'] or [''])]
+        if not suggested:
+            continue
+        requires = 'artifact:'+key if key and current.get(key,'')!=proposed[key] else ''
+        if not requires and merge_sources(before,suggested)==before:
+            continue
+        yield {'id':'sources:'+key,'field':'sources','label':label+'出处' if key else label,
+               'current':display(before),'suggested':display(suggested),
+               'source_entries':suggested,'requires':requires}
 
 
 def adoption_target(group, artifact, photos, recognition_text):
@@ -177,15 +228,16 @@ def adoption_target(group, artifact, photos, recognition_text):
     old_notes = current.get('notes','')
     notes = evidence_notes(group)
     if notes and notes not in old_notes:
-        proposed['notes'] = '\n\n'.join(filter(None,(old_notes,notes)))[:12000]
+        proposed['notes'] = '\n\n'.join(filter(None,(old_notes,notes)))[:NOTES_LIMIT]
     else:
         proposed.pop('notes',None)
     changes = []
     for key,label in ARTIFACT_FIELDS:
         before,after = current.get(key,''),proposed.get(key,'')
         if after and before!=after:
-            label = '备注与出处（追加）' if key=='notes' else label
+            label = '备注（追加）' if key=='notes' else label
             changes.append({'id':'artifact:'+key,'field':key,'label':label,'current':before,'suggested':after})
+    changes.extend(source_changes(current,proposed,group['sources']))
     for photo,candidate in photos:
         name = photo['original']+(' · 同时关联其他文物' if len(photo['artifacts'])>1 else '')
         for key,label in [('name','照片名称'),('role','照片角色'),('description','照片说明'),('label_text','展签文字')]:

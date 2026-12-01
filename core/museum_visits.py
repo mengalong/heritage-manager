@@ -24,7 +24,8 @@ from . import image_search, visit_doubao
 from .image_helpers import EXTS, IMAGE_FORMAT_EXTENSIONS, require_heif
 from .projects import config, project_lock
 from .visit_analysis import (
-    ARTIFACT_FIELDS, FACETS, PERIOD_YEARS, PINNED, SCHEMES, chronology, era_suggestion, order_artifacts, suggest_groups,
+    ARTIFACT_FIELDS, FACETS, NOTES_LIMIT, OBJECT_STATUSES, PERIOD_YEARS, PINNABLE, PINNED, SCHEMES,
+    chronology, era_suggestion, order_artifacts, preserve_legacy_address, suggest_groups,
 )
 
 SCHEMA = """
@@ -216,9 +217,29 @@ class VisitLibrary:
                             columns = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
                             if column not in columns:
                                 db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                        self.migrate_artifact_addresses(db)
                     self.initialized = True
                 with db:
                     yield db
+
+    @staticmethod
+    def migrate_artifact_addresses(db):
+        for row in db.execute("SELECT id,fields FROM artifacts WHERE json_type(fields,'$.address') IS NOT NULL").fetchall():
+            fields = json.loads(row['fields'])
+            preserve_legacy_address(fields)
+            db.execute('UPDATE artifacts SET fields=? WHERE id=?',(json.dumps(fields,ensure_ascii=False),row['id']))
+        for row in db.execute('SELECT visit,groups FROM drafts').fetchall():
+            groups = json.loads(row['groups'])
+            changed = False
+            for group in groups:
+                if 'address' in group.get('fields',{}):
+                    preserve_legacy_address(group['fields'])
+                    changed = True
+            if changed:
+                db.execute('UPDATE drafts SET groups=? WHERE visit=?',(json.dumps(groups,ensure_ascii=False),row['visit']))
+        pinned = db.execute("SELECT value FROM settings WHERE key='pinned'").fetchone()
+        if pinned and 'address' in (fields:=json.loads(pinned['value'])):
+            db.execute("UPDATE settings SET value=? WHERE key='pinned'",(json.dumps([key for key in fields if key!='address']),))
 
     def file(self, relative):
         target = self.root / relative
@@ -350,19 +371,16 @@ class VisitLibrary:
         return rows
 
     def artifact_rows(self,db):
-        venues = {}
         visits = {}
-        for row in db.execute("""SELECT DISTINCT l.artifact,v.id,v.venue FROM links l
-            JOIN photos p ON p.id=l.photo JOIN visits v ON p.visit=v.id"""):
-            venues.setdefault(row['artifact'],set()).add(row['venue'])
-            visits.setdefault(row['artifact'],set()).add(row['id'])
+        for row in db.execute("SELECT DISTINCT l.artifact,p.visit FROM links l JOIN photos p ON p.id=l.photo"):
+            visits.setdefault(row['artifact'],set()).add(row['visit'])
         research = {(row['artifact'],row['name']):self.research_result(row)
                     for row in db.execute('SELECT * FROM visit_research WHERE artifact IS NOT NULL ORDER BY rowid')}
         artifacts = []
         for row in db.execute('SELECT * FROM artifacts ORDER BY rowid'):
             aid = row['id']
             fields = json.loads(row['fields'])
-            artifacts.append({'id':aid,**fields,'updated_at':row['updated_at'],'venues':sorted(venues.get(aid,[])),
+            artifacts.append({'id':aid,**fields,'updated_at':row['updated_at'],
                               'visits':sorted(visits.get(aid,[])),
                               'research':research.get((aid,fields.get('name')))})
         return artifacts
@@ -387,17 +405,18 @@ class VisitLibrary:
             for row in db.execute("""SELECT l.artifact,l.photo FROM links l JOIN photos p ON l.photo=p.id
                 ORDER BY CASE p.role WHEN '全景' THEN 0 WHEN '展签' THEN 2 ELSE 1 END,p.position"""):
                 cover.setdefault(row['artifact'],row['photo'])
-            options = {key:sorted({val for row in rows for val in
-                                  (row['venues'] if key=='venue' else [row.get(key,'')]) if val}) for key in FACETS}
+            options = {key:sorted({row[key] for row in rows if row.get(key)}) for key in FACETS}
             matches = []
             for row in rows:
-                if any(value and (value not in row['venues'] if key=='venue' else row.get(key,'') != value)
+                if any(value and row.get(key,'') != value
                        for key,value in filters.items() if key in FACETS):
                     continue
                 matches.append({**row,'cover':cover.get(row['id'])})
-        return {'items':order_artifacts(matches),'options':options,'pinned':self.pinned(),'fields':ARTIFACT_FIELDS,
+        return {'items':order_artifacts(matches),'options':options,'pinned':self.pinned(),
+                'pinnable':PINNABLE,'fields':ARTIFACT_FIELDS,
                 'schemes':SCHEMES,'period_years':PERIOD_YEARS,'saved_periods':saved_periods,
-                'photo_roles':visit_doubao.PHOTO_ROLES,'scene_categories':visit_doubao.SCENE_CATEGORIES}
+                'photo_roles':visit_doubao.PHOTO_ROLES,'scene_categories':visit_doubao.SCENE_CATEGORIES,
+                'object_statuses':OBJECT_STATUSES}
 
     def artifact_detail(self, aid):
         with self.db() as db:
@@ -419,8 +438,7 @@ class VisitLibrary:
 
     def set_pinned(self,data):
         selection = data.get('fields')
-        keys = {key for key,_ in ARTIFACT_FIELDS} - {'name','description','notes'}
-        if not isinstance(selection,list) or any(not isinstance(key,str) or key not in keys for key in selection):
+        if not isinstance(selection,list) or any(not isinstance(key,str) or key not in PINNABLE for key in selection):
             raise ValueError('属性选择无效')
         with self.db() as db:
             db.execute("INSERT OR REPLACE INTO settings VALUES ('pinned',?)",(json.dumps(list(dict.fromkeys(selection))),))
@@ -576,8 +594,16 @@ class VisitLibrary:
     def clean_fields(data,require_name=True):
         if not isinstance(data,dict):
             raise ValueError('文物资料格式无效')
-        fields = {key:text(data[key],12000 if key in ('description','notes','context','provenance') else 500)
+        long_fields = {'description','notes','context','provenance','inscription','inscription_reading'}
+        fields = {key:text(data[key],NOTES_LIMIT if key in long_fields else 1800 if key=='original_ref' else 500)
                   for key,_ in ARTIFACT_FIELDS if key in data}
+        if 'address' in data:
+            fields['address'] = text(data['address'],500)
+            preserve_legacy_address(fields)
+        if 'sources' in data:
+            fields['sources'] = visit_doubao.clean_sources(data['sources'],text)
+        if fields.get('object_status') and fields['object_status'] not in OBJECT_STATUSES:
+            raise ValueError('请选择有效的原件或复制品类型')
         if require_name and not fields.get('name'):
             raise ValueError('请输入文物名称')
         for key in ('start','end'):
@@ -611,7 +637,8 @@ class VisitLibrary:
             group = next((group for group in draft['groups'] if group['id']==data.get('group')),None)
             if not group or not group['photos']:
                 raise ValueError('分组需要至少一张照片')
-            aid = self.archive_group(db,vid,group,data.get('fields',{}),data.get('artifact'),timestamp())
+            fields = self.clean_fields(data.get('fields',{}),require_name=False)
+            aid = self.archive_group(db,vid,group,{**group['fields'],**fields},data.get('artifact'),timestamp())
             self.write_draft(db,vid,draft['revision'],[other for other in draft['groups'] if other['id']!=group['id']])
         return {'id':aid}
 
@@ -740,7 +767,7 @@ class VisitLibrary:
         mapping = {'年代 / 制作时间':'era_raw','所属文明':'culture','文物类型':'type','材质':'material',
                    '馆藏机构':'collection','馆藏编号':'catalog','出土地 / 发现地':'site','出土 / 发现时间':'discovered',
                    '制作者 / 创作者':'maker','制作工艺':'technique','尺寸':'dimensions','保存状况':'condition',
-                   '馆藏地点 / 地址':'address','发现 / 考古背景':'context','流传与入藏信息':'provenance'}
+                   '发现 / 考古背景':'context','流传与入藏信息':'provenance'}
         images = []
         with self.db() as db:
             row = db.execute('SELECT fields FROM artifacts WHERE id=?',(aid,)).fetchone()
@@ -863,6 +890,8 @@ class VisitLibrary:
         if type(index) is not int or not 0<=index<len(groups) or not groups[index].get('candidate_reason'):
             raise ValueError('请选择一组补充资料候选')
         group = groups[index]
+        group['fields'] = self.clean_fields(group['fields'])
+        group['sources'] = visit_doubao.clean_sources(group['sources'],text)
         ids = {photo['id']:photo['photo'] for photo in json.loads(row['request'])['photos']}
         observations = {ids[photo['id']]:photo for photo in group['photos']}
         available = {photo['id']:photo for photo in self.photo_rows(db,vid) if photo['id'] in observations}
@@ -896,15 +925,25 @@ class VisitLibrary:
                 raise ValueError('当前资料已更新，请返回结果重新对照后确认')
             artifact_updates = {}
             photo_updates = {}
-            for key in set(selected):
+            source_updates = []
+            for key in dict.fromkeys(selected):
                 change = proposed[key]
+                if change['field']=='sources':
+                    if change['requires'] and change['requires'] not in selected:
+                        raise ValueError('采纳此出处时，请同时选择它支持的候选字段')
+                    source_updates.extend(change['source_entries'])
+                    continue
                 pid = change.get('photo')
                 updates = photo_updates.setdefault(pid,{}) if pid else artifact_updates
                 updates[change['field']] = change['suggested']
             aid = target['id']
             now = timestamp()
-            if artifact_updates:
-                fields = self.clean_fields({**artifacts[aid]['fields'],**artifact_updates})
+            if artifact_updates or source_updates:
+                original = artifacts[aid]['fields']
+                fields = self.clean_fields({**original,**artifact_updates})
+                if 'sources' in original or source_updates:
+                    retained = visit_doubao.without_source_fields(original.get('sources',[]),artifact_updates)
+                    fields['sources'] = visit_doubao.merge_sources(retained,source_updates)
                 db.execute('UPDATE artifacts SET fields=?,updated_at=? WHERE id=?',
                            (json.dumps(fields,ensure_ascii=False),now,aid))
             for pid,updates in photo_updates.items():
@@ -997,7 +1036,8 @@ class VisitLibrary:
                        for pid in members):
                     group['candidate_reason'] = '包含已手动归入场景的照片'
                     continue
-                fields = {**group['fields'],'notes':text(visit_doubao.evidence_notes(group),12000)}
+                fields = {**group['fields'],'notes':text(visit_doubao.evidence_notes(group),NOTES_LIMIT),
+                          'sources':group['sources']}
                 anchor = ''
                 for photo,pid in zip(group['photos'],members):
                     saved = available[pid]

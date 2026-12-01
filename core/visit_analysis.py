@@ -46,14 +46,29 @@ YEAR_RANGE = re.compile(
 ARTIFACT_FIELDS = [
     ('name','文物名称'),('era_raw','年代原文'),('scheme','分期体系'),('period','历史时期'),
     ('phase','细分年代'),('start','最早年份'),('end','最晚年份'),('culture','考古文化'),
-    ('arch_type','考古类型'),('kind','器类'),('type','文物类型'),('material','材质'),
+    ('arch_type','考古类型'),('kind','器类'),('type','文物分类'),('material','材质'),
     ('collection','馆藏机构'),('catalog','馆藏编号'),('site','出土地或遗址'),
     ('discovered','出土或发现时间'),('maker','制作者'),('technique','制作工艺'),
-    ('dimensions','尺寸'),('condition','保存状况'),('address','馆藏地点或地址'),
+    ('dimensions','尺寸'),('condition','保存状况'),('object_status','原件或复制品'),
+    ('original_ref','对应原件'),('original_function','原用途'),
+    ('inscription','铭文原文'),('inscription_reading','铭文释读'),
     ('context','考古背景'),('provenance','流传与入藏信息'),('description','文物说明'),('notes','备注'),
 ]
 PINNED = ['period','type','material','collection']
-FACETS = ['venue','scheme','period','phase','culture','arch_type','kind','type','material','collection','site']
+PINNABLE = tuple(key for key,_ in ARTIFACT_FIELDS if key not in ('name','description','notes','inscription','inscription_reading'))
+OBJECT_STATUSES = ('原件','复制品','复原件','拓片','模型','待鉴别')
+NOTES_LIMIT = 16000
+FACETS = ['scheme','period','phase','culture','arch_type','kind','type','material','collection','site','object_status']
+
+
+def preserve_legacy_address(fields):
+    address = fields.pop('address','')
+    if not address or address==fields.get('collection'):
+        return
+    line = '历史馆藏地点或地址：'+address
+    notes = fields.get('notes','')
+    if line not in notes:
+        fields['notes'] = '\n\n'.join(filter(None,(notes,line)))
 
 
 def chronology(photos):

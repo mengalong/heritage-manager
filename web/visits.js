@@ -394,10 +394,37 @@
     const dl = elem('dl','',style);
     for (const [key,value] of entries) if (value) {
       const pair = elem('div');
-      pair.append(elem('dt',key),elem('dd',value));
+      const detail=elem('dd');
+      detail.append(value);
+      pair.append(elem('dt',key),detail);
       dl.append(pair);
     }
     return dl;
+  }
+
+  function referenceLink(value,label=value) {
+    try {
+      const address=new URL(value);
+      if(!['http:','https:'].includes(address.protocol) || address.username || address.password)return;
+      const link=elem('a',label);
+      link.href=address.href;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      return link;
+    } catch {}
+  }
+
+  function sourceList(sources) {
+    const list=elem('ul','','archive-sources');
+    const labels=new Map(catalogData.fields);
+    for (const {title,url,fields} of sources) {
+      const item=elem('li');
+      item.append(referenceLink(url,title || url) || title || url);
+      const names=fields.map(key=>labels.get(key)).filter(Boolean);
+      item.append(elem('small',names.join('、') || '通用参考','muted'));
+      list.append(item);
+    }
+    return list;
   }
 
   function archivePanel(artifact,context,controls=true) {
@@ -411,7 +438,8 @@
         button('加入图鉴项目',()=>openTransfer(artifact,context),'quiet'));
       heading.append(tools);
     }
-    const fields = catalogData.fields.filter(([key])=>!['name','description'].includes(key));
+    const inscriptionKeys=['inscription','inscription_reading'];
+    const fields = catalogData.fields.filter(([key])=>!['name','description',...inscriptionKeys].includes(key));
     const pinned=fields.filter(([key])=>catalogData.pinned.includes(key) && artifact[key]);
     basics.append(heading,pinned.length ? facts(pinned.map(([key,label])=>[label,archiveValue(artifact,key)]),'archive-facts')
       : elem('p','暂无常显属性。','muted'));
@@ -441,11 +469,30 @@
       sign.append(entry);
     }
     source.append(sign);
-    panel.append(basics,narrative,source);
+    panel.append(basics,narrative);
+    if (inscriptionKeys.some(key=>artifact[key])) {
+      const entry=elem('section','','archive-section');
+      entry.append(elem('h3','铭文'));
+      for (const [key,label] of catalogData.fields) {
+        if (!inscriptionKeys.includes(key) || !artifact[key]) continue;
+        entry.append(elem('h4',label),elem('p',artifact[key],'notes'));
+      }
+      panel.append(entry);
+    }
+    if (artifact.sources?.length) {
+      const entry=elem('section','','archive-section');
+      entry.append(elem('h3','资料出处'),sourceList(artifact.sources));
+      panel.append(entry);
+    }
+    panel.append(source);
     return panel;
   }
-  const archiveValue = (artifact,key) => artifact[key] && ['start','end'].includes(key) && Number(artifact[key])<0
-    ? '公元前'+Math.abs(Number(artifact[key]))+'年' : artifact[key];
+  function archiveValue(artifact,key) {
+    const value=artifact[key];
+    if (key==='original_ref' && value) return referenceLink(value) || value;
+    return value && ['start','end'].includes(key) && Number(value)<0
+      ? '公元前'+Math.abs(Number(value))+'年' : value;
+  }
 
   function archiveNarrative(description) {
     if (!description) return elem('p','暂无说明，可在编辑档案中补充。','muted');
@@ -836,19 +883,7 @@
       }
       if(group.conflicts)details.append(elem('h3','资料分歧'),elem('p',group.conflicts,'notes'));
       if(group.sources.length){
-        const sources=elem('ul');
-        for(const source of group.sources){
-          const item=elem('li');
-          if(source.url){
-            const link=elem('a',source.title || source.url);
-            link.href=source.url;
-            link.target='_blank';
-            link.rel='noopener noreferrer';
-            item.append(link);
-          } else item.append(source.title);
-          sources.append(item);
-        }
-        details.append(elem('h3','资料出处'),sources);
+        details.append(elem('h3','资料出处'),sourceList(group.sources));
       }
       const row=elem('div','','doubao-result-row');
       row.append(details);
@@ -922,6 +957,7 @@
         const check=document.createElement('input');
         check.type='checkbox';
         check.value=change.id;
+        if(change.requires)check.dataset.requires=change.requires;
         const caption=elem('span',change.label);
         if(change.photo_name)caption.append(elem('small',change.photo_name));
         label.append(check,caption);
@@ -944,7 +980,16 @@
   }
 
   $('doubaoAdoptionTarget').onchange=renderDoubaoChanges;
-  $('doubaoChanges').onchange=syncDoubaoChanges;
+  $('doubaoChanges').onchange=event=>{
+    const changed=event.target;
+    const checks=[...$('doubaoChanges').querySelectorAll('input')];
+    if(changed.checked && changed.dataset.requires){
+      checks.find(check=>check.value===changed.dataset.requires).checked=true;
+    } else if (!changed.checked) {
+      checks.filter(check=>check.dataset.requires===changed.value).forEach(check=>check.checked=false);
+    }
+    syncDoubaoChanges();
+  };
   $('doubaoAdoptionBack').onclick=()=>showDoubaoJob(doubaoOpen);
   for(const [id,checked] of [['doubaoSelectChanges',true],['doubaoClearChanges',false]]){
     $(id).onclick=()=>{
@@ -1246,6 +1291,51 @@
       {mode,id:group.id,draft,visit:current.visit.id});
   }
 
+  function archiveSourceEditor(sources=[]) {
+    const section=elem('section','','archive-field-section archive-source-editor');
+    const rows=elem('div');
+    function add(source={title:'',url:'',fields:[]}) {
+      const row=elem('div','','archive-source-row');
+      const grid=elem('div','','archive-field-grid');
+      for (const [key,label] of [['title','出处名称'],['url','出处链接']]) {
+        const field=elem('label',label);
+        const input=document.createElement('input');
+        input.type=key==='url'?'url':'text';
+        input.value=source[key];
+        input.dataset.sourceValue=key;
+        field.append(input);
+        grid.append(field);
+      }
+      const supported=elem('details');
+      const summary=elem('summary');
+      const options=elem('div','','archive-source-options');
+      for (const [key,label] of catalogData.fields) {
+        const field=elem('label','','checkbox');
+        const check=document.createElement('input');
+        check.type='checkbox';
+        check.value=key;
+        check.checked=source.fields.includes(key);
+        field.append(check,document.createTextNode(label));
+        options.append(field);
+      }
+      function updateSummary() {
+        const count=options.querySelectorAll('input:checked').length;
+        summary.textContent=count?'支持字段（'+count+'）':'选择支持字段';
+      }
+      options.onchange=updateSummary;
+      updateSummary();
+      supported.append(summary,options);
+      row.append(grid,supported,button('移除此出处',()=>row.remove(),'quiet'));
+      rows.append(row);
+      return row;
+    }
+    const actions=elem('div','','heading');
+    actions.append(elem('h3','资料出处'),button('添加出处',()=>add().querySelector('input').focus()));
+    section.append(actions,rows);
+    sources.forEach(add);
+    return section;
+  }
+
   function openArtifactEditor(artifact,group=null) {
     const inline=!group && $('visitViewer').open;
     archiveEdit={artifact,group,inline};
@@ -1261,14 +1351,18 @@
     const periodChoices=document.createElement('select');
     periodChoices.setAttribute('aria-label','选择历史时期');
     const editorFields=new Map(catalogData.fields.map(([key,label])=>{
-      const multiline=['description','notes','context','provenance'].includes(key);
+      const multiline=['description','notes','context','provenance','inscription','inscription_reading'].includes(key);
       const field=elem('label',label,multiline?'full-row':'');
       field.dataset.archiveField=key;
-      const input=document.createElement(multiline?'textarea':'input');
+      const input=document.createElement(multiline?'textarea':key==='object_status'?'select':'input');
       input.name=key;
+      if(key==='object_status')input.append(new Option('未填写',''),...catalogData.object_statuses.map(value=>new Option(value)));
       input.value=artifact[key] || '';
       if(key==='name')input.required=true;
       if(['start','end'].includes(key))input.placeholder='公元前用负数，例如 -900';
+      const examples={type:'例如青铜器',kind:'例如鼎',material:'例如青铜',
+        arch_type:'例如半坡类型',original_ref:'原件名称、馆藏编号或链接'};
+      if(examples[key])input.placeholder=examples[key];
       if(key==='period'){
         const row=elem('div','','period-field');
         field.append(input);
@@ -1322,7 +1416,8 @@
     const name=fieldGrid(['name']);
     name.classList.add('archive-name');
     for (const [title,keys] of [
-      ['基本属性',['type','kind','material','dimensions','collection','catalog']],
+      ['基本属性',['type','kind','material','original_function','dimensions','collection','catalog']],
+      ['原件与复制品',['object_status','original_ref']],
       ['年代',['era_raw','scheme','period','phase','start','end']],
     ]) {
       const section=elem('section','','archive-field-section');
@@ -1330,8 +1425,11 @@
       attributes.append(section);
     }
     const more=elem('details','','archive-field-section');
+    const inscription=elem('details','','archive-field-section');
+    inscription.append(elem('summary','铭文'),fieldGrid(['inscription','inscription_reading']));
+    inscription.open=Boolean(artifact.inscription || artifact.inscription_reading);
     more.append(elem('summary','更多属性与备注'),fieldGrid([...editorFields.keys()]));
-    attributes.append(more);
+    attributes.append(inscription,archiveSourceEditor(artifact.sources),more);
     primary.append(description,attributes);
     fields.replaceChildren(name,primary);
     const schemeField=fields.querySelector('[name=scheme]');
@@ -1410,6 +1508,11 @@
     $('archiveEditFields').inert=true;
     $('closeVisitViewer').disabled=edit.inline;
     const data=Object.fromEntries(new FormData(event.target));
+    data.sources=[...event.target.querySelectorAll('.archive-source-row')].map(row=>({
+      title:row.querySelector('[data-source-value=title]').value,
+      url:row.querySelector('[data-source-value=url]').value,
+      fields:[...row.querySelectorAll('input:checked')].map(input=>input.value),
+    }));
     const {artifact,group}=edit;
     try {
       if(group?.mode==='draft') {
@@ -1592,7 +1695,7 @@
     }
     $('libraryTitle').textContent='跨馆文物库';
     filters.replaceChildren(...Object.entries(data.options).map(([key,options])=>{
-      const label=elem('label',key==='venue'?'参观场馆':data.fields.find(field=>field[0]===key)?.[1] || key);
+      const label=elem('label',data.fields.find(field=>field[0]===key)?.[1] || key);
       const select=document.createElement('select');
       select.name=key;
       if(key==='arch_type' && libraryFilters.culture)options=[...new Set(data.items
@@ -1618,7 +1721,7 @@
       }
       const period=item.phase || (item.period==='西周'?'分期未细分':'');
       card.append(elem('strong',item.name),elem('span',[item.period,period,item.culture,item.arch_type,item.kind,item.material].filter(Boolean).join(' · ')),
-        elem('small',item.venues.join('、')+' · '+item.visits.length+' 次参观'));
+        elem('small',[item.collection,item.visits.length+' 次参观'].filter(Boolean).join(' · ')));
       list.append(card);
     }
     if(!list.children.length)list.append(elem('p','没有符合当前条件的文物。','empty'));
@@ -1815,7 +1918,7 @@
     return wrapper;
   }
   function openPinned() {
-    $('pinnedOptions').replaceChildren(...catalogData.fields.filter(([key])=>!['name','description','notes'].includes(key))
+    $('pinnedOptions').replaceChildren(...catalogData.fields.filter(([key])=>catalogData.pinnable.includes(key))
       .map(([key,label])=>checkField('fields',key,label,catalogData.pinned.includes(key))));
     $('pinnedError').textContent='';
     $('pinnedEditor').showModal();

@@ -164,6 +164,7 @@ server.main()
             pottery=post('confirm',visit=vid,group='group-b',revision=state['draft']['revision'],fields={
                 'name':'测试陶盆','period':'北魏','culture':'仰韶文化','arch_type':'半坡类型','material':'陶'})['id']
             assert get('catalog',period='西周')['saved_periods']=={'中国通史':['西周'],'':['北魏']}
+            assert 'venue' not in get('catalog')['options']
             assert [x['id'] for x in get('catalog',period='西周',kind='鼎',material='青铜')['items']]==[aid]
             assert [x['id'] for x in get('catalog',culture='仰韶文化',arch_type='半坡类型',material='陶')['items']]==[pottery]
             assert not get('catalog',period='西周',material='陶')['items']
@@ -306,6 +307,7 @@ server.main()
             assert [Path(photo['path']) for photo in job['photos']]==paths
             assert all(str(path) in job['prompt'] for path in (*paths,directory/'result.json'))
             assert '豆包整理验收' in job['prompt'] and 'collection（馆藏机构）' in job['prompt']
+            assert 'object_status（原件或复制品）' in job['prompt'] and 'address（' not in job['prompt']
             assert '补充图.png' not in job['prompt']
 
             def completed(job_info,state):
@@ -327,10 +329,12 @@ server.main()
 
             assert '场馆外观' in job['prompt'] and '前古典期' in job['prompt']
             assert '全景、局部、展签、环境照、其他' in job['prompt']
-            sample={'fields':{'name':'三羊铜罍','period':'商代中期','era_raw':'商代中期','description':'文物说明\n\n第二段'},
+            sample={'fields':{'name':'三羊铜罍','period':'商代中期','era_raw':'商代中期','description':'文物说明\n\n第二段',
+                              'object_status':'复制品','original_ref':'原件馆藏编号 A01','original_function':'盛酒',
+                              'inscription':'第一行\n第二行','inscription_reading':'铭文释读'},
                     'photos':[{'id':'P001','role':'展签','label_text':'三羊铜罍\n商代'},
                               {'id':'P002','role':'整体照','name':'器物全景','description':'照片说明'}],
-                    'sources':[{'title':'馆藏信息','url':source_url,'fields':['period']}],
+                    'sources':[{'title':'馆藏信息','url':source_url,'fields':['period','original_ref','inscription']}],
                     'conflicts':'商中期见馆藏说明，商晚期见展览图录。'}
             reply(job,[sample],[],override='另一个任务')
             assert '任务编号' in completed(job,'invalid')['error']
@@ -346,7 +350,8 @@ server.main()
             assert [loaded_group['fields'][key] for key in ('scheme','period','phase','era_raw')]==[
                 '中国通史','商','中期','商代中期']
             assert 'start' not in loaded_group['fields'] and 'end' not in loaded_group['fields']
-            assert '商中期' in loaded_group['fields']['notes'] and source_url in loaded_group['fields']['notes']
+            assert '商中期' in loaded_group['fields']['notes'] and source_url not in loaded_group['fields']['notes']
+            assert loaded_group['fields']['sources']==sample['sources']
             by_id={photo['id']:photo for photo in autoloaded['photos']}
             assert by_id[photo1]['meta']['doubao_label_text']=='三羊铜罍\n商代'
             assert (by_id[photo2]['name'],by_id[photo2]['description'],by_id[photo2]['role'])==(
@@ -354,7 +359,12 @@ server.main()
             assert not by_id[photo3]['role']
             assert [path.name for path in directory.iterdir()]==['result.json']
             assert [path.read_bytes() for path in paths]==original_bytes
-            post('confirm-groups',visit=doubao_visit,revision=autoloaded['draft']['revision'],ids=[loaded_group['id']])
+            confirmed_record,=post('confirm-groups',visit=doubao_visit,revision=autoloaded['draft']['revision'],
+                                   ids=[loaded_group['id']])['artifacts']
+            assert all(confirmed_record[key]==sample['fields'][key] for key in
+                       ('object_status','original_ref','original_function','inscription','inscription_reading'))
+            assert confirmed_record['sources']==sample['sources']
+            assert [item['id'] for item in get('catalog',object_status='复制品')['items']]==[confirmed_record['id']]
 
             archived_task=post('create-doubao-job',visit=doubao_visit,photos=[photo1,photo2,photo3])
             assert get('detail',id=doubao_visit)['doubao_photo_states']=={
@@ -374,6 +384,7 @@ server.main()
             assert str(legacy_folder/'P001.jpg') in legacy_job['prompt']
             suggestion={**sample,'fields':{**sample['fields'],'name':'三羊罍候选名','collection':'候选馆藏',
                                            'description':'候选说明'},
+                        'sources':[{'title':'馆藏机构档案','url':source_url+'-collection','fields':['collection']}],
                         'photos':[{'id':'P001','role':'展签','label_text':'新展签文字'},
                                   {'id':'P002','name':'候选全景名称','description':'候选照片说明'}]}
             reply(archived_task,[suggestion],['P003'])
@@ -396,20 +407,29 @@ server.main()
             candidates={change['id']:change for change in target['changes']}
             assert candidates['artifact:name']['current']=='三羊铜罍'
             assert candidates['artifact:name']['suggested']=='三羊罍候选名'
+            assert candidates['sources:collection']['requires']=='artifact:collection'
             assert candidates[photo2+':name']['current']=='器物全景'
             assert get('detail',id=doubao_visit)['doubao_jobs'][0]['adopted']==0
-            selection=['artifact:collection',photo2+':name',photo1+':label_text']
+            selection=['artifact:collection','sources:collection',photo2+':name',photo1+':label_text']
             submit={**arguments,'target':target['id'],'version':target['version'],'changes':selection}
             post('adopt-doubao-result',ok=False,**{**submit,'target':aid})
+            post('adopt-doubao-result',ok=False,**{**submit,'changes':['sources:collection']})
             post('save-artifact',id=target['id'],fields={'collection':'手工补过的馆藏'})
             post('adopt-doubao-result',ok=False,**submit)
             assert get('detail',id=doubao_visit)['artifacts'][0]['collection']=='手工补过的馆藏'
             updated_target,=get('doubao-candidate',**arguments)['targets']
-            assert post('adopt-doubao-result',**{**submit,'version':updated_target['version']})['updated']==3
+            assert post('adopt-doubao-result',**{**submit,'version':updated_target['version']})['updated']==4
             after=get('detail',id=doubao_visit)
             saved_artifact,=after['artifacts']
             assert (saved_artifact['name'],saved_artifact['description'],saved_artifact['collection'])==(
                 '三羊铜罍','文物说明\n\n第二段','候选馆藏')
+            assert saved_artifact['sources']==sample['sources']+suggestion['sources']
+            post('save-artifact',ok=False,id=target['id'],fields={
+                'sources':[{'title':'无效链接','url':'javascript:alert(1)','fields':['period']}]})
+            post('save-artifact',id=target['id'],fields={
+                'sources':[{'title':'人工图录','url':'','fields':['inscription_reading','original_function']}]})
+            assert get('artifact',id=target['id'])['artifact']['sources']==[
+                {'title':'人工图录','url':'','fields':['inscription_reading','original_function']}]
             saved_photos={photo['id']:photo for photo in after['photos']}
             assert saved_photos[photo2]['name']=='候选全景名称'
             assert saved_photos[photo2]['description']=='照片说明'
@@ -455,7 +475,24 @@ server.main()
             moved=post('move-photos',visit=doubao_visit,**scene_detail['draft'],target='ungrouped',
                        moves=[{'photo':photo3,'source':'scene'}])
             assert not moved['photos'][2]['meta'].get('scene') and not moved['photos'][2]['role']
-            print('PASS: 文博足迹、豆包结果与采纳、规范词表、场景归组及人工调整保护')
+            database=app/'文博足迹'/'档案.sqlite3'
+            with sqlite3.connect(database) as db:
+                db.execute("UPDATE artifacts SET fields=json_set(fields,'$.address','旧馆舍地址') WHERE id=?",(target['id'],))
+                db.execute("INSERT OR REPLACE INTO settings VALUES ('pinned','[\"address\",\"collection\"]')")
+                raw,=db.execute('SELECT groups FROM drafts WHERE visit=?',(doubao_visit,)).fetchone()
+                old_group={'id':'legacy-address','name':'旧分组','fields':{'address':'旧草稿地址'},'photos':[photo3],'anchor':''}
+                db.execute('UPDATE drafts SET groups=? WHERE visit=?',(json.dumps([*json.loads(raw),old_group]),doubao_visit))
+            subprocess.run([sys.executable,'-c',
+                            'from core.museum_visits import VisitLibrary; VisitLibrary("文博足迹").visits()'],
+                           cwd=app,check=True)
+            saved=get('artifact',id=target['id'])['artifact']
+            assert 'address' not in saved and saved['collection']=='候选馆藏'
+            assert '旧馆舍地址' in saved['notes']
+            assert get('catalog')['pinned']==['collection']
+            migrated=get('detail',id=doubao_visit)['draft']
+            assert migrated['groups'][-1]['fields']=={'notes':'历史馆藏地点或地址：旧草稿地址'}
+            assert migrated['revision']==moved['draft']['revision']
+            print('PASS: 文博足迹、豆包归组与采纳、原件与铭文档案、字段出处及旧地址迁移')
         finally:
             proc.terminate()
             proc.wait(timeout=15)
