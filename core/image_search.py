@@ -5,16 +5,18 @@ import re
 import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from urllib.parse import unquote, urljoin, urlencode, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlencode, urlsplit
 
 import requests
 from PIL import Image
 
-from .image_helpers import PUBLIC, sha
+from .image_helpers import IMAGE_META_FIELDS, PUBLIC, sha
 
 MET_API = 'https://collectionapi.metmuseum.org/public/collection/v1/objects/'
 COMMONS_API = 'https://commons.wikimedia.org/w/api.php'
 WIKIDATA_API = 'https://www.wikidata.org/w/api.php'
+WIKIPEDIA_HOSTS = {lang:f'{lang}.wikipedia.org' for lang in ('zh','en','es')}
+WIKI_LANGUAGES = 'zh|zh-hans|zh-hant|en|es'
 LARCO_HOST = 'coleccion.museolarco.org'
 REFERENCE_HOSTS = {
     'whc.unesco.org', 'inah.gob.mx', 'www.inah.gob.mx', 'lugares.inah.gob.mx',
@@ -46,23 +48,38 @@ DETAIL_LABELS = {
     '馆藏机构': ('馆藏机构','收藏机构','museum','repository','museo'),
     '馆藏地点 / 地址': ('保存地点','馆藏地点','current location','ubicación actual'),
     '馆藏编号': ('馆藏编号','文物编号','accession number','inventory number','código','número de inventario'),
-    '出土地 / 发现地': ('出土地','发现地','findspot','excavation site','sitio de hallazgo'),
-    '出土 / 发现时间': ('出土时间','发现时间','excavation date','discovery date','fecha de hallazgo'),
+    '出土地 / 发现地': ('出土地','发现地','出土地点','发现地点','findspot','excavation site','sitio de hallazgo','lugar de hallazgo'),
+    '出土 / 发现时间': ('出土时间','发现时间','出土日期','发现日期','excavation date','discovery date','date discovered','fecha de hallazgo','fecha de descubrimiento'),
     '发现 / 考古背景': ('考古背景','archaeological context','contexto arqueológico'),
     '流传与入藏信息': ('流传与入藏信息','provenance','historial de la pieza'),
+    '备注': ('备注','附注','notes','remarks','notas','observaciones'),
 }
 
 
-def candidate_title(title,artifact_name):
+def candidate_title(title,artifact_name,original_title=''):
     title=title.strip()
     legacy_prefix,separator,number=title.rpartition(' · 候选图 ')
     if separator and number.isdecimal() and legacy_prefix in (artifact_name,'文物'):
-        title=''
+        title=original_title.strip() if original_title!=title else ''
     if HAN.search(title):
         return title
     if not title or HAN.search(artifact_name):
         return artifact_name or '图片'
     return title
+
+
+def merge_candidate_details(candidate,fields):
+    meta=candidate['meta']
+    title=fields.get('图片名称','')
+    if not HAN.search(candidate['original_title']) and HAN.search(title):
+        meta['图片名称']=title
+    additions={key:value for key,value in fields.items()
+               if key in IMAGE_META_FIELDS and key not in ('图片名称','图片来源')
+               and value and not meta.get(key)}
+    meta.update(additions)
+    if any(key!='说明' for key in additions):
+        candidate['detail_url']=fields.get('文物详情页') or candidate['source']
+    return len(additions)
 
 
 class TextParser(HTMLParser):
@@ -181,14 +198,20 @@ def catalog_fields(page,url):
     return fields
 
 
-def heritage_site_fields(page,url):
+def heritage_reference(url):
     parsed=urlsplit(url)
-    if parsed.hostname!='whc.unesco.org' or not re.fullmatch(r'/[a-z]{2}/list/\d+/?',parsed.path):
+    return ((parsed.hostname=='whc.unesco.org' and re.fullmatch(r'/[a-z]{2}/list/\d+/?',parsed.path))
+            or (parsed.hostname in ('lugares.inah.gob.mx','museos.cultura.pe')
+                and re.fullmatch(r'/(?:[a-z]{2}/)?node/\d+/?',parsed.path)))
+
+
+def heritage_site_fields(page,url):
+    if not heritage_reference(url):
         return {}
-    summary=plain_text(page.meta.get('og:description'),400)
+    summary=plain_text(page.meta.get('og:description') or page.meta.get('description'),400)
     if not summary or summary.casefold().startswith(('unesco world heritage centre','world heritage centre')):
         return {}
-    return {'发现 / 考古背景':'出处页的遗址概述：'+summary}
+    return {'发现 / 考古背景':'出处页的背景资料：'+summary}
 
 
 def met_fields(data):
@@ -207,9 +230,29 @@ def met_fields(data):
 
 
 def claim_values(claims,property_id):
-    return [value for statement in claims.get(property_id,[])
+    statements=claims.get(property_id,[])
+    preferred=[statement for statement in statements if statement.get('rank')=='preferred']
+    return [value for statement in (preferred or statements)
             if statement.get('rank')!='deprecated'
             and (value:=statement.get('mainsnak',{}).get('datavalue',{}).get('value'))]
+
+
+def claim_date(claims,property_id):
+    dates=set()
+    for value in claim_values(claims,property_id):
+        if not isinstance(value,dict) or value.get('precision',0)<9:
+            continue
+        match=re.fullmatch(r'([+-])(\d+)-(\d{2})-(\d{2})T.*',value.get('time',''))
+        if not match:
+            continue
+        sign,year,month,day=match.groups()
+        parts=f'{"公元前" if sign=="-" else ""}{int(year)}年'
+        if value['precision']>=10 and int(month):
+            parts+=f'{int(month)}月'
+        if value['precision']>=11 and int(day):
+            parts+=f'{int(day)}日'
+        dates.add(parts)
+    return next(iter(dates)) if len(dates)==1 else ''
 
 
 def entity_ids(values):
@@ -217,7 +260,7 @@ def entity_ids(values):
                               and re.fullmatch(r'Q\d+',str(value.get('id','')))))
 
 
-def entity_label(entity,languages=('zh','zh-hans','zh-hant','en','es')):
+def entity_label(entity,languages=('zh-hans','zh','zh-hant','en','es')):
     labels=entity.get('labels') or {}
     return next((labels[language]['value'] for language in languages if labels.get(language)), '')
 
@@ -232,10 +275,22 @@ def checked_url(url, hosts):
     return url
 
 
+def wikipedia_article(url):
+    try:
+        checked_url(url,WIKIPEDIA_HOSTS.values())
+        parsed=urlsplit(url)
+        title=unquote(parsed.path).removeprefix('/wiki/')
+        if parsed.path.startswith('/wiki/') and title and not (parsed.query or parsed.fragment):
+            return parsed.hostname,title
+    except (TypeError,ValueError):
+        pass
+    return None
+
+
 class PublicSources:
     def __init__(self, extra_hosts=()):
         self.reference_hosts = REFERENCE_HOSTS | set(extra_hosts)
-        self.media_hosts = self.reference_hosts | MEDIA_HOSTS
+        self.media_hosts = self.reference_hosts | MEDIA_HOSTS | set(WIKIPEDIA_HOSTS.values())
         self.request_deadline = float('inf')
         self.session = requests.Session()
         self.session.trust_env = False
@@ -309,6 +364,13 @@ class PublicSources:
         return candidates, title
 
     def details(self, url):
+        if article:=wikipedia_article(url):
+            host,title=article
+            params={'action':'query','prop':'pageprops','ppprop':'wikibase_item','titles':title,
+                    'redirects':1,'format':'json','formatversion':2}
+            pages=self.json(f'https://{host}/w/api.php?'+urlencode(params)).get('query',{}).get('pages',[])
+            object_id=pages[0].get('pageprops',{}).get('wikibase_item','') if pages else ''
+            return self.entity_fields(object_id)
         checked_url(url,self.reference_hosts)
         parsed=urlsplit(url)
         met_id=MET_OBJECT.match(parsed.path) if parsed.hostname=='www.metmuseum.org' else None
@@ -337,7 +399,7 @@ class PublicSources:
             return fields
         # General articles and search results are not object-level catalog records.
         if not ((parsed.hostname==LARCO_HOST and parsed.path.startswith('/detail/'))
-                or (parsed.hostname=='whc.unesco.org' and re.fullmatch(r'/[a-z]{2}/list/\d+/?',parsed.path))
+                or heritage_reference(url)
                 or (parsed.hostname in ('www.chnmuseum.cn','chnmuseum.cn') and parsed.path.startswith('/zp/zpml/'))):
             return {}
         final_url,kind,raw=self.fetch(url,self.reference_hosts,2*1024*1024,'text/html')
@@ -354,33 +416,65 @@ class PublicSources:
         represented=entity_ids(claim_values(media.get('statements') or media.get('claims') or {},'P180'))
         if len(represented)!=1:
             return {}
-        object_id=represented[0]
-        params.update(ids=object_id,props='labels|claims',languages='zh|zh-hans|zh-hant|en|es')
+        return self.entity_fields(represented[0])
+
+    def entity_fields(self,object_id):
+        if not re.fullmatch(r'Q\d+',object_id):
+            return {}
+        params={'action':'wbgetentities','ids':object_id,'props':'labels|claims|descriptions',
+                'languages':WIKI_LANGUAGES,'format':'json'}
         entity=self.json(WIKIDATA_API+'?'+urlencode(params)).get('entities',{}).get(object_id,{})
         claims=entity.get('claims') or {}
-        # A uniquely named place/person is not necessarily a catalogued artifact.
-        if not any(claim_values(claims,key) for key in ('P217','P195','P186')):
+        site=bool(claim_values(claims,'P757'))
+        if not site and not any(claim_values(claims,key) for key in ('P217','P195','P186','P189')):
             return {}
         fields={}
-        chinese=entity_label(entity,('zh','zh-hans','zh-hant'))
+        chinese=entity_label(entity,('zh-hans','zh','zh-hant'))
         if chinese:
             fields['图片名称']=chinese
-        inventory=[value for value in claim_values(claims,'P217') if isinstance(value,str)]
-        if len(set(inventory))==1:
-            fields['馆藏编号']=inventory[0]
-        properties={'P186':'材质','P195':'馆藏机构','P170':'制作者 / 创作者','P31':'文物类型'}
+        properties={'P31':'文物类型','P2596':'所属文明'}
+        if site:
+            description=entity_label({'labels':entity.get('descriptions',{})})
+            if description:
+                fields['发现 / 考古背景']='条目所述的遗址背景：'+description
+        else:
+            inventory={value for value in claim_values(claims,'P217') if isinstance(value,str)}
+            if len(inventory)==1:
+                fields['馆藏编号']=inventory.pop()
+            properties.update({'P186':'材质','P195':'馆藏机构','P276':'馆藏地点 / 地址',
+                               'P170':'制作者 / 创作者','P189':'出土地 / 发现地','P2079':'制作工艺'})
+            for prop,key in (('P571','年代 / 制作时间'),('P575','出土 / 发现时间')):
+                if date:=claim_date(claims,prop):
+                    fields[key]=date
         ids={prop:entity_ids(claim_values(claims,prop))[:6] for prop in properties}
         labels=list(dict.fromkeys(value for values in ids.values() for value in values))
         if labels:
             params.update(ids='|'.join(labels),props='labels')
             entities=self.json(WIKIDATA_API+'?'+urlencode(params)).get('entities',{})
             for prop,key in properties.items():
+                if prop in ('P195','P276') and len(ids[prop])!=1:
+                    continue
                 value='、'.join(filter(None,(entity_label(entities.get(value,{})) for value in ids[prop])))
                 if value:
                     fields[key]=value
         if fields:
             fields['文物详情页']='https://www.wikidata.org/wiki/'+object_id
         return fields
+
+    def find_details(self,term,language):
+        host=WIKIPEDIA_HOSTS.get(language)
+        if not host:
+            raise ValueError('请选择中文、英文或西班牙文维基百科')
+        params={'action':'query','list':'search','srsearch':term,'srnamespace':0,
+                'srlimit':5,'format':'json','formatversion':2}
+        data=self.json(f'https://{host}/w/api.php?'+urlencode(params))
+        results=[]
+        for match in data.get('query',{}).get('search',[]):
+            title=match.get('title')
+            if title:
+                results.append({'title':title,'summary':plain_text(match.get('snippet'),240),
+                                'url':f'https://{host}/wiki/'+quote(title.replace(' ','_'),safe='')})
+        return results
 
     def met(self, object_id):
         data = self.json(MET_API+str(object_id))

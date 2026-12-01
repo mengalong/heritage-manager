@@ -120,7 +120,7 @@ function showSearchProgress() {
 
 function drawSearchQueue() {
   showSearchProgress();
-  const pending = searchQueue?.rows.filter(row => row.pending).length || 0;
+  const pending = searchQueue?.rows.filter(row => row.pending ?? (row.state === 'review')).length || 0;
   const inbox = $('projectSearchTasks');
   inbox.hidden = pending === 0;
   inbox.textContent = '搜图任务 · ' + pending + ' 件待审核';
@@ -273,7 +273,7 @@ function candidateSourcePanel(candidate,picture,container) {
   const details = document.createElement('details');
   details.open = !!candidate.sourcesOpen;
   details.ontoggle = () => {candidate.sourcesOpen = details.open};
-  details.append(txt('summary','出处和文物详情页 ' + candidate.detail_links.length + ' 个'));
+  details.append(txt('summary','出处与资料补填'));
   const links = txt('div','','candidate-source-list');
   const artwork = records.find(item=>item.id===searchReview.row.id);
   const archive = {'所属文明':artwork?.group,'年代 / 制作时间':artwork?.info?.period,'馆藏机构':artwork?.info?.collection};
@@ -296,22 +296,74 @@ function candidateSourcePanel(candidate,picture,container) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     row.append(link);
-    if (host!=='www.wikidata.org') row.append(btn('读取资料并补填',() => candidateAction(async () => {
-      const {row:artwork,revision} = searchReview;
-      const {fields} = await post('search-source-details',{id:artwork.id,revision,candidate:candidate.id,url});
-      const additions = mergeDetailFields(picture,fields);
-      if (additions) {
-        picture.detailUrl = url;
-        candidate.detailsOpen = true;
-      }
-      picture.sourceMessage = additions ? '从详情页补填了 ' + additions + ' 个字段，请核对。'
-        : Object.keys(fields).length ? '已有值和手动修改均已保留。' : '这页没有可读取的馆藏字段，可打开网页手动核对。';
-    })));
+    if (host!=='www.wikidata.org') row.append(btn('读取资料并补填',() => fillCandidateFromPage(candidate,picture,url)));
     links.append(row);
   }
-  details.append(links);
+  details.append(links, candidateReferenceSearch(candidate,picture));
   if (picture.sourceMessage) details.append(txt('p',picture.sourceMessage,'tag'));
   container.append(details);
+}
+
+function fillCandidateFromPage(candidate,picture,url) {
+  return candidateAction(async () => {
+    const {row,revision} = searchReview;
+    const {fields} = await post('search-source-details',{id:row.id,revision,candidate:candidate.id,url});
+    const additions = mergeDetailFields(picture,fields);
+    if (additions) {
+      picture.detailUrl = url;
+      candidate.detailsOpen = true;
+    }
+    picture.sourceMessage = additions ? '从详情页补填了 ' + additions + ' 个字段，请核对。'
+      : Object.keys(fields).length ? '该来源的字段已有内容，保留了原值。' : '该页面暂无可提取的档案字段，可打开原页核对。';
+  });
+}
+
+function candidateReferenceSearch(candidate,picture) {
+  const form = document.createElement('form');
+  form.className = 'actions candidate-reference-search';
+  const keyword = document.createElement('input');
+  keyword.type = 'search';
+  keyword.value = picture.referenceKeyword ?? searchReview.row.name;
+  keyword.maxLength = 160;
+  keyword.required = true;
+  keyword.setAttribute('aria-label','维基百科检索关键词');
+  const language = document.createElement('select');
+  language.append(new Option('中文','zh'),new Option('英文','en'),new Option('西班牙文','es'));
+  language.value = picture.referenceLanguage ?? 'zh';
+  language.setAttribute('aria-label','维基百科检索语言');
+  form.append(keyword,language,txt('button','搜索维基百科'));
+  form.onsubmit = event => {
+    event.preventDefault();
+    picture.referenceKeyword = keyword.value;
+    picture.referenceLanguage = language.value;
+    candidateAction(async () => {
+      const {row,revision} = searchReview;
+      const {results} = await post('search-find-details',{
+        id:row.id,revision,candidate:candidate.id,keyword:keyword.value,language:language.value,
+      });
+      picture.referenceResults = results;
+      picture.sourceMessage = '';
+    });
+  };
+  const section = txt('div','');
+  section.append(form);
+  if (!picture.referenceResults) return section;
+  const list = document.createElement('ul');
+  for (const result of picture.referenceResults) {
+    const entry = document.createElement('li');
+    const link = txt('a',result.title,'link');
+    link.href = result.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    entry.append(link,txt('p',result.summary),btn('确认同一文物并补填',() => {
+      if (confirm('请确认这篇条目讲的是照片中的这件文物或遗址。确认后仅补填空字段。')) {
+        fillCandidateFromPage(candidate,picture,result.url);
+      }
+    }));
+    list.append(entry);
+  }
+  section.append(list.children.length ? list : txt('p','没有找到相关条目，可换用别名或外文名。','foot'));
+  return section;
 }
 
 function mergeDetailFields(picture,fields){
@@ -368,16 +420,26 @@ function candidateVisual(candidate,picture,index,row,revision) {
 function renderCandidateFields(candidate,picture,container) {
   const details = document.createElement('details');
   const extra = txt('div','','meta-fields');
-  details.append(txt('summary','其他图片字段（可编辑）'),extra);
-  details.open = !!candidate.detailsOpen;
+  const summary = txt('summary','');
+  details.append(summary,extra);
+  details.open = candidate.detailsOpen !== false;
   details.ontoggle = () => {candidate.detailsOpen = details.open};
 
   for (const field of state.image_fields || []) {
     const {label,input} = createImageMetaField(field,picture.changes[field.key] ?? picture.meta[field.key]);
-    input.oninput = () => {picture.changes[field.key] = input.value};
+    input.oninput = () => {
+      picture.changes[field.key] = input.value;
+      updateSummary();
+    };
     const primary = field.key === '图片名称' || field.key === '说明';
     (primary ? container : extra).append(label);
   }
+  function updateSummary() {
+    const inputs = [...extra.querySelectorAll('input,textarea')];
+    const count = inputs.filter(input => input.value.trim()).length;
+    summary.textContent = '文物属性与备注 · 已填写 ' + count + ' / ' + inputs.length + ' 项';
+  }
+  updateSummary();
   if (extra.children.length) container.append(details);
 }
 
@@ -399,8 +461,8 @@ function renderSearchReview() {
         body.append(txt('p','来源原题 · ' + candidate.original_title,'tag'));
       if (candidate.meta['许可']) body.append(txt('p',candidate.meta['许可'],'foot'));
     }
-    candidateSourcePanel(candidate,picture,body);
     renderCandidateFields(candidate,picture,body);
+    candidateSourcePanel(candidate,picture,body);
     const controls = txt('div','','actions');
     const up = btn('上移',() => moveSearchCandidate(index,-1));
     const down = btn('下移',() => moveSearchCandidate(index,1));

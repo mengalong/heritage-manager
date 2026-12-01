@@ -51,8 +51,10 @@ IMAGE_META_SCHEMA = (
     {'key':'出土 / 发现时间','label':'出土 / 发现时间','multiline':False,'placeholder':''},
     {'key':'发现 / 考古背景','label':'发现 / 考古背景','multiline':True,'placeholder':'遗址、探方、地层、发现者、坐标或发现方式'},
     {'key':'流传与入藏信息','label':'流传与入藏信息','multiline':True,'placeholder':'历次收藏、转让、捐赠或入藏经过'},
+    {'key':'备注','label':'备注','multiline':True,'placeholder':'记录核对结果、资料差异或补充说明','package_optional':True},
 )
 IMAGE_META_FIELDS = tuple(x['key'] for x in IMAGE_META_SCHEMA)
+PACKAGE_REQUIRED_FIELDS = tuple(x['key'] for x in IMAGE_META_SCHEMA if not x.get('package_optional'))
 OPTIONAL_META_FIELDS = ('许可','获取方式','原始图片标题','文物详情页')
 META_ALIASES = {k.casefold():k for k in (*IMAGE_META_FIELDS,*OPTIONAL_META_FIELDS)}
 META_ALIASES.update({'来源':'图片来源','source':'图片来源','url':'图片来源','馆藏':'馆藏信息','collection':'馆藏信息','版权':'许可','license':'许可','图注名称':'图片名称','title':'图片名称','caption':'说明','年代':'年代 / 制作时间','时期':'年代 / 制作时间','创作者':'制作者 / 创作者','制作者':'制作者 / 创作者','馆藏地点':'馆藏地点 / 地址','收藏地址':'馆藏地点 / 地址','出土地':'出土地 / 发现地','发现地':'出土地 / 发现地','出土时间':'出土 / 发现时间','发现时间':'出土 / 发现时间','考古背景':'发现 / 考古背景','入藏信息':'流传与入藏信息'})
@@ -100,7 +102,7 @@ def parse_metadata_text(text,strict=False):
         else: extra.append(line)
     if extra: result['说明'] = '；'.join([result.get('说明',''), *extra]).strip('；')
     if strict:
-        missing=[k for k in IMAGE_META_FIELDS if k not in result]
+        missing=[k for k in PACKAGE_REQUIRED_FIELDS if k not in result]
         if missing:raise ValueError('TXT缺少字段：'+'、'.join(missing))
     return result
 

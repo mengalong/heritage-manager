@@ -9,7 +9,7 @@ from docx import Document
 from core import engine as E
 from core import image_search
 from core.projects import APP, config, project, projects, create, project_lock
-from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS
+from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS, PACKAGE_REQUIRED_FIELDS
 
 LOCK=threading.RLock(); TOKEN=secrets.token_urlsafe(32); JOBS={}
 SEARCH_JOBS={}
@@ -112,10 +112,10 @@ def parse_package(raw,r):
             try:meta=json.loads(z.read(meta_info).decode('utf-8-sig'))
             except Exception:raise ValueError(meta_info.filename+' 不是有效的UTF-8 JSON')
             if not isinstance(meta,dict):raise ValueError(meta_info.filename+' 的顶层必须是JSON对象')
-            missing=[k for k in IMAGE_META_FIELDS if k not in meta];unknown=[k for k in meta if k not in IMAGE_META_FIELDS]
+            missing=[k for k in PACKAGE_REQUIRED_FIELDS if k not in meta];unknown=[k for k in meta if k not in IMAGE_META_FIELDS]
             if missing:raise ValueError(meta_info.filename+' 缺少字段：'+'、'.join(missing))
             if unknown:raise ValueError(meta_info.filename+' 包含未知字段：'+'、'.join(unknown))
-            if any(not isinstance(meta[k],str) for k in IMAGE_META_FIELDS):raise ValueError(meta_info.filename+' 的字段值必须全部是文本')
+            if any(not isinstance(value,str) for value in meta.values()):raise ValueError(meta_info.filename+' 的字段值必须全部是文本')
             image=z.read(image_info)
             try:
                 ext=validate_bytes(image,PACKAGE_IMAGE_LIMIT)
@@ -271,6 +271,18 @@ def start_image_search(project,records,limit,keyword):
                     job['items'][aid]='searching'
                 try:
                     photos,warnings=image_search.discover(record,limit,client,validate_bytes,keyword)
+                    fetched={}
+                    for candidate in photos:
+                        if time.monotonic()>=client.request_deadline:
+                            break
+                        source=candidate['source']
+                        if source not in fetched:
+                            try:
+                                fetched[source]=client.details(source)
+                            except (ValueError,OSError,TypeError,KeyError) as exc:
+                                fetched[source]={}
+                                warnings.append(f'出处详情读取失败：{exc}')
+                        image_search.merge_candidate_details(candidate,fetched[source])
                     state='review' if photos else 'failed' if warnings else 'missing'
                 except Exception as exc:
                     photos,warnings,state=[],[str(exc)],'failed'
@@ -330,20 +342,9 @@ def enrich_search_drafts(project,records):
                     except (ValueError,OSError,TypeError,KeyError) as exc:
                         fields={}
                         notes.append(f'出处详情读取失败：{exc}')
-                    original=candidate['original_title']
-                    title=fields.get('图片名称','')
-                    if not image_search.HAN.search(original) and image_search.HAN.search(title):
-                        old_meta['图片名称']=title
+                    fields_added+=image_search.merge_candidate_details(candidate,fields)
                     if old_meta['图片名称']!=prior_titles[candidate['id']]:
                         titles_changed+=1
-                    added={key:value for key,value in fields.items()
-                           if key in IMAGE_META_FIELDS and key not in ('图片名称','图片来源')
-                           and value and not old_meta.get(key)}
-                    if added:
-                        old_meta.update(added)
-                        if any(key!='说明' for key in added):
-                            candidate['detail_url']=fields.get('文物详情页') or source
-                        fields_added+=len(added)
                 with LOCK:
                     try:
                         latest=search_draft(project,aid)
@@ -405,7 +406,7 @@ def search_candidates(draft,record):
         source_meta=candidate['meta']
         title=source_meta.get('图片名称') or ''
         original=candidate.get('original_title',title)
-        meta={**source_meta,'图片名称':image_search.candidate_title(title or original,record['name'])}
+        meta={**source_meta,'图片名称':image_search.candidate_title(title or original,record['name'],original)}
         result[candidate['id']]={**candidate,'original_title':original,'meta':meta}
     return result
 
@@ -483,7 +484,7 @@ def review_search_draft(project,record,data):
         meta['获取方式']='批量搜图审核（人工替换）' if replaced else '批量搜图审核'
         detail_url=edit.get('detail_url')
         if detail_url:
-            if detail_url not in search_detail_links(record,candidate):
+            if detail_url not in search_detail_links(record,candidate) and not image_search.wikipedia_article(detail_url):
                 raise ValueError('无法核对所选文物详情页')
             meta['文物详情页']=detail_url
         elif not replaced and (candidate.get('detail_url') or candidate['provider'] in ('馆藏详情','Met 馆藏接口')):
@@ -662,7 +663,7 @@ class Handler(BaseHTTPRequestHandler):
             if action=='/api/search-replacement-preview':
                 raw,_=replacement_bytes(data.get('data'))
                 return self.reply({'preview':'data:image/jpeg;base64,'+base64.b64encode(preview_jpeg(raw,(1600,1600))).decode('ascii')})
-            if action=='/api/search-source-details':
+            if action in ('/api/search-source-details','/api/search-find-details'):
                 with LOCK:
                     p,rs=setup(data.get('project'))
                     record=item(rs,data['id'])
@@ -671,10 +672,18 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('候选草稿已更新，请重新打开审核')
                     candidate=search_candidates(draft,record).get(data['candidate'])
                     url=data.get('url')
-                    if not candidate or url not in search_detail_links(record,candidate):
+                    if not candidate:
+                        raise ValueError('没有找到当前候选图')
+                    if (action=='/api/search-source-details' and url not in search_detail_links(record,candidate)
+                            and not image_search.wikipedia_article(url)):
                         raise ValueError('只能读取当前文物或候选图的参考页面')
                 client=image_search.PublicSources(config()['download'].get('allowed_hosts',[]))
                 try:
+                    if action=='/api/search-find-details':
+                        term=data.get('keyword','')
+                        if not isinstance(term,str) or len(term)>160 or not term.strip():
+                            raise ValueError('请输入 1 至 160 字的文物名称或别名')
+                        return self.reply({'results':client.find_details(term.strip(),data.get('language','zh'))})
                     values=client.details(url)
                     return self.reply({'fields':{key:value for key,value in values.items()
                                                  if key in IMAGE_META_FIELDS and key!='图片名称' and value}})

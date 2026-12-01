@@ -4,6 +4,7 @@ Optional: --legacy-fixture /path/to/real-v1.7.2-source (read-only; copied for te
 """
 import argparse, base64, csv, io, json, re, shutil, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 from PIL import Image
 from docx import Document
@@ -43,9 +44,15 @@ class FixtureSearchSources:
         return []
 
     def details(self, url):
+        if url=='https://zh.wikipedia.org/wiki/Test_object':
+            return {'出土 / 发现时间':'1952年6月15日','出土地 / 发现地':'资料页记载出土地'}
         checked_url(url,self.reference_hosts)
         return {'图片名称':'馆藏中文图名','尺寸':'高 12 厘米','材质':'详情补填材质',
                 '年代 / 制作时间':'资料记载年代'} if url.endswith('orange') else {}
+
+    def find_details(self,term,language):
+        assert (term,language)==('测试文物2','zh')
+        return [{'url':'https://zh.wikipedia.org/wiki/Test_object','title':'测试档案','summary':'用于核对的文物条目'}]
 
     def commons(self, term, limit):
         if term=='测试文物1':
@@ -72,10 +79,13 @@ def verify_search_providers():
             url,'text/html; charset=UTF-8',b'<title>Maiz - Museo Larco</title>'
             b'<meta property="og:image" content="/object.webp"><meta property="og:description" content="Cultural object">'
             b'<main><table><tr><th>Material</th><td>Ceramica</td></tr></table>'
-            b'<dl><dt>Dimensions</dt><dd>12 cm</dd></dl><img src="/angle.jpg" alt="Left view"><img src="/logo.png" alt="logo"></main>')
+            b'<dl><dt>Dimensions</dt><dd>12 cm</dd><dt>Discovery date</dt><dd>1902</dd>'
+            b'<dt>Notes</dt><dd>With broken rim</dd></dl>'
+            b'<img src="/angle.jpg" alt="Left view"><img src="/logo.png" alt="logo"></main>')
         pictures,title=client.reference('https://coleccion.museolarco.org/detail/7')
         assert title=='Maiz' and len(pictures)==2 and pictures[0].meta['说明']=='Cultural object'
         assert pictures[0].meta['材质']=='Ceramica' and client.details('https://coleccion.museolarco.org/detail/7')['尺寸']=='12 cm'
+        assert pictures[0].meta['出土 / 发现时间']=='1902' and pictures[0].meta['备注']=='With broken rim'
         assert not client.details('https://www.chnmuseum.cn/news/')
         assert pictures[1].image_url=='https://coleccion.museolarco.org/angle.jpg'
         client.json=lambda url: {'query':{'pages':[{
@@ -93,13 +103,26 @@ def verify_search_providers():
         linked={'M7':{'statements':{'P180':[statement({'id':'Q101'})]}},
                 'Q101':{'labels':{'zh':{'value':'彩陶盆'}},'claims':{
                     'P217':[statement('物件 123')],'P186':[statement({'id':'Q102'})],
-                }}, 'Q102':{'labels':{'zh':{'value':'陶土'}}}}
-        from urllib.parse import parse_qs, urlsplit
-        client.json=lambda url: {'entities':{
-            key:linked[key] for key in parse_qs(urlsplit(url).query)['ids'][0].split('|')
-        }}
-        assert client.depicted_object(7)=={'图片名称':'彩陶盆','馆藏编号':'物件 123',
-                                          '材质':'陶土','文物详情页':'https://www.wikidata.org/wiki/Q101'}
+                    'P189':[statement({'id':'Q103'})],
+                    'P575':[statement({'time':'+1952-06-15T00:00:00Z','precision':11})],
+                    'P571':[statement({'time':'+0601-01-01T00:00:00Z','precision':7})],
+                }}, 'Q102':{'labels':{'zh':{'value':'陶土'}}}, 'Q103':{'labels':{'zh':{'value':'遗址'}}}}
+        def wiki_api(url):
+            args=parse_qs(urlsplit(url).query)
+            if 'list' in args:
+                assert args['srsearch']==['彩陶']
+                return {'query':{'search':[{'title':'彩陶 盆','snippet':'<span>陶器</span>图录'}]}}
+            if 'pageprops' in args.get('prop',[]):
+                assert args['titles']==['彩陶_盆']
+                return {'query':{'pages':[{'pageprops':{'wikibase_item':'Q101'}}]}}
+            return {'entities':{key:linked[key] for key in args['ids'][0].split('|')}}
+        client.json=wiki_api
+        fields={'图片名称':'彩陶盆','馆藏编号':'物件 123','材质':'陶土',
+                '出土地 / 发现地':'遗址','出土 / 发现时间':'1952年6月15日',
+                '文物详情页':'https://www.wikidata.org/wiki/Q101'}
+        assert client.depicted_object(7)==fields
+        match,=client.find_details('彩陶','zh')
+        assert match['summary']=='陶器 图录' and client.details(match['url'])==fields
         linked['M7']['statements']['P180'].append(statement({'id':'Q103'}))
         assert not client.depicted_object(7)
         with patch.object(image_search,'ARTIFACT_SEARCH_SECONDS',0):
@@ -196,6 +219,10 @@ def main():
             fallback=post('upload',id='AM0002',files=[{'name':'01.png','data':base64.b64encode(pic('orange')).decode()}]);assert fallback[0]['title']=='测试文物2'
             post('delete',id='AM0002',file=fallback[0]['name']);assert not items()[1]['photos']
             post('info',id='AM0002',info={'collection':'人工确认馆藏','urls':[],'met_ids':[]})
+            old_meta=json.loads(metadata_json(**{'图片名称':'旧版档案'}))
+            del old_meta['备注']
+            old_package=package_zip({'old.png':pic('cyan'),'old.json':json.dumps(old_meta).encode()})
+            assert post('package-preview',id='AM0002',data=old_package)['images'][0]['title']=='旧版档案'
             package_data=package_zip({'01_遗址航拍图.png':pic('cyan'),'01_遗址航拍图.json':metadata_json(**{'图片名称':'遗址航拍图','图片来源':'测试资料包','说明':'遗址整体环境。\n\n第二段说明保留。','文物类型':'遗址','出土地 / 发现地':'测试遗址'}),'02_陶碗.png':pic('magenta'),'02_陶碗.json':metadata_json(**{'图片名称':'陶碗正面','文物类型':'陶碗','材质':'陶土'})})
             preview=post('package-preview',id='AM0002',data=package_data);assert [x['title'] for x in preview['images']]==['遗址航拍图','陶碗正面'] and preview['images'][0]['metadata_file']=='01_遗址航拍图.json'
             imported=post('package-import',id='AM0002',data=package_data);assert imported['new_images']==2 and imported['duplicates']==0
@@ -298,11 +325,24 @@ def main():
             draft=get('search-draft',id='AM0002').json()
             one,two,three=draft['candidates']
             assert one['meta']['图片名称']=='测试文物2' and one['original_title']=='cyan'
+            assert three['meta']['图片名称']=='馆藏中文图名' and three['meta']['尺寸']=='高 12 厘米'
             assert three['thumbnail'].startswith('data:image/jpeg;base64,')
             assert get('search-photo',id='AM0002',revision=draft['revision'],file=two['id']).headers['Content-Type']=='image/jpeg'
             metadata=post('search-source-details',id='AM0002',revision=draft['revision'],candidate=three['id'],url=three['source'])
             assert metadata['fields']['尺寸']=='高 12 厘米'
             post('search-source-details',ok=False,id='AM0002',revision=draft['revision'],candidate=three['id'],url='https://127.0.0.1/private')
+            params={'id':'AM0002','revision':draft['revision'],'candidate':three['id']}
+            match,=post('search-find-details',keyword='测试文物2',**params)['results']
+            discovered=post('search-source-details',url=match['url'],**params)['fields']
+            assert discovered['出土 / 发现时间']=='1952年6月15日'
+            # Emulate pending drafts that predate automatic metadata and title cleanup.
+            for index in (1,2):
+                path=p/'cache/image_search'/f'AM{index:04d}'/'draft.json'
+                old=json.loads(path.read_text())
+                orange=old['candidates'][-1]['meta']
+                orange['图片名称']=f'测试文物{index} · 候选图 3'
+                del orange['尺寸'],orange['年代 / 制作时间']
+                path.write_text(json.dumps(old),encoding='utf-8')
             post('search-enrich')
             wait_search()
             progress=get('search-queue').json()
@@ -325,9 +365,10 @@ def main():
             corrected={'图片名称':'经人工审核的第三张','说明':'人工修改第一段。\n\n第二段。',
                        '馆藏机构':'审核馆藏','材质':'','年代 / 制作时间':'西周',
                        '图片来源':'https://example.invalid/verified-source','出土地 / 发现地':'新补充的出土地',
-                       '发现 / 考古背景':'出土记录第一段。\n\n第二段。'}
+                       '发现 / 考古背景':'出土记录第一段。\n\n第二段。','备注':'核对备注\n\n第二段',
+                       '出土 / 发现时间':discovered['出土 / 发现时间']}
             saved=post('search-review',id='AM0002',revision=draft['revision'],action='accept',selected=[
-                {'id':three['id'],'meta':corrected},{'id':one['id']},
+                {'id':three['id'],'meta':corrected,'detail_url':match['url']},{'id':one['id']},
                 {'id':two['id'],'meta':{'图片名称':'手动替换图'},'replacement':replacement},
             ])
             assert saved['new_images']==3 and wait_search()['AM0002']['state']=='imported'
@@ -335,7 +376,7 @@ def main():
             assert [photo['meta']['图片名称'] for photo in approved]==['经人工审核的第三张','测试文物2','手动替换图']
             assert all(approved[0]['meta'][field]==value for field,value in corrected.items())
             assert approved[0]['meta']['许可']=='CC BY 4.0'
-            assert approved[0]['meta']['文物详情页']==three['source'] and approved[0]['meta']['原始图片标题']=='orange'
+            assert approved[0]['meta']['文物详情页']==match['url'] and approved[0]['meta']['原始图片标题']=='orange'
             assert approved[1]['meta']['馆藏机构']=='来源馆藏' and approved[1]['meta']['图片来源'].endswith('/wiki/File:cyan')
             assert '许可' not in approved[2]['meta'] and '图片来源' not in approved[2]['meta']
             assert get('photo',id='AM0002',file=approved[2]['name']).content==base64.b64decode(replacement)
