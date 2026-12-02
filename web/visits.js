@@ -524,7 +524,7 @@
       button('加入图鉴项目',()=>openTransfer(artifact,context)),button('展示设置',openPinned)];
   }
 
-  function archiveOverview(artifact,pinned) {
+  function archiveOverview(artifact,pinned,style='archive-overview') {
     const selected=new Set(pinned.map(([key])=>key));
     const range=selected.has('start') && selected.has('end');
     const entries=pinned.flatMap(([key,label])=>{
@@ -538,7 +538,7 @@
       }
       return [[label,archiveValue(artifact,key)]];
     });
-    return facts(entries.slice(0,5),'archive-overview');
+    return facts(entries.slice(0,5),style);
   }
 
   function archivePanel(artifact,context,{compact=false,draft=null,overview=true}={}) {
@@ -2271,9 +2271,8 @@
       }
     } else gallery.append(elem('p','暂无关联照片。','empty'));
     const overview=elem('section','','library-archive-overview');
-    const fields=catalogData.fields.filter(([key])=>key!=='description' && artifact[key] && catalogData.pinned.includes(key)).slice(0,5);
-    if (fields.length) overview.append(elem('h2','基本资料'),facts(fields.map(([key,label])=>
-      [key==='period'?'年代':label,key==='period' ? artifact.era_raw || eraLabel(artifact) : archiveValue(artifact,key)])));
+    const fields=catalogData.fields.filter(([key])=>key!=='description' && artifact[key] && catalogData.pinned.includes(key));
+    if (fields.length) overview.append(elem('h2','基本资料'),archiveOverview(artifact,fields,'facts'));
     if (artifact.description) {
       overview.append(elem('h3','文物说明'),elem('p',artifact.description,'library-description'));
     }
