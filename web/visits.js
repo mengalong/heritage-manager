@@ -409,8 +409,8 @@
 
   function facts(entries,style='facts') {
     const dl = elem('dl','',style);
-    for (const [key,value] of entries) if (value) {
-      const pair = elem('div');
+    for (const [key,value,style=''] of entries) if (value) {
+      const pair = elem('div','',style);
       const detail=elem('dd');
       detail.append(value);
       pair.append(elem('dt',key),detail);
@@ -434,14 +434,65 @@
   function sourceList(sources) {
     const list=elem('ul','','archive-sources');
     const labels=new Map(catalogData.fields);
-    for (const {title,url,fields} of sources) {
+    for (const {title,url,fields,fieldLabels} of sources) {
       const item=elem('li');
-      item.append(referenceLink(url,title || url) || title || url);
-      const names=fields.map(key=>labels.get(key)).filter(Boolean);
-      item.append(elem('small',names.join('、') || '通用参考','muted'));
+      const link=referenceLink(url,title || url);
+      if (link && !title) link.textContent=link.hostname;
+      item.append(link || title || url);
+      const names=new Set([...(fields || []).map(key=>labels.get(key)).filter(Boolean),...(fieldLabels || [])]);
+      const context=[title && link?.hostname,[...names].join('、') || '通用参考'].filter(Boolean);
+      item.append(elem('small',context.join(' · '),'muted'));
       list.append(item);
     }
     return list;
+  }
+
+  function archiveReferences(artifact) {
+    const sources=(artifact.sources || []).map(source=>({...source}));
+    const urls=new Map(sources.filter(source=>source.url).map(source=>[source.url,source]));
+    const parts=(artifact.notes || '').split(/(\r?\n[ \t]*\r?\n)/);
+    for (let index=0;index<parts.length;index+=2) {
+      const [heading,...lines]=parts[index].trim().split(/\r?\n/);
+      if (heading!=='资料出处' || !lines.length) continue;
+      const references=lines.map(line=>{
+        const segments=line.split(' · ').map(part=>part.trim());
+        const position=segments.findIndex(part=>/^https?:\/\/\S+$/i.test(part));
+        if (position<0) return null;
+        const url=segments[position];
+        const title=segments.slice(0,position).join(' · ');
+        const fieldLabels=segments.slice(position+1).join(' · ').split('、').filter(Boolean);
+        return {url,title,fieldLabels};
+      });
+      if (references.some(source=>!source)) continue;
+      for (const source of references) {
+        const existing=urls.get(source.url);
+        if (existing) {
+          existing.title ||= source.title;
+          existing.fieldLabels=[...(existing.fieldLabels || []),...source.fieldLabels];
+        } else {
+          urls.set(source.url,source);
+          sources.push(source);
+        }
+      }
+      parts[index]='';
+      if (index>0) parts[index-1]='';
+      else if (parts.length>1) parts[1]='';
+    }
+    return {sources,notes:parts.join('').trim()};
+  }
+
+  function archiveFacts(artifact,fields) {
+    const short=[],long=[];
+    for (const [key,label] of fields) {
+      const value=archiveValue(artifact,key);
+      const raw=String(artifact[key]);
+      if (['context','provenance'].includes(key) || raw.length>52 || raw.includes('\n')) {
+        long.push([label,value,'archive-fact-wide']);
+      } else {
+        short.push([label,value]);
+      }
+    }
+    return facts([...short,...long],'archive-facts');
   }
 
   function archiveActions(artifact,context) {
@@ -477,15 +528,16 @@
       heading.append(tools);
     }
     const inscriptionKeys=['inscription','inscription_reading'];
-    const fields = catalogData.fields.filter(([key])=>!['name','description',...inscriptionKeys].includes(key));
+    const {sources,notes}=archiveReferences(artifact);
+    const fields = catalogData.fields.filter(([key])=>!['name','description','notes',...inscriptionKeys].includes(key));
     const pinned=fields.filter(([key])=>catalogData.pinned.includes(key) && artifact[key]);
     const basicBody=elem('div','','archive-section-body');
-    basicBody.append(pinned.length ? facts(pinned.map(([key,label])=>[label,archiveValue(artifact,key)]),'archive-facts')
+    basicBody.append(pinned.length ? archiveFacts(artifact,pinned)
       : elem('p','暂无常显属性。','muted'));
     const extra = fields.filter(([key])=>!catalogData.pinned.includes(key) && artifact[key]);
     const more = elem('details');
     more.append(elem('summary',extra.length ? '更多属性（'+extra.length+'）' : '更多属性'),
-      extra.length ? facts(extra.map(([key,label])=>[label,archiveValue(artifact,key)]),'archive-facts') : elem('p','暂无更多属性。','muted'));
+      extra.length ? archiveFacts(artifact,extra) : elem('p','暂无更多属性。','muted'));
     basicBody.append(more);
     basics.append(heading,basicBody);
     const narrative=elem('section','','archive-section');
@@ -540,10 +592,17 @@
       content.append(entry);
     }
     if (compact) content.append(source);
-    if (artifact.sources?.length) {
+    if (notes) {
       const entry=elem('section','','archive-section');
       const body=elem('div','','archive-section-body');
-      body.append(sourceList(artifact.sources));
+      body.append(elem('p',notes,'notes'));
+      entry.append(elem('h3','备注'),body);
+      content.append(entry);
+    }
+    if (sources.length) {
+      const entry=elem('section','','archive-section');
+      const body=elem('div','','archive-section-body');
+      body.append(sourceList(sources));
       entry.append(elem('h3','资料出处'),body);
       content.append(entry);
     }

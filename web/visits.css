@@ -127,9 +127,11 @@ progress{width:100%;accent-color:var(--green)}
 .archive-narrative{line-height:1.75}
 .archive-narrative a{overflow-wrap:anywhere}
 .archive-section h4{margin:8px 0 4px}
-.archive-sources{margin:8px 0 0;padding-left:20px;overflow-wrap:anywhere}
-.archive-sources li+li{margin-top:5px}
-.archive-sources small{display:block}
+.archive-sources{list-style:none;margin:8px 0 0;padding:0;overflow-wrap:anywhere}
+.archive-sources li{padding:5px 0}
+.archive-sources li+li{border-top:1px solid var(--line)}
+.archive-sources small{display:block;line-height:1.55}
+.archive-sources a{text-decoration-thickness:1px;text-underline-offset:.18em}
 .description-search{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:10px 0}
 .description-search label{margin:0}
 .description-search label:first-child{flex:1 1 220px;min-width:0}
@@ -141,6 +143,8 @@ progress{width:100%;accent-color:var(--green)}
 .archive-facts>div{display:grid;grid-template-columns:minmax(6em,29%) minmax(0,1fr);gap:10px;padding:6px 0}
 .archive-facts dt{font-size:13px;color:var(--muted)}
 .archive-facts dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.archive-section .archive-facts dt{color:var(--title);font-weight:500}
+.archive-section .archive-facts>.archive-fact-wide{display:block;grid-column:1/-1}
 .archive-details-content>.archive-section{padding:10px 0}
 .archive-details-content>.archive-section+.archive-section{border-top:1px solid var(--line)}
 .archive-details-content .archive-section h3{font-size:15px}
@@ -152,7 +156,7 @@ progress{width:100%;accent-color:var(--green)}
 .archive-details-content .archive-facts>div{display:block;padding:0}
 .archive-details-content .archive-facts dd{line-height:1.5}
 .archive-details-content .archive-section-body>details> :not(summary){margin-inline-start:12px}
-.archive-details-content .archive-section-body> :is(.archive-sources,.archive-narrative){margin-block:0}
+.archive-details-content .archive-section-body> :is(.archive-sources,.notes){margin-block:0}
 .archive-details-content .archive-sources small{font-size:12px}
 .pinned-description-option{grid-column:1/-1;padding-bottom:8px;border-bottom:1px solid var(--line)}
 @container (min-width:760px){.archive-details-content .archive-facts{grid-template-columns:repeat(3,minmax(0,1fr))}}
