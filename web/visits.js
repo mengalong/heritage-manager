@@ -485,7 +485,7 @@
   function archiveFacts(artifact,fields) {
     const short=[],long=[];
     for (const [key,label] of fields) {
-      const value=archiveValue(artifact,key);
+      const value=archiveValue(artifact,key) || elem('span','未填写','muted');
       if (longArchiveField(artifact,key)) {
         long.push([label,value,'archive-fact-wide']);
       } else {
@@ -553,8 +553,10 @@
     }
     const inscriptionKeys=['inscription','inscription_reading'];
     const {sources,notes}=archiveReferences(artifact);
-    const fields = catalogData.fields.filter(([key])=>artifact[key] && !['name','description','notes',...inscriptionKeys].includes(key));
-    const pinned=fields.filter(([key])=>catalogData.pinned.includes(key));
+    const fields = catalogData.fields.filter(([key])=>
+      (artifact[key] || (compact && ['culture','arch_type'].includes(key))) &&
+      !['name','description','notes',...inscriptionKeys].includes(key));
+    const pinned=fields.filter(([key])=>artifact[key] && catalogData.pinned.includes(key));
     const basicBody=elem('div','','archive-section-body');
     const supplements=[];
     if (compact) {
@@ -624,12 +626,13 @@
       section.append(extra);
       content.append(section);
     }
-    if (inscriptionKeys.some(key=>artifact[key])) {
+    if (compact || inscriptionKeys.some(key=>artifact[key])) {
       const entry=elem('section','','archive-section');
       const body=elem('div','','archive-section-body');
       for (const [key,label] of catalogData.fields) {
-        if (!inscriptionKeys.includes(key) || !artifact[key]) continue;
-        body.append(elem('h4',label),elem('p',artifact[key],'notes'));
+        if (!inscriptionKeys.includes(key)) continue;
+        const value=artifact[key];
+        body.append(elem('h4',label),elem('p',value || '未填写',value ? 'notes' : 'muted'));
       }
       entry.append(elem('h3','铭文'),body);
       content.append(entry);
@@ -1687,6 +1690,7 @@
       ['基本属性',['type','kind','material','original_function','dimensions','collection','catalog']],
       ['原件与复制品',['object_status','original_ref']],
       ['年代',['era_raw','scheme','period','phase','start','end']],
+      ['出土与考古',['culture','arch_type','site','discovered']],
     ]) {
       const section=elem('section','','archive-field-section');
       section.append(elem('h3',title),fieldGrid(keys));
