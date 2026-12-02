@@ -415,17 +415,25 @@ class VisitLibrary:
         with self.db() as db:
             rows = self.artifact_rows(db)
             saved_periods = self.saved_periods(db,rows)
-            cover = {}
-            for row in db.execute("""SELECT l.artifact,l.photo FROM links l JOIN photos p ON l.photo=p.id
-                ORDER BY CASE p.role WHEN '全景' THEN 0 WHEN '展签' THEN 2 ELSE 1 END,p.position"""):
-                cover.setdefault(row['artifact'],row['photo'])
+            galleries = {}
+            for photo in db.execute("""SELECT l.artifact,p.id,p.role,v.date FROM links l
+                JOIN photos p ON l.photo=p.id JOIN visits v ON p.visit=v.id
+                ORDER BY CASE WHEN p.role LIKE '全景%' THEN 0 WHEN p.role='展签' THEN 2 ELSE 1 END,
+                         v.date DESC,p.position,p.id"""):
+                gallery = galleries.setdefault(photo['artifact'],{
+                    'cover':photo['id'],'photo_count':0,'only_labels':True,'latest_visit_date':'',
+                })
+                gallery['photo_count'] += 1
+                gallery['only_labels'] &= photo['role']=='展签'
+                gallery['latest_visit_date'] = max(gallery['latest_visit_date'],photo['date'])
             options = {key:sorted({row[key] for row in rows if row.get(key)}) for key in FACETS}
             matches = []
             for row in rows:
                 if any(value and row.get(key,'') != value
                        for key,value in filters.items() if key in FACETS):
                     continue
-                matches.append({**row,'cover':cover.get(row['id'])})
+                matches.append({**row,'cover':None,'photo_count':0,'only_labels':False,'latest_visit_date':'',
+                                **galleries.get(row['id'],{})})
         return {'items':order_artifacts(matches),'options':options,'pinned':self.pinned(),
                 'pinnable':PINNABLE,'fields':ARTIFACT_FIELDS,
                 'schemes':SCHEMES,'period_years':PERIOD_YEARS,'saved_periods':saved_periods,

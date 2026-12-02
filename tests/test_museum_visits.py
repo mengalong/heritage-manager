@@ -172,6 +172,11 @@ server.main()
             repeat=get('detail',id=other)['photos'][0]['id']
             post('set-links',photo=repeat,artifacts=[aid])
             assert len(get('artifact',id=aid)['records'])==2
+            post('save-photo',id=first,role='展签')
+            post('save-photo',id=repeat,role='全景（含展签）')
+            gallery=next(row for row in get('catalog',kind='鼎')['items'] if row['id']==aid)
+            assert gallery['cover']==repeat and gallery['photo_count']==3 and not gallery['only_labels']
+            assert gallery['latest_visit_date']==max(entry['visit']['date'] for entry in get('artifact',id=aid)['records'])
             pottery_group='artifact:'+pottery
             before=get('detail',id=vid)
             move(pottery_group,archived,ok=False,extra=[{'photo':repeat,'source':archived}])
