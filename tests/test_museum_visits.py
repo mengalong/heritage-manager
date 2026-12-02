@@ -325,6 +325,8 @@ server.main()
             assert '同名或近名文物必须结合出土地、馆藏编号' in job['prompt']
             assert '石峁遗址皇城台出土的陶鹰与中国国家博物馆的仰韶文化陶鹰鼎是不同文物' in job['prompt']
             assert '不能当作单件文物的精确起止年份' in job['prompt']
+            assert '填写便于检索和筛选的通行地点名，例如「石峁遗址」' in job['prompt']
+            assert '台地、墓号、探方和堆积层等详细出土位置写入 context' in job['prompt']
             assert '已知日用 YYYY-MM-DD，只知月份用 YYYY-MM，只知年份用 YYYY' in job['prompt']
             assert '只知道考古项目何时启动，将其写入 context，discovered 留空' in job['prompt']
 

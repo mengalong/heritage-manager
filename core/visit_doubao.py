@@ -137,6 +137,7 @@ def task_prompt(job_id, visit, photos, directory, saved_periods):
 无依据的字段留空。存在分歧时，把各说法及出处写进 conflicts，争议字段留空。sources 的 fields 记录该来源直接支持的已填写字段键名。通用参考可以用空数组。
 每个照片编号必须在 groups、scenes、unassigned 中恰好出现一次。能辨认画面就尽量归组。只有文件无法读取或画面无法判断时，才放入 unassigned。
 fields 使用以下字段：{fields}。字段值用文本。type 是上位文物类目（如青铜器），kind 是具体器类（如鼎），material 是实际材质（如青铜），arch_type 是特定考古文化下有依据的类型（如仰韶文化的半坡类型）。
+site（出土地或遗址）填写便于检索和筛选的通行地点名，例如「石峁遗址」。遇到同名遗址，只加能消歧的地名；遗址名不明时，填写可证实的简短出土地。台地、墓号、探方和堆积层等详细出土位置写入 context，核对文物身份时仍使用这些线索。
 discovered（出土或发现时间）只写本件或明确对应批次的出土或发现日期。已知日用 YYYY-MM-DD，只知月份用 YYYY-MM，只知年份用 YYYY，已明确起止年份的出土区间用 YYYY–YYYY。字段里省略地点和发掘过程。如果只知道考古项目何时启动，将其写入 context，discovered 留空。
 object_status 判断画面所拍实物，使用「{'、'.join(OBJECT_STATUSES)}」。已知所拍为复制品、复原件、拓片或模型时，original_ref 写对应原件的名称、馆藏编号或可核实的馆藏链接。若原件与展出件的年代都可查证，年代字段用于原件的历史归类，展出件的制作时间另写入 notes 并注明。
 original_function 填有依据的原用途。inscription 抄录文物本体上的铭文并保留换行，inscription_reading 写释读、译文或解释。展签原文仍放在照片的 label_text。
