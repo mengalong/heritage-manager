@@ -320,6 +320,9 @@ server.main()
             assert 'photos[].description 写逐图导读' in job['prompt']
             assert 'fields.description 写一份能脱离照片阅读的小档案' in job['prompt']
             assert '区分照片所见、展签记载与有出处的解释' in job['prompt']
+            assert '同名或近名文物必须结合出土地、馆藏编号' in job['prompt']
+            assert '石峁遗址皇城台出土的陶鹰与中国国家博物馆的仰韶文化陶鹰鼎是不同文物' in job['prompt']
+            assert '不能当作单件文物的精确起止年份' in job['prompt']
 
             def completed(job_info,state,visit_id=doubao_visit):
                 for _ in range(100):
