@@ -2348,11 +2348,9 @@
     $('viewerTitle').textContent=title;
     $('viewerMeta').textContent=[...new Set([photo.name,photo.role,photo.captured?.slice(0,10)]
       .filter(value=>value && value!==title))].join(' · ');
-    $('zoomPhoto').alt=photoDisplayName(photo,context,artifact?.name);
-    if(changed){
-      $('zoomPhoto').src=url('photo',{id:photo.id});
-      fitPhoto();
-    }
+    const name=photoDisplayName(photo,context,artifact?.name);
+    if (changed) loadViewerPhoto(photo.id,name);
+    else $('zoomPhoto').alt=name;
     renderViewer();
     if (opening) {
       libraryViewerOrigin=context.library && {trigger,photo:photo.id,route};
@@ -2571,6 +2569,37 @@
 
   let zoom=1, panX=0, panY=0, dragging;
   const stage=$('photoStage');
+  const viewerDialog=$('visitViewer');
+  const zoomButtons=stage.parentElement.querySelectorAll('.viewer-zoom button');
+  async function loadViewerPhoto(id,name) {
+    const image=document.createElement('img');
+    image.id='zoomPhoto';
+    image.alt=name;
+    image.hidden=true;
+    $('zoomPhoto').replaceWith(image);
+    const status=$('photoLoadStatus');
+    status.textContent='正在加载图片…';
+    zoomButtons.forEach(control=>{control.disabled=true;});
+    fitPhoto();
+    image.src=url('photo',{id});
+    try {
+      await image.decode();
+    } catch {
+      if (viewerDialog.open && $('zoomPhoto')===image) status.textContent='图片加载失败，请重新打开重试。';
+      return;
+    }
+    if (!viewerDialog.open || $('zoomPhoto')!==image) return;
+    image.hidden=false;
+    status.textContent='';
+    zoomButtons.forEach(control=>{control.disabled=false;});
+    applyZoom();
+  }
+  viewerDialog.addEventListener('close',()=>{
+    if (viewerDialog.open) return;
+    const image=$('zoomPhoto');
+    image.hidden=true;
+    image.removeAttribute('src');
+  });
   new ResizeObserver(()=>{if ($('visitViewer').open) applyZoom();}).observe(stage);
   function applyZoom() {
     const extra=Math.max(0,zoom-1);
@@ -2596,9 +2625,8 @@
   $('photoFit').onclick=fitPhoto;
   $('photoZoomIn').onclick=()=>scalePhoto(1.25);
   $('photoZoomOut').onclick=()=>scalePhoto(1/1.25);
-  $('zoomPhoto').onload=applyZoom;
   stage.addEventListener('wheel',event=>{
-    if(!event.deltaY)return;
+    if(!event.deltaY || $('zoomPhoto').hidden)return;
     event.preventDefault();scalePhoto(event.deltaY<0?1.15:1/1.15,event);
   },{passive:false});
   stage.onpointerdown=event=>{

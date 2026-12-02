@@ -193,7 +193,10 @@
     <div class="viewer-layout">
       <section class="viewer-media" aria-label="照片">
         <div class="viewer-canvas">
-          <div id="photoStage" class="photo-stage"><img id="zoomPhoto" alt=""></div>
+          <div id="photoStage" class="photo-stage">
+            <img id="zoomPhoto" alt="" hidden>
+            <p id="photoLoadStatus" role="status"></p>
+          </div>
           <div class="actions viewer-zoom" role="group" aria-label="缩放">
             <button id="photoZoomOut" type="button" aria-label="缩小">−</button><button id="photoFit" type="button">适应窗口</button>
             <button id="photoZoomIn" type="button" aria-label="放大">＋</button><output id="photoPercent" aria-live="polite">100%</output>
