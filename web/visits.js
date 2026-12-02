@@ -481,18 +481,46 @@
     return {sources,notes:parts.join('').trim()};
   }
 
+  function longArchiveField(artifact,key) {
+    const raw=String(artifact[key]);
+    return ['context','provenance'].includes(key) || raw.length>52 || raw.includes('\n');
+  }
+
   function archiveFacts(artifact,fields) {
     const short=[],long=[];
     for (const [key,label] of fields) {
       const value=archiveValue(artifact,key);
-      const raw=String(artifact[key]);
-      if (['context','provenance'].includes(key) || raw.length>52 || raw.includes('\n')) {
+      if (longArchiveField(artifact,key)) {
         long.push([label,value,'archive-fact-wide']);
       } else {
         short.push([label,value]);
       }
     }
     return facts([...short,...long],'archive-facts');
+  }
+
+  const archiveTopics = [
+    ['年代与分期',['period','phase','start','end','era_raw','scheme']],
+    ['器物与工艺',['type','kind','object_status','original_ref','material','dimensions','maker','technique','original_function']],
+    ['出土与考古',['site','discovered','culture','arch_type']],
+    ['馆藏与保存',['collection','catalog','condition']],
+  ];
+
+  function appendArchiveTopics(body,artifact,fields) {
+    const remaining=new Map(fields);
+    for (const [title,keys] of archiveTopics) {
+      const entries=[];
+      for (const key of keys) {
+        if (!remaining.has(key)) continue;
+        entries.push([key,remaining.get(key)]);
+        remaining.delete(key);
+      }
+      if (!entries.length) continue;
+      const section=elem('section','','archive-topic');
+      section.append(elem('h4',title),archiveFacts(artifact,entries));
+      body.append(section);
+    }
+    if (remaining.size) body.append(archiveFacts(artifact,[...remaining]));
   }
 
   function archiveActions(artifact,context) {
@@ -529,16 +557,28 @@
     }
     const inscriptionKeys=['inscription','inscription_reading'];
     const {sources,notes}=archiveReferences(artifact);
-    const fields = catalogData.fields.filter(([key])=>!['name','description','notes',...inscriptionKeys].includes(key));
-    const pinned=fields.filter(([key])=>catalogData.pinned.includes(key) && artifact[key]);
+    const fields = catalogData.fields.filter(([key])=>artifact[key] && !['name','description','notes',...inscriptionKeys].includes(key));
+    const pinned=fields.filter(([key])=>catalogData.pinned.includes(key));
     const basicBody=elem('div','','archive-section-body');
-    basicBody.append(pinned.length ? archiveFacts(artifact,pinned)
-      : elem('p','暂无常显属性。','muted'));
-    const extra = fields.filter(([key])=>!catalogData.pinned.includes(key) && artifact[key]);
-    const more = elem('details');
-    more.append(elem('summary',extra.length ? '更多属性（'+extra.length+'）' : '更多属性'),
-      extra.length ? archiveFacts(artifact,extra) : elem('p','暂无更多属性。','muted'));
-    basicBody.append(more);
+    const supplements=[];
+    if (compact) {
+      const factsForTopics=fields.filter(([key,label])=>{
+        if (['context','provenance'].includes(key) || (key==='condition' && longArchiveField(artifact,key))) {
+          supplements.push([key,label]);
+          return false;
+        }
+        return true;
+      });
+      appendArchiveTopics(basicBody,artifact,factsForTopics);
+      if (!factsForTopics.length) basicBody.append(elem('p','暂无已填写的基本资料。','muted'));
+    } else {
+      basicBody.append(pinned.length ? archiveFacts(artifact,pinned) : elem('p','暂无常显属性。','muted'));
+      const extra=fields.filter(([key])=>!catalogData.pinned.includes(key));
+      const more=elem('details');
+      more.append(elem('summary',extra.length ? '更多属性（'+extra.length+'）' : '更多属性'),
+        extra.length ? archiveFacts(artifact,extra) : elem('p','暂无更多属性。','muted'));
+      basicBody.append(more);
+    }
     basics.append(heading,basicBody);
     const narrative=elem('section','','archive-section');
     const narrativeHeading=elem('div','','heading');
@@ -581,6 +621,13 @@
       panel.append(details);
     }
     content.append(basics,narrative);
+    if (supplements.length) {
+      const section=elem('section','','archive-section');
+      const extra=elem('details','','archive-supplements');
+      extra.append(elem('summary','补充资料（'+supplements.length+'）'),archiveFacts(artifact,supplements));
+      section.append(extra);
+      content.append(section);
+    }
     if (inscriptionKeys.some(key=>artifact[key])) {
       const entry=elem('section','','archive-section');
       const body=elem('div','','archive-section-body');
