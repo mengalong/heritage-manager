@@ -318,11 +318,15 @@ server.main()
             assert all(f'{key}（' in fields for key in ('original_ref','original_function','inscription','inscription_reading'))
             assert '补充图.png' not in job['prompt']
             assert 'photos[].description 写逐图导读' in job['prompt']
-            assert 'fields.description 写一份能脱离照片阅读的小档案' in job['prompt']
+            assert 'fields.description 写成便于复习的短导读，通常一段、100–160 字' in job['prompt']
+            assert '全文不超过 200 字；证据少可以更短' in job['prompt']
+            assert '详细考古背景、原用途、完整铭文及释读填对应字段' in job['prompt']
             assert '区分照片所见、展签记载与有出处的解释' in job['prompt']
             assert '同名或近名文物必须结合出土地、馆藏编号' in job['prompt']
             assert '石峁遗址皇城台出土的陶鹰与中国国家博物馆的仰韶文化陶鹰鼎是不同文物' in job['prompt']
             assert '不能当作单件文物的精确起止年份' in job['prompt']
+            assert '已知日用 YYYY-MM-DD，只知月份用 YYYY-MM，只知年份用 YYYY' in job['prompt']
+            assert '只知道考古项目何时启动，将其写入 context，discovered 留空' in job['prompt']
 
             def completed(job_info,state,visit_id=doubao_visit):
                 for _ in range(100):
