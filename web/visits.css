@@ -83,6 +83,19 @@ progress{width:100%;accent-color:var(--green)}
 .visit-jumps button[aria-current]{background:var(--soft);color:var(--green)}
 .status-chip{display:inline-block;color:var(--muted);background:var(--soft);border-radius:var(--radius);padding:1px 5px;font-size:13px;white-space:nowrap}
 .visit-jumps .status-chip{margin-inline-start:6px}
+@media(min-width:721px) and (min-height:540px){
+  body:has(#visitDetail:not([hidden]) .visit-layout){height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+  body:has(#visitDetail:not([hidden]) .visit-layout)>main{width:100%;margin:0 auto;min-height:0;
+    display:flex;flex-direction:column;flex:1}
+  #visitDetail:has(.visit-layout){display:flex;flex-direction:column;flex:1;min-height:0}
+  .visit-activity{max-height:min(25dvh,12rem);overflow:auto;overscroll-behavior:contain}
+  #visitContent:has(.visit-layout){display:flex;flex:1;min-height:0}
+  .visit-layout{flex:1;min-width:0;min-height:0;align-items:stretch}
+  .visit-directory{position:static;max-height:none;min-height:0}
+  .visit-gallery{overflow:auto;min-width:0;min-height:0;overscroll-behavior:contain;
+    scrollbar-gutter:stable;padding-inline:2px 6px}
+  .visit-gallery:focus-visible{outline:2px solid var(--accent)}
+}
 .gallery-section{margin-bottom:15px;scroll-margin-top:8px}
 .gallery-section>h2{margin-bottom:6px}
 .artifact-block,.suggested-group{margin-bottom:14px}

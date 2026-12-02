@@ -146,14 +146,22 @@
 
   function renderDetail() {
     const container = $('visitContent');
+    const previous=container.querySelector('.visit-layout');
+    const sameMode=previous?.dataset.mode===galleryMode;
+    const galleryScroll=sameMode ? previous.querySelector('.visit-gallery').scrollTop : 0;
+    const directoryScroll=sameMode ? previous.querySelector('.visit-jumps').scrollTop : 0;
     container.replaceChildren();
     if (!current.photos.length) {
       container.append(elem('p','选择「导入照片」，从本机目录复制原图到资料库。','empty'));
       return;
     }
     const layout = elem('div','','visit-layout');
+    layout.dataset.mode=galleryMode;
     const sidebar = elem('aside','','box visit-directory');
     const content = elem('div','','visit-gallery');
+    content.setAttribute('role','region');
+    content.setAttribute('aria-label','参观图册');
+    content.tabIndex=0;
     for (const [mode,label] of [['objects','按文物'],['photos','按拍摄顺序'],['history','按历史时期']]) {
       const control = button(label,() => {galleryMode=mode;renderDetail();$('visitContent').querySelector('.view-mode[aria-pressed=true]').focus();},'view-mode');
       control.setAttribute('aria-pressed',String(galleryMode===mode));
@@ -230,6 +238,8 @@
     sidebar.append(jumps);
     layout.append(sidebar,content);
     container.append(layout);
+    content.scrollTop=galleryScroll;
+    jumps.scrollTop=directoryScroll;
     syncBatchControls();
   }
 
