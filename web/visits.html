@@ -38,11 +38,34 @@
       <div id="visitContent"></div>
     </section>
     <section id="visitLibrary" aria-labelledby="libraryTitle" hidden>
-      <h1 id="libraryTitle">跨馆文物库</h1>
-      <form id="facetFilters" class="facet-filters" aria-label="组合筛选"></form>
+      <a id="libraryBack" class="library-back" href="/visits?library=1" hidden>← 返回筛选结果</a>
+      <div class="heading library-heading">
+        <h1 id="libraryTitle">跨馆文物库</h1>
+        <div id="libraryArchiveActions" class="actions" role="group" aria-label="文物操作" hidden></div>
+      </div>
+      <section id="libraryToolbar" aria-label="查找文物">
+        <div class="library-search">
+          <label for="libraryQuery" class="visually-hidden">搜索文物</label>
+          <input id="libraryQuery" type="search" placeholder="搜索名称、器类或遗址" maxlength="160">
+          <button id="openLibraryFilters" type="button" aria-haspopup="dialog">筛选</button>
+        </div>
+        <div id="libraryCriteria" class="actions library-criteria" role="group" aria-label="已选筛选条件" hidden></div>
+        <div class="heading library-results">
+          <p id="libraryCount" role="status"></p>
+          <label>排序 <select id="librarySort"><option value="recent">最近参观</option><option value="era">年代从早到晚</option></select></label>
+        </div>
+      </section>
       <div id="libraryContent"></div>
     </section>
   </main>
+  <dialog id="libraryFilterDialog" aria-labelledby="libraryFilterTitle">
+    <div class="heading"><h2 id="libraryFilterTitle">筛选文物</h2><button class="quiet" type="button" data-close="libraryFilterDialog">关闭</button></div>
+    <div id="libraryFilterGroups"></div>
+    <div class="actions library-filter-footer">
+      <button id="resetLibraryFilters" type="button">清空条件</button>
+      <button id="applyLibraryFilters" class="primary" type="button">查看文物</button>
+    </div>
+  </dialog>
   <dialog id="visitEditor" aria-labelledby="visitEditorTitle">
     <form id="visitForm">
       <h2 id="visitEditorTitle">新建参观</h2>
@@ -222,7 +245,7 @@
   <dialog id="pinnedEditor" aria-labelledby="pinnedTitle">
     <form id="pinnedForm">
       <h2 id="pinnedTitle">文物属性展示设置</h2>
-      <p class="muted">参观详情卡片最多常显五项属性。勾选「文物说明」可另显示两行摘要，完整内容在「查看文物资料」中展开。</p>
+      <p class="muted">参观详情与跨馆档案共用常显属性，最多展示五项。勾选「文物说明」可在参观详情另显示两行摘要。</p>
       <div id="pinnedOptions" class="edit-fields"></div>
       <p id="pinnedError" role="alert" class="error"></p>
       <div class="actions"><button type="button" data-close="pinnedEditor">取消</button><button class="primary" type="submit">保存设置</button></div>
