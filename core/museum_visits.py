@@ -90,6 +90,14 @@ CREATE TABLE IF NOT EXISTS doubao_jobs (
  request TEXT NOT NULL, revision INTEGER NOT NULL, state TEXT NOT NULL,
  result TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', signature TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS doubao_result_versions (
+ job TEXT NOT NULL REFERENCES doubao_jobs(id), version INTEGER NOT NULL,
+ loaded_at TEXT NOT NULL, signature TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL,
+ PRIMARY KEY(job,version)
+);
+INSERT OR IGNORE INTO doubao_result_versions
+ SELECT id,1,'','','',result FROM doubao_jobs WHERE state='done'
+ AND NOT EXISTS (SELECT 1 FROM doubao_result_versions WHERE job=doubao_jobs.id);
 """
 
 
@@ -99,7 +107,10 @@ def timestamp():
 
 def recognition_text(photo):
     meta = photo.get('meta',{})
-    return meta.get('ocr_correction',photo.get('analysis',{}).get('text') or meta.get('doubao_label_text',''))
+    label = meta.get('doubao_label_text','')
+    if meta.get('scene',{}).get('category')=='展览展牌' and label:
+        return meta.get('ocr_correction',label)
+    return meta.get('ocr_correction',photo.get('analysis',{}).get('text') or label)
 
 
 def digest(path):
@@ -195,6 +206,7 @@ class VisitLibrary:
         self.running = set()
         self.analysing = set()
         self.researching = set()
+        self.doubao_file_checks = {}
 
     @contextmanager
     def db(self):
@@ -705,7 +717,9 @@ class VisitLibrary:
             if 'scene_name' in data:
                 name = text(data['scene_name'],160)
                 category = visit_doubao.scene_category(text(data.get('scene_category',''),80))
-                scene = {'category':category,'name':name} if name else None
+                old_scene = meta.get('scene')
+                era = visit_doubao.scene_era(data['scene_era'],self.clean_fields) if 'scene_era' in data else (old_scene or {}).get('era',{})
+                scene = visit_doubao.scene_metadata({'category':category,'name':name,'era':era}) if name else None
                 if scene != meta.get('scene'):
                     if scene:
                         draft = self.draft(db,row['visit'])
@@ -715,6 +729,14 @@ class VisitLibrary:
                             raise ValueError('请先将照片移出文物分组，再设置场景分组')
                         meta['scene'] = scene
                         role = '环境照'
+                        if old_scene and {key:old_scene[key] for key in ('name','category')}=={'name':name,'category':category}:
+                            for sibling in self.photo_rows(db,row['visit']):
+                                other = sibling['meta'].get('scene')
+                                if (sibling['id']!=pid and not sibling['artifacts'] and other
+                                        and other['name']==name and other['category']==category):
+                                    sibling['meta'].update(scene=scene,scene_manual=True)
+                                    db.execute('UPDATE photos SET meta=? WHERE id=?',
+                                               (json.dumps(sibling['meta'],ensure_ascii=False),sibling['id']))
                     else:
                         meta.pop('scene',None)
                         if role=='环境照':
@@ -802,10 +824,13 @@ class VisitLibrary:
                 raise ValueError('照片的库内原图校验失败')
             yield {'bytes':raw,'ext':ext,'meta':meta}
 
-    @staticmethod
-    def doubao_summary(row,photos,result):
+    def doubao_summary(self,db,row,photos,result):
+        version = db.execute("""SELECT version,loaded_at,signature,digest FROM doubao_result_versions
+                                WHERE job=? ORDER BY version DESC LIMIT 1""",(row['id'],)).fetchone()
         return {'id':row['id'],'created_at':row['created_at'],'state':row['state'],'error':row['error'],
                 'count':len(photos),
+                'version':version['version'] if version else 0,
+                'update_available':bool(version and self.doubao_has_update(row,photos,result,version)),
                 'applied':result.get('applied',0),'candidates':result.get('candidates',0),
                 'scene_photos':sum(len(scene['photos'])-len(scene.get('skipped',{})) for scene in result.get('scenes',[])),
                 'scene_skipped':sum(len(scene.get('skipped',{})) for scene in result.get('scenes',[])),
@@ -818,7 +843,7 @@ class VisitLibrary:
         for row in rows:
             photos = json.loads(row['request'])['photos']
             result = json.loads(row['result'])
-            jobs.append(self.doubao_summary(row,photos,result))
+            jobs.append(self.doubao_summary(db,row,photos,result))
             unassigned = set(result.get('unassigned',[]))
             for photo in photos:
                 state = 'unassigned' if row['state']=='done' and photo['id'] in unassigned else row['state']
@@ -866,14 +891,23 @@ class VisitLibrary:
             raise
         return self.doubao_job(vid,job)
 
-    def doubao_job(self,vid,job):
+    def doubao_job(self,vid,job,version=None):
         with self.db() as db:
             row = db.execute('SELECT * FROM doubao_jobs WHERE id=? AND visit=?',(job,vid)).fetchone()
             if not row:
                 raise ValueError('豆包任务不存在')
             saved_periods = self.saved_periods(db) if row['state']!='done' else {}
+            request = json.loads(row['request'])
+            result = json.loads(row['result'])
+            summary = self.doubao_summary(db,row,request['photos'],result)
+            versions = [dict(record) for record in db.execute(
+                'SELECT version,loaded_at FROM doubao_result_versions WHERE job=? ORDER BY version DESC',(job,))]
+            if version is not None and version!=summary['version']:
+                record = db.execute('SELECT result FROM doubao_result_versions WHERE job=? AND version=?',(job,version)).fetchone()
+                if not record:
+                    raise ValueError('此任务的加载记录不存在')
+                result = json.loads(record['result'])
         directory = self.file('豆包任务/'+row['id'])
-        request = json.loads(row['request'])
         photos = []
         input_directories = {}
         for photo in request['photos']:
@@ -886,12 +920,93 @@ class VisitLibrary:
                 path = self.file(f"豆包任务/{row['id']}/{photo['file']}")
                 input_directories.setdefault(str(directory),'照片')
             photos.append({**photo,'path':str(path)})
-        result = json.loads(row['result'])
-        return {**self.doubao_summary(row,photos,result),'directory':str(directory),
+        return {**summary,'directory':str(directory),'versions':versions,
                 'input_directory':next(iter(input_directories),str(directory)),
                 'input_directories':[{'path':path,'kind':kind} for path,kind in input_directories.items()],
                 'prompt':visit_doubao.task_prompt(job,request['visit'],photos,directory,saved_periods),
                 'result':result,'photos':photos}
+
+    @staticmethod
+    def doubao_result_payload(report):
+        return {
+            'groups':[{key:group[key] for key in ('fields','photos','sources','conflicts')}
+                      for group in report['groups']],
+            'scenes':[{**visit_doubao.scene_metadata(scene),'photos':scene['photos']}
+                      for scene in report.get('scenes',[])],
+            'unassigned':report['unassigned'],
+        }
+
+    @staticmethod
+    def doubao_file_signature(info):
+        return f'{info.st_ino}:{info.st_mtime_ns}:{info.st_ctime_ns}:{info.st_size}'
+
+    def read_doubao_file(self,path):
+        with os.fdopen(os.open(path,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK),'rb') as file:
+            info = os.fstat(file.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError('结果须为任务目录内的实际 JSON 文件')
+            raw = file.read(32*1024*1024+1)
+            if len(raw)>32*1024*1024:
+                raise ValueError('结果文件超过 32 MB')
+            signature = self.doubao_file_signature(info)
+            if signature != self.doubao_file_signature(path.lstat()):
+                raise ValueError('结果文件正在更新，请稍后重试')
+        return raw,signature
+
+    def checked_doubao_result(self,raw,job,pictures):
+        return visit_doubao.checked_result(raw.decode('utf-8-sig'),job,
+            (photo['id'] for photo in pictures),self.clean_fields,text)
+
+    def comparable_doubao_result(self,report,job,pictures):
+        payload = self.doubao_result_payload(report)
+        raw = json.dumps({**payload,'version':1,'job_id':job}).encode()
+        return self.checked_doubao_result(raw,job,pictures)
+
+    def doubao_has_update(self,row,pictures,result,version):
+        try:
+            path = self.file('豆包任务/'+row['id'])/'result.json'
+            signature = self.doubao_file_signature(path.lstat())
+        except (OSError,ValueError):
+            return False
+        if signature==version['signature']:
+            return False
+        key = (signature,version['version'])
+        cached = self.doubao_file_checks.get(row['id'])
+        if cached and cached[0]==key:
+            return cached[1]
+        try:
+            raw,_ = self.read_doubao_file(path)
+            if version['digest'] and hashlib.sha256(raw).hexdigest()==version['digest']:
+                changed = False
+            else:
+                current = self.checked_doubao_result(raw,row['id'],pictures)
+                changed = current!=self.comparable_doubao_result(result,row['id'],pictures)
+        except (OSError,ValueError,RecursionError):
+            changed = True
+        if len(self.doubao_file_checks)>=256:
+            self.doubao_file_checks.clear()
+        self.doubao_file_checks[row['id']] = (key,changed)
+        return changed
+
+    def reload_doubao_result(self,data):
+        vid,job,version = data.get('visit'),data.get('job'),data.get('version')
+        if type(version) is not int or version<1:
+            raise ValueError('请重新打开任务结果后再加载')
+        with self.db() as db:
+            row = db.execute("SELECT rowid,* FROM doubao_jobs WHERE id=? AND visit=? AND state='done'",(job,vid)).fetchone()
+            if not row:
+                raise ValueError('请选择本次参观中已完成的任务')
+        pictures = json.loads(row['request'])['photos']
+        path = self.file('豆包任务/'+row['id'])/'result.json'
+        try:
+            raw,signature = self.read_doubao_file(path)
+            result = self.checked_doubao_result(raw,job,pictures)
+        except FileNotFoundError as exc:
+            raise ValueError('任务目录中未找到 result.json') from exc
+        except (OSError,ValueError,RecursionError) as exc:
+            raise ValueError(f'重新加载失败，已保留上次结果：{exc}') from exc
+        changed = self.apply_doubao_result(row,pictures,result,signature,hashlib.sha256(raw).hexdigest(),reload_version=version)
+        return {'changed':changed,'job':self.doubao_job(vid,job)}
 
     def doubao_adoption(self,vid,job,index):
         with self.db() as db:
@@ -995,30 +1110,22 @@ class VisitLibrary:
                 if not path.exists() and not path.is_symlink():
                     continue
                 info = path.lstat()
-                signature = f'{info.st_ino}:{info.st_mtime_ns}:{info.st_size}'
+                signature = self.doubao_file_signature(info)
                 if row['signature']==signature:
                     continue
             except (OSError,ValueError):
                 continue
             pictures = json.loads(row['request'])['photos']
             try:
-                if path.is_symlink() or not path.is_file():
-                    raise ValueError('结果须为任务目录内的实际 JSON 文件')
-                with os.fdopen(os.open(path,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK),'rb') as file:
-                    if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-                        raise ValueError('结果须为实际文件')
-                    raw = file.read(32*1024*1024+1)
-                if len(raw)>32*1024*1024:
-                    raise ValueError('结果文件超过 32 MB')
-                result = visit_doubao.checked_result(raw.decode('utf-8-sig'),row['id'],
-                    (photo['id'] for photo in pictures),self.clean_fields,text)
+                raw,signature = self.read_doubao_file(path)
+                result = self.checked_doubao_result(raw,row['id'],pictures)
             except (OSError,ValueError,RecursionError) as exc:
                 with self.db() as db:
                     db.execute("""UPDATE doubao_jobs SET state='invalid',error=?,signature=?
                                   WHERE id=? AND state IN ('waiting','invalid')""",
                                (str(exc),signature,row['id']))
                 continue
-            if self.apply_doubao_result(row,pictures,result):
+            if self.apply_doubao_result(row,pictures,result,signature,hashlib.sha256(raw).hexdigest()):
                 for photo in pictures:
                     # Earlier jobs exported JPEGs. Those are the only image files this job owns.
                     filename = photo.get('file','')
@@ -1029,18 +1136,78 @@ class VisitLibrary:
                     except (OSError,ValueError):
                         pass
 
-    def apply_doubao_result(self,row,pictures,result):
+    def doubao_artifact_fields(self,group):
+        return self.clean_fields({**group['fields'],'notes':text(visit_doubao.evidence_notes(group),NOTES_LIMIT),
+                                  'sources':group['sources']})
+
+    def reloadable_doubao_drafts(self,previous,draft,ids):
+        groups = [group for group in previous['groups'] if not group.get('candidate_reason')]
+        replaceable = set()
+        for saved in draft['groups']:
+            for group in groups:
+                if group.get('draft_id',saved['id'])!=saved['id'] or group['fields']['name']!=saved['name']:
+                    continue
+                if 'draft_anchor' in group and group['draft_anchor']!=saved['anchor']:
+                    continue
+                if [ids[photo['id']] for photo in group['photos']]!=saved['photos']:
+                    continue
+                expected = self.doubao_artifact_fields(group)
+                actual = saved['fields']
+                if not group.get('draft_id') and not group['sources'] and 'sources' not in actual:
+                    expected.pop('sources')
+                if actual==expected:
+                    replaceable.update(saved['photos'])
+        return replaceable
+
+    def apply_doubao_result(self,row,pictures,result,signature,digest,reload_version=None):
         vid = row['visit']
         ids = {photo['id']:photo['photo'] for photo in pictures}
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            if db.execute('SELECT state FROM doubao_jobs WHERE id=?',(row['id'],)).fetchone()['state']=='done':
+            active = db.execute('SELECT state,result FROM doubao_jobs WHERE id=?',(row['id'],)).fetchone()
+            if reload_version is None and active['state']=='done':
                 return False
             available = {photo['id']:photo for photo in self.photo_rows(db,vid)}
             draft = self.draft(db,vid)
-            revision_changed = draft['revision']!=row['revision']
+            draft_members = {pid for group in draft['groups'] for pid in group['photos']}
+            protected = set()
+            old_values = {}
+            old_scenes = {}
+            replaceable = set()
+            version = 1
+            if reload_version is not None:
+                latest, = db.execute('SELECT max(version) FROM doubao_result_versions WHERE job=?',(row['id'],)).fetchone()
+                if active['state']!='done' or latest!=reload_version:
+                    raise ValueError('结果已在别处更新，请重新打开任务')
+                previous = json.loads(active['result'])
+                if result==self.comparable_doubao_result(previous,row['id'],pictures):
+                    db.execute('UPDATE doubao_result_versions SET signature=?,digest=? WHERE job=? AND version=?',
+                               (signature,digest,row['id'],latest))
+                    return False
+                version = latest+1
+                newer = {photo['photo'] for item in db.execute(
+                    'SELECT request FROM doubao_jobs WHERE visit=? AND rowid>?',(vid,row['rowid']))
+                         for photo in json.loads(item['request'])['photos']}
+                replaceable = self.reloadable_doubao_drafts(previous,draft,ids) - newer
+                protected = (draft_members - replaceable) | newer
+                old_values = {ids[photo['id']]:photo for group in previous['groups'] if not group.get('candidate_reason')
+                              for photo in group['photos']}
+                for scene in previous.get('scenes',[]):
+                    for photo in scene['photos']:
+                        if photo['id'] not in scene.get('skipped',{}):
+                            pid = ids[photo['id']]
+                            old_values[pid] = {**photo,'role':'环境照'}
+                            old_scenes[pid] = visit_doubao.scene_metadata(scene)
+
+            def value(saved,pid,key,proposed):
+                if key in old_values.get(pid,{}) and old_values[pid][key] and saved==old_values[pid][key]:
+                    return proposed
+                return saved or proposed
+
+            revision_changed = reload_version is None and draft['revision']!=row['revision']
+            blocked_scenes = (draft_members - replaceable) | protected
             new_groups = []
-            replaced = set()
+            replaced = {ids[key] for key in result['unassigned']} & replaceable
             for group in result['groups']:
                 members = [ids[photo['id']] for photo in group['photos']]
                 if any(pid not in available or available[pid]['artifacts'] for pid in members):
@@ -1049,30 +1216,69 @@ class VisitLibrary:
                 if revision_changed:
                     group['candidate_reason'] = '任务开始后分组已更新'
                     continue
+                if any(pid in protected for pid in members):
+                    group['candidate_reason'] = '保留现有分组或较新的任务结果'
+                    continue
                 if any(available[pid]['meta'].get('scene') and available[pid]['meta'].get('scene_manual')
                        for pid in members):
                     group['candidate_reason'] = '包含已手动归入场景的照片'
                     continue
-                fields = {**group['fields'],'notes':text(visit_doubao.evidence_notes(group),NOTES_LIMIT),
-                          'sources':group['sources']}
+                fields = self.doubao_artifact_fields(group)
                 anchor = ''
                 for photo,pid in zip(group['photos'],members):
                     saved = available[pid]
-                    role = saved['role'] or photo['role']
+                    role = value(saved['role'],pid,'role',photo['role'])
                     meta = saved['meta']
                     if meta.pop('scene',None) and role=='环境照':
                         role = photo['role'] if photo['role']!='环境照' else ''
                     if role=='展签' and not anchor:
                         anchor = pid
-                    if photo['label_text'] and not meta.get('doubao_label_text'):
-                        meta['doubao_label_text'] = photo['label_text']
+                    label = value(meta.get('doubao_label_text',''),pid,'label_text',photo['label_text'])
+                    if label:
+                        meta['doubao_label_text'] = label
+                    else:
+                        meta.pop('doubao_label_text',None)
                     db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
-                               (saved['name'] or photo['name'],role,saved['description'] or photo['description'],
+                               (value(saved['name'],pid,'name',photo['name']),role,
+                                value(saved['description'],pid,'description',photo['description']),
                                 json.dumps(meta,ensure_ascii=False),pid))
                 replaced.update(members)
-                new_groups.append({'id':uuid4().hex,'name':fields['name'],'fields':fields,
+                group['draft_id'] = uuid4().hex
+                group['draft_anchor'] = anchor
+                new_groups.append({'id':group['draft_id'],'name':fields['name'],'fields':fields,
                                    'photos':members,'anchor':anchor})
-            if new_groups:
+            for scene in result['scenes']:
+                skipped = {}
+                for photo in scene['photos']:
+                    pid = ids[photo['id']]
+                    saved = available.get(pid)
+                    if not saved or saved['artifacts'] or pid in blocked_scenes:
+                        skipped[photo['id']] = '照片已有文物分组或不再可用'
+                    elif saved['meta'].get('scene_manual'):
+                        skipped[photo['id']] = '场景分组已手动调整'
+                    else:
+                        meta = {**saved['meta'],'scene':visit_doubao.scene_metadata(scene)}
+                        label = value(meta.get('doubao_label_text',''),pid,'label_text',photo.get('label_text',''))
+                        if label:
+                            meta['doubao_label_text'] = label
+                        else:
+                            meta.pop('doubao_label_text',None)
+                        db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
+                                   (value(saved['name'],pid,'name',photo['name']),'环境照',
+                                    value(saved['description'],pid,'description',photo['description']),
+                                    json.dumps(meta,ensure_ascii=False),pid))
+                        replaced.add(pid)
+                if skipped:
+                    scene['skipped'] = skipped
+            for key in result['unassigned']:
+                pid = ids[key]
+                saved = available.get(pid)
+                if (pid in old_scenes and saved and not saved['artifacts'] and pid not in protected
+                        and not saved['meta'].get('scene_manual') and saved['meta'].get('scene')==old_scenes[pid]):
+                    meta = {key:value for key,value in saved['meta'].items() if key!='scene'}
+                    db.execute('UPDATE photos SET role=?,meta=? WHERE id=?',
+                               ('' if saved['role']=='环境照' else saved['role'],json.dumps(meta,ensure_ascii=False),pid))
+            if new_groups or replaced & draft_members:
                 remaining = []
                 for group in draft['groups']:
                     members = [pid for pid in group['photos'] if pid not in replaced]
@@ -1080,26 +1286,12 @@ class VisitLibrary:
                         remaining.append({**group,'photos':members,'anchor':group['anchor'] if group['anchor'] in members else ''})
                 groups = self.clean_groups(remaining+new_groups,available)
                 self.write_draft(db,vid,draft['revision'],groups)
-            draft_members = {pid for group in draft['groups'] for pid in group['photos']}
-            for scene in result['scenes']:
-                skipped = {}
-                for photo in scene['photos']:
-                    pid = ids[photo['id']]
-                    saved = available.get(pid)
-                    if not saved or saved['artifacts'] or pid in draft_members:
-                        skipped[photo['id']] = '照片已有文物分组或不再可用'
-                    elif saved['meta'].get('scene_manual'):
-                        skipped[photo['id']] = '场景分组已手动调整'
-                    else:
-                        meta = {**saved['meta'],'scene':{key:scene[key] for key in ('category','name')}}
-                        db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
-                                   (saved['name'] or photo['name'],'环境照',saved['description'] or photo['description'],
-                                    json.dumps(meta,ensure_ascii=False),pid))
-                if skipped:
-                    scene['skipped'] = skipped
             report = {**result,'applied':len(new_groups),'candidates':len(result['groups'])-len(new_groups)}
+            snapshot = json.dumps(report,ensure_ascii=False)
             db.execute("UPDATE doubao_jobs SET state='done',error='',result=? WHERE id=?",
-                       (json.dumps(report,ensure_ascii=False),row['id']))
+                       (snapshot,row['id']))
+            db.execute('INSERT INTO doubao_result_versions VALUES (?,?,?,?,?,?)',
+                       (row['id'],version,timestamp(),signature,digest,snapshot))
         return True
 
     def analyse(self,data,automatic=False):

@@ -822,7 +822,8 @@ class Handler(BaseHTTPRequestHandler):
         if action=='imports':
             return self.reply(VISITS.imports(query.get('id')))
         if action=='doubao-job':
-            return self.reply(VISITS.doubao_job(query.get('visit'),query.get('id')))
+            version = int(query['version']) if 'version' in query else None
+            return self.reply(VISITS.doubao_job(query.get('visit'),query.get('id'),version))
         if action=='doubao-candidate':
             return self.reply(VISITS.doubao_adoption(query.get('visit'),query.get('job'),int(query.get('group','-1'))))
         if action=='source-photo':
@@ -881,6 +882,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(import_image_rows(record,E.folder(record),images))
         operations={
             'create-doubao-job':VISITS.create_doubao_job,
+            'reload-doubao-result':VISITS.reload_doubao_result,
             'adopt-doubao-result':VISITS.adopt_doubao_result,
             'analyse':VISITS.analyse,'save-groups':VISITS.save_groups,'confirm':VISITS.confirm,'confirm-groups':VISITS.confirm_groups,
             'move-photos':VISITS.move_photos,'remove-archived-group':VISITS.remove_archived_group,

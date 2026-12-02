@@ -13,7 +13,8 @@ ROLE_ALIASES = {
     '文物展签':'展签','展品说明牌':'展签','说明牌':'展签',
     '场景照':'环境照','现场照':'环境照','其他照片':'其他',
 }
-SCENE_CATEGORIES = ('场馆外观','入口与公共空间','展厅与展陈','展览导览','参观记录','其他场景')
+SCENE_CATEGORIES = ('场馆外观','入口与公共空间','展厅与展陈','展览展牌','展览导览','参观记录','其他场景')
+ERA_FIELDS = ('era_raw','scheme','period','phase','start','end')
 STATUS_ALIASES = {'原品':'原件','真品':'原件','复制件':'复制品','仿制品':'复制品','复原品':'复原件'}
 
 
@@ -69,6 +70,18 @@ def scene_category(value):
     return value if value in SCENE_CATEGORIES else '其他场景'
 
 
+def scene_metadata(scene):
+    return {key:scene[key] for key in ('name','category','era') if scene.get(key)}
+
+
+def scene_era(value, clean_fields):
+    if not isinstance(value,dict):
+        raise ValueError('场景年代格式无效')
+    era = clean_fields({key:value[key] for key in ERA_FIELDS if key in value},require_name=False)
+    normalize_era(era)
+    return {key:value for key,value in era.items() if value}
+
+
 def normalize_era(fields):
     scheme = fields.get('scheme','')
     period = fields.get('period','')
@@ -96,8 +109,10 @@ def task_prompt(job_id, visit, photos, directory, saved_periods):
         'groups': [{'fields': {'name': '文物名称'}, 'photos': [
             {'id': '照片编号', 'name': '', 'role': '', 'description': '', 'label_text': ''}
         ], 'sources': [{'title': '', 'url': '', 'fields': []}], 'conflicts': ''}],
-        'scenes': [{'category': '入口与公共空间', 'name': '博物馆大厅',
-                    'photos': [{'id': '另一照片编号', 'name': '', 'description': ''}]}],
+        'scenes': [{'category': '展览展牌', 'name': '建都之始：辽金时期的北京',
+                    'era': {'era_raw': '公元916—1234年','scheme': '中国通史',
+                            'period': '辽金','start': '916','end': '1234'},
+                    'photos': [{'id': '另一照片编号', 'name': '', 'description': '', 'label_text': ''}]}],
         'unassigned': [],
     }
     fields = '、'.join(f'{key}（{label}）' for key, label in ARTIFACT_FIELDS)
@@ -115,6 +130,8 @@ def task_prompt(job_id, visit, photos, directory, saved_periods):
 
 把同一件文物的全景、局部和展签放在 groups。可辨认的历史建筑、考古遗址和遗迹也放在 groups。角色 role 只用以下词：{'、'.join(PHOTO_ROLES)}。具体角度或所拍部位写在照片名称和说明里，文物展签原文放在 label_text。
 非文物照片放在 scenes。category 只用以下词：{'、'.join(SCENE_CATEGORIES)}。同一场景用一个清楚具体的分组名称，例如「博物馆大门」「博物馆大厅」「通史展序厅」「展览导览图」。未知具体展品但看得出是展柜、墙面或展览文字时，按可见内容归到相应场景，例如「展柜待辨」或「展览说明牌」，不要猜测文物名称。照片写可见内容，场景照由系统标为环境照。
+墙面上的章节标题、历史背景板、遗址介绍板等放在 scenes 的「展览展牌」。先读标题、副标题、年代和正文，以展牌实际介绍的主题命名，例如「东胡林遗址与粟作起源」「建都之始：辽金时期的北京」。标题完整且含义明确时可直接用，标题太泛时根据正文补足主题。即使展牌提到某个遗址，也按展牌归类；实拍遗址和专门说明单件文物的展签仍按 groups 规则处理。同一块展牌的全图、局部和不同角度合并，主题不同的展牌分别归组。照片的 description 写简短摘要，label_text 抄录清晰可辨的展牌文字、保留段落，模糊或缺损处留空，禁止补写看不清的文字。
+有历史主题的场景在 era 填所讲内容的年代，使用同一分期词表和字段，包括 era_raw、scheme、period、phase、start、end，与拍摄年份及制作展牌的时间分开。跨多个朝代时可保留原有合称，例如「辽金」，并记录展牌明确给出的起止年。「距今约11500—9500年」可保留为年代原文，只有能核实换算基准时才填公元年份。不明确的字段和无历史主题的场景留空。
 结合展签和联网查证完善文物资料，优先引用馆藏页面、展览图录和考古报告。馆藏信息只填写 collection（馆藏机构），有依据时填机构正式名称。借展或展示复制品时，不能把拍摄场馆直接当作馆藏机构。只知道地址、不知道机构时留空。
 无依据的字段留空。存在分歧时，把各说法及出处写进 conflicts，争议字段留空。sources 的 fields 记录该来源直接支持的已填写字段键名。通用参考可以用空数组。
 每个照片编号必须在 groups、scenes、unassigned 中恰好出现一次。能辨认画面就尽量归组。只有文件无法读取或画面无法判断时，才放入 unassigned。
@@ -157,9 +174,12 @@ def checked_result(raw, job_id, selected, clean_fields, clean_text):
                 raise ValueError('照片详情格式无效')
             photo = {'id':take(row.get('id')), 'name':clean_text(row.get('name',''),500),
                      'description':clean_text(row.get('description',''),12000)}
+            label_text = clean_text(row.get('label_text',''),120000)
             if not scene:
                 photo.update(role=role_value(clean_text(row.get('role',''),80)),
-                             label_text=clean_text(row.get('label_text',''),120000))
+                             label_text=label_text)
+            elif label_text:
+                photo['label_text'] = label_text
             photos.append(photo)
         if not photos:
             raise ValueError('分组里至少需要一张照片')
@@ -187,7 +207,9 @@ def checked_result(raw, job_id, selected, clean_fields, clean_text):
             raise ValueError('场景分组格式无效')
         category = scene_category(clean_text(group.get('category',''),80))
         name = clean_text(group.get('name',''),160) or category
-        scenes.append({'category':category,'name':name,'photos':photos_in(group,scene=True)})
+        era = scene_era(group.get('era',{}),clean_fields)
+        scenes.append({**scene_metadata({'category':category,'name':name,'era':era}),
+                       'photos':photos_in(group,scene=True)})
     unassigned = [take(key) for key in array(data.get('unassigned'), '待确认照片')]
     if remaining:
         raise ValueError('结果缺少照片编号：'+'、'.join(sorted(remaining)[:10]))

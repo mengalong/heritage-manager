@@ -88,6 +88,11 @@
     </section>
     <section id="doubaoTask" hidden>
       <p id="doubaoTaskStatus" role="status" class="muted"></p>
+      <div id="doubaoReloadPanel" class="actions" hidden>
+        <button id="doubaoReload" type="button">重新加载结果</button>
+        <span id="doubaoReloadStatus" role="status" class="muted"></span>
+      </div>
+      <label id="doubaoVersionLabel" hidden>加载记录<select id="doubaoVersion"></select></label>
       <section id="doubaoPromptPanel">
         <p>在豆包电脑版选择「工作」里的「本地电脑」，粘贴并发送提示词。若豆包请求文件访问权限，请按用途授权以下目录。</p>
         <div id="doubaoInputScope">
@@ -189,6 +194,17 @@
       <label>照片角色<input name="role" list="photoRoles"><datalist id="photoRoles"></datalist></label>
       <label>场景分类<select name="scene_category"></select></label>
       <label>场景分组<input name="scene_name" list="sceneNames" maxlength="160"><datalist id="sceneNames"></datalist></label>
+      <details id="sceneEraEditor">
+        <summary>场景年代</summary>
+        <div class="archive-field-grid">
+          <label>年代原文<input name="scene_era_raw"></label>
+          <label>分期体系<input name="scene_scheme"></label>
+          <label>历史时期<input name="scene_period"></label>
+          <label>细分年代<input name="scene_phase"></label>
+          <label>最早年份<input name="scene_start" placeholder="公元前用负数"></label>
+          <label>最晚年份<input name="scene_end" placeholder="公元前用负数"></label>
+        </div>
+      </details>
       <label>照片说明<textarea name="description"></textarea></label>
       <label>备注<textarea name="notes"></textarea></label>
       <p id="photoEditError" role="alert" class="error"></p>

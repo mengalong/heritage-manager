@@ -51,6 +51,9 @@ summary{cursor:pointer;color:var(--green)}
 #doubaoResult details{padding:8px 10px;background:var(--editable);border-radius:var(--radius);overflow-wrap:anywhere}
 #doubaoResult li{overflow-wrap:anywhere}
 .doubao-result-row>button{margin:4px 0}
+.doubao-new-result{margin-inline-start:8px;color:var(--green)}
+.doubao-result-photos{grid-template-columns:repeat(auto-fill,minmax(min(100%,128px),1fr))}
+#doubaoVersion{width:auto;max-width:100%}
 #doubaoAdoptionTargetName{margin:6px 0 12px}
 .doubao-change-list{width:100%;table-layout:fixed;border-collapse:collapse;margin:8px 0 12px}
 .doubao-change-list :is(th,td){padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}

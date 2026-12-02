@@ -310,9 +310,9 @@ server.main()
             assert 'object_status（原件或复制品）' in job['prompt'] and 'address（' not in job['prompt']
             assert '补充图.png' not in job['prompt']
 
-            def completed(job_info,state):
+            def completed(job_info,state,visit_id=doubao_visit):
                 for _ in range(100):
-                    loaded=get('doubao-job',visit=doubao_visit,id=job_info['id'])
+                    loaded=get('doubao-job',visit=visit_id,id=job_info['id'])
                     if loaded['state']==state:
                         return loaded
                     time.sleep(.06)
@@ -475,8 +475,62 @@ server.main()
             moved=post('move-photos',visit=doubao_visit,**scene_detail['draft'],target='ungrouped',
                        moves=[{'photo':photo3,'source':'scene'}])
             assert not moved['photos'][2]['meta'].get('scene') and not moved['photos'][2]['role']
+
+            revisit=post('save-visit',venue='测试馆',date='2026-11-07',exhibition='历史结果验收')['id']
+            post('import',visit=revisit,token=files['token'],auto_analysis=False,
+                 files=[by_name[name]['id'] for name in ('01 展签.png','2026-11-05 135450.png','补充图.png')])
+            imported(revisit)
+            task=post('create-doubao-job',visit=revisit,photos=[photo['id'] for photo in get('detail',id=revisit)['photos']])
+            assert '展览展牌' in task['prompt'] and '历史主题' in task['prompt']
+            initial_group={'fields':{'name':'首版分组'},'photos':[{'id':'P001'},{'id':'P002','name':'首版照片名称'}]}
+            reply(task,[initial_group],['P003'])
+            version1=completed(task,'done',revisit)
+            assert version1['version']==1 and version1['versions'][0]['loaded_at'] and not version1['update_available']
+            path=Path(task['directory'])/'result.json'
+            path.write_text(json.dumps(json.loads(path.read_text(encoding='utf-8')),indent=2),encoding='utf-8')
+            assert not get('detail',id=revisit)['doubao_jobs'][0]['update_available']
+            board={'category':'展览展牌','name':'建都之始：辽金时期的北京',
+                   'era':{'scheme':'中国通史','period':'辽金','era_raw':'公元916—1234年','start':'916','end':'1234'},
+                   'photos':[{'id':'P002','name':'展牌全景','description':'辽金时期的北京','label_text':'建都之始\n\n辽金'}]}
+            second_group={'fields':{'name':'修订分组','period':'商代'},'photos':[{'id':'P001'}]}
+            reply(task,[second_group],['P003'],scenes=[board])
+            state=get('detail',id=revisit)
+            assert state['doubao_jobs'][0]['update_available']
+            assert state['draft']['groups'][0]['name']=='首版分组'
+            reloading={'visit':revisit,'job':task['id'],'version':1}
+            new=post('reload-doubao-result',**reloading)
+            assert new['changed'] and new['job']['version']==2 and not new['job']['update_available']
+            before=get('doubao-job',visit=revisit,id=task['id'],version=1)
+            assert before['result']['groups'][0]['fields']['name']=='首版分组'
+            state=get('detail',id=revisit)
+            assert state['draft']['groups'][0]['name']=='修订分组'
+            signage=state['photos'][1]
+            assert signage['meta']['scene']['era']==board['era'] and signage['name']=='展牌全景'
+            assert signage['meta']['doubao_label_text']=='建都之始\n\n辽金'
+            reloading['version']=2
+            assert not post('reload-doubao-result',**reloading)['changed']
+            reply(task,[],[],override='错误任务')
+            post('reload-doubao-result',ok=False,**reloading)
+            assert get('doubao-job',visit=revisit,id=task['id'])['version']==2
+            draft=state['draft']
+            draft['groups'][0]['name']='已人工修改'
+            post('save-groups',visit=revisit,**draft)
+            post('save-photo',id=signage['id'],scene_name=board['name'],scene_category='展览展牌',
+                 scene_era={**board['era'],'period':'金','start':'1115'})
+            reply(task,[{**second_group,'fields':{'name':'三版建议'}}],['P003'],scenes=[board])
+            revision=post('reload-doubao-result',**reloading)['job']
+            assert revision['version']==3 and revision['candidates']==1 and revision['scene_skipped']==1
+            state=get('detail',id=revisit)
+            assert state['draft']['groups'][0]['name']=='已人工修改'
+            assert state['photos'][1]['meta']['scene']['era']['period']=='金'
+            legacy_reload={'visit':doubao_visit,'job':archived_task['id'],'version':1}
+            reply(archived_task,[{**suggestion,'fields':{**suggestion['fields'],'collection':'也待人工采纳'}}],['P003'])
+            assert post('reload-doubao-result',**legacy_reload)['job']['candidates']==1
+            assert get('detail',id=doubao_visit)['artifacts'][0]['collection']=='候选馆藏'
+
             database=app/'文博足迹'/'档案.sqlite3'
             with sqlite3.connect(database) as db:
+                db.execute('DELETE FROM doubao_result_versions WHERE job=?',(scene_task['id'],))
                 db.execute("UPDATE artifacts SET fields=json_set(fields,'$.address','旧馆舍地址') WHERE id=?",(target['id'],))
                 db.execute("INSERT OR REPLACE INTO settings VALUES ('pinned','[\"address\",\"collection\"]')")
                 raw,=db.execute('SELECT groups FROM drafts WHERE visit=?',(doubao_visit,)).fetchone()
@@ -492,7 +546,9 @@ server.main()
             migrated=get('detail',id=doubao_visit)['draft']
             assert migrated['groups'][-1]['fields']=={'notes':'历史馆藏地点或地址：旧草稿地址'}
             assert migrated['revision']==moved['draft']['revision']
-            print('PASS: 文博足迹、豆包归组与采纳、原件与铭文档案、字段出处及旧地址迁移')
+            baseline=get('doubao-job',visit=doubao_visit,id=scene_task['id'])
+            assert baseline['versions']==[{'version':1,'loaded_at':''}] and not baseline['update_available']
+            print('PASS: 文博足迹、豆包重载与历史版本、展牌年代归组、人工核对及旧地址迁移')
         finally:
             proc.terminate()
             proc.wait(timeout=15)
