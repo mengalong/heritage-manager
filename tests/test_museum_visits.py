@@ -308,6 +308,9 @@ server.main()
             assert all(str(path) in job['prompt'] for path in (*paths,directory/'result.json'))
             assert '豆包整理验收' in job['prompt'] and 'collection（馆藏机构）' in job['prompt']
             assert 'object_status（原件或复制品）' in job['prompt'] and 'address（' not in job['prompt']
+            fields = re.search(r'^fields 使用以下字段：(.+?)。',job['prompt'],re.MULTILINE)[1]
+            assert fields=='、'.join(f'{key}（{label}）' for key,label in get('catalog')['fields'])
+            assert all(f'{key}（' in fields for key in ('original_ref','original_function','inscription','inscription_reading'))
             assert '补充图.png' not in job['prompt']
 
             def completed(job_info,state,visit_id=doubao_visit):
@@ -438,9 +441,7 @@ server.main()
             assert saved_photos[photo1]['artifacts']==[target['id']] and not saved_photos[photo3]['artifacts']
             assert after['doubao_jobs'][0]['adopted']==1
             post('adopt-doubao-result',ok=False,**{**submit,'version':updated_target['version']})
-            remaining_changes=get('doubao-candidate',**arguments)['targets'][0]['changes']
-            assert selection[0] not in {change['id'] for change in remaining_changes}
-            assert 'artifact:name' in {change['id'] for change in remaining_changes}
+            assert not get('doubao-candidate',**arguments)['targets']
 
             changing=post('create-doubao-job',visit=doubao_visit,photos=[photo3])
             current_draft=get('detail',id=doubao_visit)['draft']
@@ -507,6 +508,13 @@ server.main()
             signage=state['photos'][1]
             assert signage['meta']['scene']['era']==board['era'] and signage['name']=='展牌全景'
             assert signage['meta']['doubao_label_text']=='建都之始\n\n辽金'
+            previous={'visit':revisit,'job':task['id'],'group':0,'result_version':1}
+            draft_target,=get('doubao-candidate',**previous)['targets']
+            assert draft_target['id'].startswith('draft:') and draft_target['name'].endswith('（待确认）')
+            assert post('adopt-doubao-result',**previous,target=draft_target['id'],version=draft_target['version'],
+                        changes=['artifact:name'])['updated']==1
+            state=get('detail',id=revisit)
+            assert state['draft']['groups'][0]['name']=='首版分组' and state['photos'][1]==signage
             reloading['version']=2
             assert not post('reload-doubao-result',**reloading)['changed']
             reply(task,[],[],override='错误任务')
@@ -527,6 +535,21 @@ server.main()
             reply(archived_task,[{**suggestion,'fields':{**suggestion['fields'],'collection':'也待人工采纳'}}],['P003'])
             assert post('reload-doubao-result',**legacy_reload)['job']['candidates']==1
             assert get('detail',id=doubao_visit)['artifacts'][0]['collection']=='候选馆藏'
+            post('save-artifact',id=target['id'],fields={'collection':'新版档案机构','original_function':'后补的用途'})
+            before_restore=get('detail',id=doubao_visit)
+            history={**arguments,'result_version':1}
+            historical_target,=get('doubao-candidate',**history)['targets']
+            assert all('photo' not in change for change in historical_target['changes'])
+            payload={**history,'target':historical_target['id'],'version':historical_target['version'],
+                     'changes':['artifact:collection']}
+            post('adopt-doubao-result',ok=False,**{**payload,'result_version':2})
+            assert post('adopt-doubao-result',**payload)['updated']==1
+            restored=get('detail',id=doubao_visit)
+            restored_artifact=restored['artifacts'][0]
+            assert restored_artifact['collection']=='候选馆藏' and restored_artifact['original_function']=='后补的用途'
+            assert suggestion['sources'][0] in restored_artifact['sources']
+            assert restored['photos']==before_restore['photos']
+            assert get('doubao-job',visit=doubao_visit,id=archived_task['id'])['version']==2
 
             database=app/'文博足迹'/'档案.sqlite3'
             with sqlite3.connect(database) as db:

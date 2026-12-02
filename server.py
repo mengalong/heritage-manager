@@ -825,7 +825,8 @@ class Handler(BaseHTTPRequestHandler):
             version = int(query['version']) if 'version' in query else None
             return self.reply(VISITS.doubao_job(query.get('visit'),query.get('id'),version))
         if action=='doubao-candidate':
-            return self.reply(VISITS.doubao_adoption(query.get('visit'),query.get('job'),int(query.get('group','-1'))))
+            version = int(query['result_version']) if 'result_version' in query else None
+            return self.reply(VISITS.doubao_adoption(query.get('visit'),query.get('job'),int(query.get('group','-1')),version))
         if action=='source-photo':
             image=VISITS.source_path(query.get('token'),int(query['index']))
             return self.reply(VISITS.jpeg(image,thumbnail=True),ctype='image/jpeg')

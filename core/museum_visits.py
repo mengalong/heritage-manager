@@ -1008,20 +1008,32 @@ class VisitLibrary:
         changed = self.apply_doubao_result(row,pictures,result,signature,hashlib.sha256(raw).hexdigest(),reload_version=version)
         return {'changed':changed,'job':self.doubao_job(vid,job)}
 
-    def doubao_adoption(self,vid,job,index):
+    def doubao_adoption(self,vid,job,index,result_version=None):
         with self.db() as db:
-            _,group,_,_,targets = self.doubao_adoption_context(db,vid,job,index)
+            _,group,_,_,targets = self.doubao_adoption_context(db,vid,job,index,result_version)
             return {'name':group['fields']['name'],'targets':targets}
 
-    def doubao_adoption_context(self,db,vid,job,index):
+    def doubao_adoption_context(self,db,vid,job,index,result_version=None):
         row = db.execute("SELECT * FROM doubao_jobs WHERE id=? AND visit=? AND state='done'",(job,vid)).fetchone()
         if not row:
             raise ValueError('豆包任务结果不存在')
-        report = json.loads(row['result'])
+        if result_version is not None:
+            if type(result_version) is not int or result_version<1:
+                raise ValueError('请选择历史结果版本')
+            snapshot = db.execute("""SELECT result FROM doubao_result_versions WHERE job=? AND version=?
+                                     AND EXISTS (SELECT 1 FROM doubao_result_versions WHERE job=? AND version>?)""",
+                                  (job,result_version,job,result_version)).fetchone()
+            if not snapshot:
+                raise ValueError('此任务的历史版本不存在')
+        else:
+            snapshot = row
+        report = json.loads(snapshot['result'])
         groups = report['groups']
-        if type(index) is not int or not 0<=index<len(groups) or not groups[index].get('candidate_reason'):
-            raise ValueError('请选择一组补充资料候选')
+        if type(index) is not int or not 0<=index<len(groups):
+            raise ValueError('请选择要更新的文物结果')
         group = groups[index]
+        if result_version is None and not group.get('candidate_reason'):
+            raise ValueError('请选择一组补充资料候选')
         group['fields'] = self.clean_fields(group['fields'])
         group['sources'] = visit_doubao.clean_sources(group['sources'],text)
         ids = {photo['id']:photo['photo'] for photo in json.loads(row['request'])['photos']}
@@ -1033,22 +1045,34 @@ class VisitLibrary:
         for item in db.execute("""SELECT a.id,a.fields FROM visit_artifacts v
                                   JOIN artifacts a ON a.id=v.artifact WHERE v.visit=? ORDER BY a.rowid""",(vid,)):
             aid = item['id']
-            if aid not in linked:
+            if aid not in linked or (result_version is None and aid in group.get('adoptions',{})):
                 continue
             artifact = {'id':aid,'fields':json.loads(item['fields'])}
             artifacts[aid] = artifact
-            photos = [(photo,observations[pid]) for pid,photo in available.items() if aid in photo['artifacts']]
-            targets.append(visit_doubao.adoption_target(group,artifact,photos,recognition_text))
+            photos = [(photo,observations[pid]) for pid,photo in available.items()
+                      if result_version is None and aid in photo['artifacts']]
+            targets.append(visit_doubao.adoption_target(group,artifact,photos,recognition_text,result_version))
+        if result_version is not None:
+            for draft_group in self.draft(db,vid)['groups']:
+                if not available.keys() & set(draft_group['photos']):
+                    continue
+                key = 'draft:'+draft_group['id']
+                artifact = {'id':key,'fields':{**draft_group['fields'],'name':draft_group['name']}}
+                artifacts[key] = artifact
+                target = visit_doubao.adoption_target(group,artifact,[],recognition_text,result_version)
+                target['name'] = (target['name'] or '未命名分组')+'（待确认）'
+                targets.append(target)
         return report,group,artifacts,available,targets
 
     def adopt_doubao_result(self,data):
         vid,job = data.get('visit'),data.get('job')
+        result_version = data.get('result_version')
         selected = data.get('changes')
         if not isinstance(selected,list) or not selected or any(not isinstance(key,str) for key in selected):
             raise ValueError('请先勾选要更新的字段')
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            report,group,artifacts,photos,targets = self.doubao_adoption_context(db,vid,job,data.get('group'))
+            report,group,artifacts,photos,targets = self.doubao_adoption_context(db,vid,job,data.get('group'),result_version)
             target = next((item for item in targets if item['id']==data.get('target')),None)
             if target is None:
                 raise ValueError('当前候选与所选文物没有可确认的照片关联')
@@ -1068,16 +1092,26 @@ class VisitLibrary:
                 pid = change.get('photo')
                 updates = photo_updates.setdefault(pid,{}) if pid else artifact_updates
                 updates[change['field']] = change['suggested']
+            for change in target['changes']:
+                if change['field']=='sources' and change['requires'] in selected and change['id'] not in selected:
+                    source_updates.extend(change['source_entries'])
             aid = target['id']
             now = timestamp()
             if artifact_updates or source_updates:
                 original = artifacts[aid]['fields']
-                fields = self.clean_fields({**original,**artifact_updates})
+                fields = self.clean_fields({**original,**artifact_updates},require_name=not aid.startswith('draft:'))
                 if 'sources' in original or source_updates:
                     retained = visit_doubao.without_source_fields(original.get('sources',[]),artifact_updates)
                     fields['sources'] = visit_doubao.merge_sources(retained,source_updates)
-                db.execute('UPDATE artifacts SET fields=?,updated_at=? WHERE id=?',
-                           (json.dumps(fields,ensure_ascii=False),now,aid))
+                if aid.startswith('draft:'):
+                    draft = self.draft(db,vid)
+                    for item in draft['groups']:
+                        if item['id']==aid.removeprefix('draft:'):
+                            item.update(name=fields['name'],fields=fields)
+                    self.write_draft(db,vid,draft['revision'],draft['groups'])
+                else:
+                    db.execute('UPDATE artifacts SET fields=?,updated_at=? WHERE id=?',
+                               (json.dumps(fields,ensure_ascii=False),now,aid))
             for pid,updates in photo_updates.items():
                 photo = photos[pid]
                 meta = photo['meta']
@@ -1087,9 +1121,10 @@ class VisitLibrary:
                 db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
                            (fields['name'],fields['role'],fields['description'],json.dumps(meta,ensure_ascii=False),pid))
             db.execute('UPDATE visit_artifacts SET updated_at=? WHERE visit=? AND artifact=?',(now,vid,aid))
-            group.setdefault('adoptions',{})[aid] = now
-            db.execute('UPDATE doubao_jobs SET result=? WHERE id=?',
-                       (json.dumps(report,ensure_ascii=False),job))
+            if result_version is None:
+                group.setdefault('adoptions',{})[aid] = now
+                db.execute('UPDATE doubao_jobs SET result=? WHERE id=?',
+                           (json.dumps(report,ensure_ascii=False),job))
         return {'updated':len(set(selected))}
 
     def watch_doubao_jobs(self,stop):

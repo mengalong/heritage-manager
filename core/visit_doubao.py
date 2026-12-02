@@ -244,20 +244,23 @@ def source_changes(current, proposed, sources):
                'source_entries':suggested,'requires':requires}
 
 
-def adoption_target(group, artifact, photos, recognition_text):
+def adoption_target(group, artifact, photos, recognition_text, result_version=None):
     current = artifact['fields']
     proposed = dict(group['fields'])
     old_notes = current.get('notes','')
     notes = evidence_notes(group)
-    if notes and notes not in old_notes:
+    if result_version is not None:
+        if 'notes' in proposed or notes:
+            proposed['notes'] = notes[:NOTES_LIMIT]
+    elif notes and notes not in old_notes:
         proposed['notes'] = '\n\n'.join(filter(None,(old_notes,notes)))[:NOTES_LIMIT]
     else:
         proposed.pop('notes',None)
     changes = []
     for key,label in ARTIFACT_FIELDS:
         before,after = current.get(key,''),proposed.get(key,'')
-        if after and before!=after:
-            label = '备注（追加）' if key=='notes' else label
+        if key in proposed and (after or result_version is not None) and before!=after:
+            label = '备注（追加）' if key=='notes' and result_version is None else label
             changes.append({'id':'artifact:'+key,'field':key,'label':label,'current':before,'suggested':after})
     changes.extend(source_changes(current,proposed,group['sources']))
     for photo,candidate in photos:
@@ -268,6 +271,6 @@ def adoption_target(group, artifact, photos, recognition_text):
             if after and before!=after:
                 changes.append({'id':photo['id']+':'+key,'photo':photo['id'],'photo_name':name,'field':key,
                                 'label':label,'current':before,'suggested':after})
-    target = {'id':artifact['id'],'name':current['name'],'changes':changes}
+    target = {'id':artifact['id'],'name':current['name'],'changes':changes,'result_version':result_version}
     target['version'] = sha256(json.dumps(target,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
     return target
