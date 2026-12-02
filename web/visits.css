@@ -77,8 +77,9 @@ progress{width:100%;accent-color:var(--green)}
 .visit-directory button{text-align:left;overflow-wrap:anywhere}
 .visit-directory>.view-mode{border-color:transparent;border-radius:0;color:var(--muted)}
 .visit-directory>.view-mode[aria-pressed=true]{background:transparent;border-bottom:2px solid var(--green);color:var(--green)}
-.visit-jumps{display:grid;align-content:start;gap:3px;overflow:auto;padding:7px 4px 4px;border-top:1px solid var(--line);margin-top:5px}
-.visit-jumps button{border:0;padding:6px 8px}
+.visit-jumps{display:grid;grid-auto-rows:max-content;align-content:start;gap:3px;overflow:auto;
+  padding:7px 4px 4px;border-top:1px solid var(--line);margin-top:5px}
+.visit-jumps button{min-width:0;border:0;padding:6px 8px}
 .visit-jumps button[aria-current]{background:var(--soft);color:var(--green)}
 .status-chip{display:inline-block;color:var(--muted);background:var(--soft);border-radius:var(--radius);padding:1px 5px;font-size:13px;white-space:nowrap}
 .visit-jumps .status-chip{margin-inline-start:6px}
