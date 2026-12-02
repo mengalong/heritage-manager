@@ -317,6 +317,9 @@ server.main()
             assert fields=='、'.join(f'{key}（{label}）' for key,label in get('catalog')['fields'])
             assert all(f'{key}（' in fields for key in ('original_ref','original_function','inscription','inscription_reading'))
             assert '补充图.png' not in job['prompt']
+            assert 'photos[].description 写逐图导读' in job['prompt']
+            assert 'fields.description 写一份能脱离照片阅读的小档案' in job['prompt']
+            assert '区分照片所见、展签记载与有出处的解释' in job['prompt']
 
             def completed(job_info,state,visit_id=doubao_visit):
                 for _ in range(100):
@@ -360,6 +363,7 @@ server.main()
             assert 'start' not in loaded_group['fields'] and 'end' not in loaded_group['fields']
             assert '商中期' in loaded_group['fields']['notes'] and source_url not in loaded_group['fields']['notes']
             assert loaded_group['fields']['sources']==sample['sources']
+            assert loaded_group['fields']['description']==sample['fields']['description']
             by_id={photo['id']:photo for photo in autoloaded['photos']}
             assert by_id[photo1]['meta']['doubao_label_text']=='三羊铜罍\n商代'
             assert (by_id[photo2]['name'],by_id[photo2]['description'],by_id[photo2]['role'])==(
@@ -370,7 +374,7 @@ server.main()
             confirmed_record,=post('confirm-groups',visit=doubao_visit,revision=autoloaded['draft']['revision'],
                                    ids=[loaded_group['id']])['artifacts']
             assert all(confirmed_record[key]==sample['fields'][key] for key in
-                       ('object_status','original_ref','original_function','inscription','inscription_reading'))
+                       ('object_status','original_ref','original_function','inscription','inscription_reading','description'))
             assert confirmed_record['sources']==sample['sources']
             assert [item['id'] for item in get('catalog',object_status='复制品')['items']]==[confirmed_record['id']]
 
