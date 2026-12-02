@@ -33,6 +33,15 @@
   const today = () => new Date().toLocaleDateString('sv-SE');
   const pageError = error => { $('pageError').textContent = error.message; };
   const pathVisit = () => new URLSearchParams(location.search).get('visit');
+  const siteHeader=document.querySelector('.site-header');
+  const visitHeading=$('detailTitle').closest('.heading');
+  const headerSize=new ResizeObserver(()=>{
+    const height=siteHeader.offsetHeight;
+    document.documentElement.style.setProperty('--visit-site-height',height+'px');
+    document.documentElement.style.setProperty('--visit-sticky-height',height+visitHeading.offsetHeight+'px');
+  });
+  headerSize.observe(siteHeader);
+  headerSize.observe(visitHeading);
 
   function navigate(id='') {
     history.pushState(null,'',id ? '/visits?visit=' + encodeURIComponent(id) : '/visits');
@@ -86,6 +95,7 @@
       if (version !== route) return;
       catalogData = catalog;
       showDetail(data);
+      window.scrollTo(0,0);
       refreshJobs();
     } catch (error) { if (version === route) pageError(error); }
   }
@@ -148,7 +158,6 @@
     const container = $('visitContent');
     const previous=container.querySelector('.visit-layout');
     const sameMode=previous?.dataset.mode===galleryMode;
-    const galleryScroll=sameMode ? previous.querySelector('.visit-gallery').scrollTop : 0;
     const directoryScroll=sameMode ? previous.querySelector('.visit-jumps').scrollTop : 0;
     container.replaceChildren();
     if (!current.photos.length) {
@@ -161,9 +170,15 @@
     const content = elem('div','','visit-gallery');
     content.setAttribute('role','region');
     content.setAttribute('aria-label','参观图册');
-    content.tabIndex=0;
     for (const [mode,label] of [['objects','按文物'],['photos','按拍摄顺序'],['history','按历史时期']]) {
-      const control = button(label,() => {galleryMode=mode;renderDetail();$('visitContent').querySelector('.view-mode[aria-pressed=true]').focus();},'view-mode');
+      const control = button(label,() => {
+        if (galleryMode===mode) return;
+        const scrolled=window.scrollY>0;
+        galleryMode=mode;
+        renderDetail();
+        if (scrolled) container.querySelector('.visit-layout').scrollIntoView({block:'start'});
+        container.querySelector('.view-mode[aria-pressed=true]').focus({preventScroll:true});
+      },'view-mode');
       control.setAttribute('aria-pressed',String(galleryMode===mode));
       sidebar.append(control);
     }
@@ -238,7 +253,6 @@
     sidebar.append(jumps);
     layout.append(sidebar,content);
     container.append(layout);
-    content.scrollTop=galleryScroll;
     jumps.scrollTop=directoryScroll;
     syncBatchControls();
   }

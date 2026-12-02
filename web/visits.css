@@ -84,17 +84,29 @@ progress{width:100%;accent-color:var(--green)}
 .status-chip{display:inline-block;color:var(--muted);background:var(--soft);border-radius:var(--radius);padding:1px 5px;font-size:13px;white-space:nowrap}
 .visit-jumps .status-chip{margin-inline-start:6px}
 @media(min-width:721px) and (min-height:540px){
-  body:has(#visitDetail:not([hidden]) .visit-layout){height:100dvh;display:flex;flex-direction:column;overflow:hidden}
-  body:has(#visitDetail:not([hidden]) .visit-layout)>main{width:100%;margin:0 auto;min-height:0;
-    display:flex;flex-direction:column;flex:1}
-  #visitDetail:has(.visit-layout){display:flex;flex-direction:column;flex:1;min-height:0}
-  .visit-activity{max-height:min(25dvh,12rem);overflow:auto;overscroll-behavior:contain}
-  #visitContent:has(.visit-layout){display:flex;flex:1;min-height:0}
-  .visit-layout{flex:1;min-width:0;min-height:0;align-items:stretch}
-  .visit-directory{position:static;max-height:none;min-height:0}
-  .visit-gallery{overflow:auto;min-width:0;min-height:0;overscroll-behavior:contain;
-    scrollbar-gutter:stable;padding-inline:2px 6px}
-  .visit-gallery:focus-visible{outline:2px solid var(--accent)}
+  html:has(#visitDetail:not([hidden]) .visit-layout){scroll-padding-top:var(--visit-sticky-height,80px)}
+  body:has(#visitDetail:not([hidden]) .visit-layout)>.site-header{position:sticky;top:0;z-index:4}
+  body:has(#visitDetail:not([hidden]) .visit-layout) .site-header-inner{min-height:40px;padding-block:3px}
+  body:has(#visitDetail:not([hidden]) .visit-layout) .site-nav a{padding-block:3px}
+  main:has(#visitDetail:not([hidden]) .visit-layout){padding-block:8px}
+  main:has(#visitDetail:not([hidden]) .visit-layout)>.top-nav{padding-bottom:4px;margin-bottom:8px}
+  #visitDetail:has(.visit-layout)>.heading{position:sticky;top:var(--visit-site-height,40px);z-index:3;
+    background:var(--paper);padding-block:4px;gap:4px 12px}
+  #visitDetail>.heading>div:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:1px 12px;min-width:0}
+  #visitDetail>.heading>.actions{gap:5px}
+  #detailTitle{margin:0;font-size:clamp(20px,2.1vw,25px);overflow-wrap:anywhere}
+  .visit-activity{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 10px;margin-top:5px;
+    max-height:min(25dvh,12rem);overflow:auto;overscroll-behavior:contain}
+  .visit-activity>:empty{display:none}
+  .visit-activity>p,.visit-activity>div:has(>details[open]){flex-basis:100%}
+  #visitNotes:not(:empty),#galleryStatus:not(:empty){margin:0}
+  #importJobs,#doubaoJobs{min-width:0;max-width:100%}
+  .visit-activity :is(.import-job,.doubao-jobs){margin:0;padding:4px 9px;font-size:13px}
+  .visit-activity .import-job+.import-job{margin-top:4px}
+  .visit-layout{margin-top:8px}
+  .visit-directory{top:calc(var(--visit-sticky-height,80px) + 8px);
+    max-height:calc(100dvh - var(--visit-sticky-height,80px) - 16px)}
+  .visit-jumps{overscroll-behavior:contain}
 }
 .gallery-section{margin-bottom:15px;scroll-margin-top:8px}
 .gallery-section>h2{margin-bottom:6px}
