@@ -85,14 +85,34 @@ progress{width:100%;accent-color:var(--green)}
 .gallery-section{margin-bottom:15px;scroll-margin-top:8px}
 .gallery-section>h2{margin-bottom:6px}
 .artifact-block,.suggested-group{margin-bottom:14px}
-.visit-group{scroll-margin-top:8px}
-.visit-group>.heading h3{font:500 22px/1.35 var(--catalog-font);overflow-wrap:anywhere}
+.visit-group{container-type:inline-size;scroll-margin-top:8px}
+.visit-group-header{align-items:flex-start;gap:8px 16px}
+.visit-group-header h3{font:500 clamp(20px,2.4cqi,22px)/1.35 var(--catalog-font);overflow-wrap:anywhere}
+.visit-group-actions{gap:6px}
+.visit-group-actions button{font-size:13px;padding-inline:8px}
 .visit-group .heading>div:first-child{min-width:0}
-.visit-group>.photo-grid{margin-top:14px}
+.visit-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0 0}
+.visit-photo-grid[data-columns="1"]{grid-template-columns:minmax(0,1fr)}
+.visit-photo-grid .photo-card{background:transparent}
+.visit-photo-grid img{height:clamp(128px,36cqi,340px);aspect-ratio:auto;border-radius:var(--radius)}
+.visit-photo-grid[data-columns="1"] img{height:clamp(180px,45cqi,390px)}
+.visit-photo-grid[data-columns="3"] img{height:clamp(128px,31cqi,280px)}
+.visit-photo-grid .photo-card-open>div{color:var(--muted);font-size:12px;padding:5px 2px 0}
+@container (min-width:760px){.visit-photo-grid[data-columns="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container (max-width:650px){.visit-group-actions{width:100%}}
 .group-meta{display:flex;align-items:center;flex-wrap:wrap;gap:2px 10px;margin-top:3px;font-size:13px;font-variant-numeric:tabular-nums}
 .batch-confirm{margin-bottom:8px;justify-content:space-between}
 #galleryStatus:not(:empty){margin-top:8px;color:var(--green)}
 .archive-panel{margin-top:14px;border-top:1px solid var(--line)}
+.visit-group>.archive-panel{margin-top:11px;padding-top:8px}
+.archive-overview{display:flex;flex-wrap:wrap;gap:3px 18px;font-size:13px;margin:0 0 4px}
+.archive-overview>div{display:flex;align-items:baseline;gap:6px;max-width:100%;min-width:0}
+.archive-overview dt{color:var(--muted);white-space:nowrap}
+.archive-overview dd{margin:0;min-width:0;max-width:30ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.archive-details>summary{width:fit-content;font-size:13px;padding:3px 0}
+.archive-details-content{font-size:14px}
+.archive-details-content>.archive-section{padding:9px 0}
+.archive-details-content>.archive-section h3{font-size:15px}
 .archive-section{padding:16px 0}
 .archive-section+.archive-section{padding-top:10px}
 .archive-section:last-child{padding-bottom:4px}

@@ -129,10 +129,10 @@
     return photo.name || groupName || inheritedPhotoName(photo,context) || photo.original;
   }
 
-  function photoCard(photo,context=current,artifact=null,groupName=artifact?.name) {
+  function photoCard(photo,context=current,artifact=null,groupName=artifact?.name,large=false) {
     const card = elem('figure','','photo-card');
     const image = document.createElement('img');
-    image.src = url('photo',{id:photo.id,thumb:1});
+    image.src = url('photo',{id:photo.id,thumb:large?'gallery':1});
     image.loading = 'lazy';
     image.alt = '';
     const open = button('',() => showViewer(photo,context,artifact),'photo-card-open');
@@ -278,11 +278,12 @@
 
   function visitGroupCard(group) {
     const {artifact,draft,fields,title,photos}=group;
-    const card=artifact ? artifactBlock(artifact,current,false,photos) : elem('article','','box suggested-group');
-    card.classList.add('visit-group');
-    const header=elem('div','','heading');
+    const card=elem('article','','box visit-group '+(artifact?'artifact-block':'suggested-group'));
+    const header=elem('div','','heading visit-group-header');
     const heading=elem('div');
-    const actions=elem('div','','actions');
+    const actions=elem('div','','actions visit-group-actions');
+    actions.setAttribute('role','group');
+    actions.setAttribute('aria-label','文物操作');
     const era=eraLabel(fields);
     const meta=elem('div','','group-meta muted');
     heading.append(elem('h3',title),meta);
@@ -296,6 +297,7 @@
       time.dateTime=updated;
       meta.append(time);
     }
+    actions.append(button('编辑分组',()=>openReview((draft ? 'draft:' : 'artifact:')+(artifact || draft).id)));
     if (draft) {
       if (visitFeatures.descriptionResearch && draft.name) {
         const research=current.research?.[draft.id];
@@ -318,12 +320,13 @@
         };
         actions.append(check);
       } else confirmButton.title='请先填写分组名称';
-      actions.append(confirmButton,button('编辑档案',()=>openDraftEditor(draft)));
-      card.append(photoGrid(photos,current,null,draft.name));
+      actions.append(confirmButton,button('编辑档案',()=>openDraftEditor(draft)),button('展示设置',openPinned));
+    } else {
+      actions.append(...archiveActions(artifact,current));
     }
-    actions.append(button('编辑分组',()=>openReview((draft ? 'draft:' : 'artifact:')+(artifact || draft).id)));
     header.append(heading,actions);
-    card.prepend(header);
+    card.append(header,photoGrid(photos,current,artifact || null,artifact?.name || draft?.name,true),
+      archivePanel(fields,current,{compact:true,draft}));
     return card;
   }
 
@@ -390,9 +393,10 @@
     return photos.map(photo=>photo.captured ? timed[index++] : photo);
   }
 
-  function photoGrid(photos,context,artifact=null,groupName=artifact?.name) {
-    const grid = elem('div','','photo-grid');
-    grid.append(...photos.map(photo=>photoCard(photo,context,artifact,groupName)));
+  function photoGrid(photos,context,artifact=null,groupName=artifact?.name,large=false) {
+    const grid = elem('div','',large?'photo-grid visit-photo-grid':'photo-grid');
+    if (large) grid.dataset.columns=String(Math.min(photos.length,3));
+    grid.append(...photos.map(photo=>photoCard(photo,context,artifact,groupName,large)));
     return grid;
   }
 
@@ -440,15 +444,36 @@
     return list;
   }
 
-  function archivePanel(artifact,context,controls=true) {
+  function archiveActions(artifact,context) {
+    return [button('编辑档案',()=>openArtifactEditor(artifact),'edit-archive'),
+      button('加入图鉴项目',()=>openTransfer(artifact,context)),button('展示设置',openPinned)];
+  }
+
+  function archiveOverview(artifact,pinned) {
+    const selected=new Set(pinned.map(([key])=>key));
+    const range=selected.has('start') && selected.has('end');
+    const entries=pinned.flatMap(([key,label])=>{
+      if (range && key==='end') return [];
+      if (range && key==='start') {
+        const start=Number(artifact.start),end=Number(artifact.end);
+        const dates=start===end ? archiveValue(artifact,'start') : (start<0)===(end<0)
+          ? (start<0?'公元前':'公元')+Math.abs(start)+'—'+Math.abs(end)+'年'
+          : archiveValue(artifact,'start')+'至公元'+end+'年';
+        return [['年代',dates]];
+      }
+      return [[label,archiveValue(artifact,key)]];
+    });
+    return facts(entries.slice(0,5),'archive-overview');
+  }
+
+  function archivePanel(artifact,context,{compact=false,draft=null}={}) {
     const panel = elem('section','','archive-panel');
     const basics = elem('section','','archive-section');
     const heading = elem('div','','heading');
     heading.append(elem('h3','基本资料'));
-    if (controls) {
+    if (!compact) {
       const tools = elem('div','','actions');
-      tools.append(button('展示设置',openPinned),button('编辑档案',()=>openArtifactEditor(artifact),'edit-archive'),
-        button('加入图鉴项目',()=>openTransfer(artifact,context)));
+      tools.append(...archiveActions(artifact,context));
       heading.append(tools);
     }
     const inscriptionKeys=['inscription','inscription_reading'];
@@ -464,7 +489,7 @@
     const narrative=elem('section','','archive-section');
     const narrativeHeading=elem('div','','heading');
     narrativeHeading.append(elem('h3','文物说明'));
-    if (visitFeatures.descriptionResearch) {
+    if (visitFeatures.descriptionResearch && !draft) {
       const resultCount=artifact.research?.results.length || 0;
       narrativeHeading.append(button(resultCount ? '联网查找资料（'+resultCount+'）' : '联网查找资料',
         ()=>openDescriptionResearch(artifact)));
@@ -472,17 +497,27 @@
     narrative.append(narrativeHeading,archiveNarrative(artifact.description));
     const source=elem('section','','archive-section');
     source.append(elem('h3','展签'));
-    const signs = context.photos.filter(photo=>photo.artifacts.includes(artifact.id) && photo.role==='展签');
+    const signs = context.photos.filter(photo=>draft
+      ? draft.photos.includes(photo.id) && (photo.role==='展签' || draft.anchor===photo.id)
+      : photo.artifacts.includes(artifact.id) && photo.role==='展签');
     const sign = elem('details');
     sign.append(elem('summary','展签与识别原文'));
     if (!signs.length) sign.append(elem('p','本次记录暂无展签。','muted'));
     for (const photo of signs) {
       const entry=elem('div','','sign-entry');
-      entry.append(button('查看展签原图',()=>showViewer(photo,context,artifact)),recognitionPanel(photo));
+      entry.append(button('查看展签原图',()=>showViewer(photo,context,draft?null:artifact)),recognitionPanel(photo));
       sign.append(entry);
     }
     source.append(sign);
-    panel.append(basics,narrative);
+    let content=panel;
+    if (compact) {
+      const details=elem('details','','archive-details');
+      content=elem('div','','archive-details-content');
+      details.append(elem('summary','查看文物资料'),content);
+      if (pinned.length) panel.append(archiveOverview(artifact,pinned));
+      panel.append(details);
+    }
+    content.append(basics,narrative);
     if (inscriptionKeys.some(key=>artifact[key])) {
       const entry=elem('section','','archive-section');
       entry.append(elem('h3','铭文'));
@@ -490,14 +525,14 @@
         if (!inscriptionKeys.includes(key) || !artifact[key]) continue;
         entry.append(elem('h4',label),elem('p',artifact[key],'notes'));
       }
-      panel.append(entry);
+      content.append(entry);
     }
     if (artifact.sources?.length) {
       const entry=elem('section','','archive-section');
       entry.append(elem('h3','资料出处'),sourceList(artifact.sources));
-      panel.append(entry);
+      content.append(entry);
     }
-    panel.append(source);
+    content.append(source);
     return panel;
   }
   function archiveValue(artifact,key) {

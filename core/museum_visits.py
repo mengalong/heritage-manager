@@ -1639,13 +1639,14 @@ class VisitLibrary:
             raise ValueError('库内原图文件不存在')
         return path,row['extension']
 
-    def thumbnail(self,pid,path):
+    def thumbnail(self,pid,path,large=False):
         with self.db() as db:
             hash_value = db.execute('SELECT asset FROM photos WHERE id=?',(pid,)).fetchone()['asset']
-        target = self.file('缩略图缓存/'+hash_value+'.jpg')
+        suffix = '-840.jpg' if large else '.jpg'
+        target = self.file('缩略图缓存/'+hash_value+suffix)
         if target.is_file():
             return target.read_bytes()
-        preview = self.jpeg(path,thumbnail=True)
+        preview = self.jpeg(path,thumbnail=True,max_edge=840 if large else None)
         self.write_jpeg_cache(target,preview)
         return preview
 
@@ -1669,9 +1670,10 @@ class VisitLibrary:
                 draft.unlink(missing_ok=True)
 
     @staticmethod
-    def jpeg(path, thumbnail=False):
+    def jpeg(path, thumbnail=False, *, max_edge=None):
         with Image.open(path) as image, io.BytesIO() as output:
             upright = ImageOps.exif_transpose(image)
-            upright.thumbnail((420,420) if thumbnail else (2600,2600))
+            edge = max_edge or (420 if thumbnail else 2600)
+            upright.thumbnail((edge,edge))
             upright.convert('RGB').save(output,'JPEG',quality=80 if thumbnail else 90)
             return output.getvalue()
