@@ -128,10 +128,30 @@ summary{color:var(--muted)}
 #imageSearchProgressBar{width:100%;accent-color:var(--green)}
 @media(max-width:620px){.search-selection{grid-template-columns:1fr}}
 .project-toolbar{background:var(--panel);border-bottom:1px solid var(--line)}
-.project-toolbar-inner{max-width:var(--site-width);margin:0 auto;padding:10px var(--site-gutter);display:flex;align-items:center;gap:8px 24px;flex-wrap:wrap;justify-content:space-between}
-.project-picker{display:flex;align-items:center;gap:10px;max-width:100%}
-.project-picker label{margin:0;white-space:nowrap}
-.project-picker select{min-width:0;width:clamp(155px,24vw,280px)}
+.project-toolbar-inner{max-width:var(--site-width);margin:0 auto;padding:14px var(--site-gutter);
+  display:flex;align-items:center;gap:10px 24px;flex-wrap:wrap;justify-content:space-between}
+.project-context{flex:1 1 25rem;min-width:0}
+.project-identity{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+.project-identity h1{margin:0;overflow-wrap:anywhere}
+.project-document{margin:5px 0 0;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.project-document span{margin-inline-start:.55em;color:var(--ink)}
+.project-actions{position:relative}
+.project-menu{position:relative;margin:0}
+.project-menu-picker{position:static}
+.project-menu>summary{padding:5px 9px;border:1px solid var(--control-line);min-height:32px;border-radius:var(--radius);
+  color:var(--ink);font-size:14px;cursor:pointer}
+.project-menu>summary:hover,.project-menu[open]>summary{background:var(--soft)}
+.project-menu-panel{position:absolute;z-index:4;inset:calc(100% + 6px) 0 auto auto;width:min(28rem,calc(100vw - 2 * var(--site-gutter)));
+  padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--panel-radius);box-shadow:0 6px 22px #282b2a1c}
+.project-menu-picker .project-menu-panel{inset-inline:0 auto;width:min(20rem,100%)}
+.project-menu-panel label{margin:0 0 4px;color:var(--muted);font-size:13px}
+.project-menu-panel select{width:100%;margin-bottom:10px}
+.project-menu-panel button{white-space:normal;text-align:start}
+@media(max-width:620px){
+  .project-actions{width:100%}
+  .project-actions .project-menu{position:static}
+  .project-actions .project-menu-panel{inset-inline:0 auto;width:100%}
+}
 .project-toolbar button[aria-current="page"]{background:var(--soft);border-color:var(--accent);color:var(--green)}
 .project-search-count{color:var(--green);font-size:13px}
 #globalmsg:empty{display:none}
@@ -144,14 +164,38 @@ summary{color:var(--muted)}
 </header>
 <section class="project-toolbar" aria-label="项目操作">
   <div class="project-toolbar-inner">
-    <div class="project-picker"><label for="project">当前项目</label><select id="project"></select></div>
-    <div class="actions">
+    <div class="project-context">
+      <div class="project-identity">
+        <h1 id="projectTitle">图鉴工坊</h1>
+        <details class="project-menu project-menu-picker">
+          <summary>项目</summary>
+          <div class="project-menu-panel">
+            <label for="project">切换项目</label><select id="project"></select>
+            <button type="button" id="newProject">新建项目</button>
+          </div>
+        </details>
+      </div>
+      <p class="project-document">当前原稿<span id="currentSourceDoc">未选择</span></p>
+    </div>
+    <div class="actions project-actions">
       <button id="showSearchTasks" disabled>搜图任务<span class="project-search-count" id="projectSearchCount"></span></button>
-      <button id="newProject">新建项目</button>
+      <details class="project-menu" id="projectDocuments">
+        <summary>原稿与成果</summary>
+        <div class="project-menu-panel">
+          <label for="sourceDoc">切换原稿</label><select id="sourceDoc" aria-label="原始Word"></select>
+          <div class="actions">
+            <button type="button" id="outputsButton">查看生成成果</button>
+            <button type="button" id="check">检查关联</button>
+            <button type="button" id="register">注册 / 修复书签</button>
+            <button type="button" id="reload">刷新项目</button>
+          </div>
+        </div>
+      </details>
+      <button type="button" class="primary" id="build" disabled>生成手册</button>
     </div>
   </div>
 </section>
-<main id="artifactHome" aria-label="图鉴工坊文物列表"><div id="globalmsg" class="msg"></div><div class="actions" style="margin-bottom:8px"><strong>当前原稿</strong><select id="sourceDoc" aria-label="原始Word" style="max-width:min(650px,70vw)"></select><button id="check">检查关联</button><button id="outputsButton">查看生成成果</button></div><div class="bar"><input id="search" placeholder="搜索文物名称、ID、章节…"><select id="group"><option value="">全部文明</option></select><select id="filter"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select><button id="batchSearch">批量搜图</button><button id="reload">刷新</button><button id="register">注册 / 修复书签</button><button class="primary" id="build">生成手册</button></div><p id="batchSearchStatus" class="tag" role="status" hidden></p><div class="stats" id="stats"></div><div id="items"></div><p class="foot">仅在本机运行。图片保存到项目资源库；Word 与离线索引需重新构建。照片身份及使用许可由资料提供者核实。</p></main>
+<main id="artifactHome" aria-label="图鉴工坊文物列表"><div id="globalmsg" class="msg"></div><div class="bar"><input id="search" placeholder="搜索文物名称、ID、章节…"><select id="group"><option value="">全部文明</option></select><select id="filter"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select><button id="batchSearch">批量搜图</button></div><p id="batchSearchStatus" class="tag" role="status" hidden></p><div class="stats" id="stats"></div><div id="items"></div><p class="foot">仅在本机运行。图片保存到项目资源库；Word 与离线索引需重新构建。照片身份及使用许可由资料提供者核实。</p></main>
 <dialog id="edit" class="wide"><h2 id="editTitle"></h2><p id="editSub" class="tag"></p><div id="uploadArea"><div class="drop" id="drop">拖拽图片到这里，或选择本地文件 / 粘贴剪贴板图片（支持 HEIC/HEIF）<input type="file" id="files" multiple accept="image/*,.tif,.tiff,.heic,.heif,.HEIC,.HEIF"></div><p id="selected"></p><label>直接图片 URL（可信官方域名）<input id="url" placeholder="https://…"></label><label><input type="checkbox" id="rights"> 已确认有权使用 URL 图片</label></div><div id="fields" class="meta-fields"></div><div class="msg" id="editMsg"></div><div class="actions"><button id="closeEdit">取消</button><button class="primary" id="saveEdit">保存</button></div></dialog>
 <dialog id="preview" aria-labelledby="previewTitle">
   <div id="previewSurface" class="viewer-surface">
@@ -277,6 +321,32 @@ function projectPreference(next){
     return sessionStorage.getItem('heritage-project');
   } catch { return null; }
 }
+function renderProjectHeading(){
+  const project=$('project').selectedOptions[0];
+  const source=$('sourceDoc').value;
+  $('projectTitle').textContent=project?.textContent || '图鉴工坊';
+  $('currentSourceDoc').textContent=source ? source.split('/').at(-1) : '未选择';
+  $('currentSourceDoc').title=source;
+  $('build').disabled=!project;
+}
+const projectMenus=[...document.querySelectorAll('.project-menu')];
+for(const menu of projectMenus){
+  menu.addEventListener('click',event=>{
+    if(event.target.closest('button'))menu.open=false;
+  });
+  menu.addEventListener('toggle',()=>{
+    if(menu.open)for(const other of projectMenus)if(other!==menu)other.open=false;
+  });
+  menu.addEventListener('keydown',event=>{
+    if(event.key!=='Escape' || !menu.open)return;
+    menu.open=false;
+    menu.querySelector('summary').focus();
+    event.preventDefault();
+  });
+}
+document.addEventListener('pointerdown',event=>{
+  for(const menu of projectMenus)if(menu.open && !menu.contains(event.target))menu.open=false;
+});
 async function listProjects(prefer=projectPreference()){
   const projects=await api('/api/projects');
   $('project').replaceChildren(...projects.map(project=>new Option(project.name,project.id)));
@@ -305,7 +375,44 @@ function renderImageFields(){
 }
 const metaControl=key=>[...document.querySelectorAll('#fields [data-meta-key]')].find(x=>x.dataset.metaKey===key);
 const collectMeta=()=>Object.fromEntries((state.image_fields||[]).map(x=>[x.key,metaControl(x.key)?.value||'']));
-async function load(){let gen=++generation;$('globalmsg').textContent='';if(!pid()){records=[];render();document.dispatchEvent(new Event('heritage-items-loaded'));$('globalmsg').textContent='尚无研究项目，请先迁移旧项目或新建项目。';return}try{let s=await api(query('items',{input:$('sourceDoc').value}));if(gen!==generation)return;state=s;records=s.items;renderImageFields();$('sourceDoc').replaceChildren(...s.documents.map(x=>new Option(x,x)));$('sourceDoc').value=s.input;let old=$('group').value;$('group').replaceChildren(new Option('全部文明',''));[...new Set(records.map(x=>x.group).filter(Boolean))].sort().forEach(x=>$('group').add(new Option(x,x)));$('group').value=old;$('inputDoc').textContent=s.input;$('outdir').placeholder=s.output;if(s.extras.length||s.unknown.length)$('globalmsg').textContent=`未绑定三级标题 ${s.extras.length} 项，未知书签 ${s.unknown.length} 项。可通过注册/修复功能处理。`;render();document.dispatchEvent(new Event('heritage-items-loaded'))}catch(e){if(gen!==generation)return;records=[];render();$('globalmsg').textContent=e.message+'；旧版项目若尚无永久ID，请先运行 CLI --migrate。'}}
+async function load(){
+  const gen=++generation;
+  $('globalmsg').textContent='';
+  renderProjectHeading();
+  if(!pid()){
+    records=[];
+    render();
+    document.dispatchEvent(new Event('heritage-items-loaded'));
+    $('globalmsg').textContent='尚无研究项目，请先迁移旧项目或新建项目。';
+    return;
+  }
+  try{
+    const data=await api(query('items',{input:$('sourceDoc').value}));
+    if(gen!==generation)return;
+    state=data;
+    records=data.items;
+    renderImageFields();
+    const documents=$('sourceDoc');
+    documents.replaceChildren(...data.documents.map(path=>new Option(path.split('/').at(-1),path)));
+    documents.value=data.input;
+    renderProjectHeading();
+    const oldGroup=$('group').value;
+    $('group').replaceChildren(new Option('全部文明',''));
+    for(const group of [...new Set(records.map(item=>item.group).filter(Boolean))].sort())$('group').add(new Option(group,group));
+    $('group').value=oldGroup;
+    $('inputDoc').textContent=data.input;
+    $('outdir').placeholder=data.output;
+    if(data.extras.length||data.unknown.length)$('globalmsg').textContent=
+      `未绑定三级标题 ${data.extras.length} 项，未知书签 ${data.unknown.length} 项。可通过注册/修复功能处理。`;
+    render();
+    document.dispatchEvent(new Event('heritage-items-loaded'));
+  }catch(error){
+    if(gen!==generation)return;
+    records=[];
+    render();
+    $('globalmsg').textContent=error.message+'；旧版项目若尚无永久ID，请先运行 CLI --migrate。';
+  }
+}
 function appendImageFacts(parent,meta){let filled=(state.image_fields||[]).filter(f=>meta[f.key]);if(!filled.length)return;let details=txt('details','','image-facts'),summary=txt('summary','图片详细信息'),dl=document.createElement('dl');for(let f of filled){dl.append(txt('dt',f.label),txt('dd',meta[f.key]))}details.append(summary,dl);parent.append(details)}
 function visibleItems(){let q=$('search').value.toLowerCase(),g=$('group').value,f=$('filter').value;return records.filter(x=>`${x.name} ${x.id} ${x.chapter} ${x.group}`.toLowerCase().includes(q)&&(!g||x.group===g)&&(f==='all'||f==='yes'&&x.photos.length||f==='no'&&!x.photos.length||f==='issue'&&x.status!=='正常'))}
 function render(){const rows=visibleItems();$('stats').replaceChildren();for(let [n,v] of [['全部文物',records.length],['已配图',records.filter(x=>x.photos.length).length],['待补图',records.filter(x=>!x.photos.length).length],['当前显示',rows.length]]){let d=txt('div','');d.append(txt('b',v),txt('span',n));$('stats').append(d)}$('items').replaceChildren();for(let x of rows){let a=txt('article','','card'),head=txt('div','','cardhead'),left=txt('div',''),act=txt('div','','actions');left.append(txt('div',`${x.id} · ${x.chapter||'未定位'} · ${x.group}`,'tag'),txt('h2',x.name),txt('p',`${x.photos.length} 张 · ${x.status}`,'status'));act.append(btn('＋ 补充图片',()=>openEdit(x),'primary'),btn('AI资料包',()=>openPackage(x)),btn('基础信息',()=>openInfo(x)),btn('回收站',()=>openTrash(x)));head.append(left,act);a.append(head);let detail=txt('details','');detail.append(txt('summary','本地目录 / 参考资料'),txt('p',x.directory));let paths=txt('div','','actions');paths.append(btn('打开Finder目录',async()=>{try{await post('open-dir',{id:x.id})}catch(e){toast(e.message)}}),btn('复制路径',async()=>{try{await navigator.clipboard.writeText(x.directory);toast('已复制路径')}catch(e){toast('请手动复制路径')}}));detail.append(paths);for(let u of x.urls){if(/^https?:\/\//.test(u)){let l=txt('a',u,'link');l.href=u;l.target='_blank';l.rel='noopener noreferrer';detail.append(l,document.createElement('br'))}}a.append(detail);let gallery=txt('div','','photos');for(let p of x.photos){let fig=txt('figure',''),im=document.createElement('img'),imageName=p.meta['图片名称']||x.name;im.src=photo(x,p,true);im.alt=imageName;im.loading='lazy';im.onclick=()=>openPreview(x,p);let cap=txt('figcaption','');cap.append(txt('b',imageName),txt('p',p.name,'tag'),txt('p',p.meta['图片来源']||'来源待补充'),txt('p',p.meta['馆藏信息']||''));appendImageFacts(cap,p.meta);let controls=txt('div','','actions');controls.append(btn('编辑信息',()=>openEdit(x,p,'meta')),btn('替换',()=>openEdit(x,p,'replace')),btn('↑',()=>mutate('order',x,p,{delta:-1})),btn('↓',()=>mutate('order',x,p,{delta:1})),btn('回收',()=>{if(confirm('将此照片移入回收站？'))mutate('delete',x,p)},'danger'));cap.append(controls);fig.append(im,cap);gallery.append(fig)}a.append(x.photos.length?gallery:txt('div','暂无图片，可补充本地照片或官方图片链接。','empty'));$('items').append(a)}}

@@ -549,6 +549,8 @@ async function saveSearchReview(action) {
 function setSearchView(view) {
   searchReviewRequest++;
   $('artifactHome').hidden = view !== 'catalog';
+  $('projectDocuments').hidden = view !== 'catalog';
+  $('build').hidden = view !== 'catalog';
   $('imageSearchPage').hidden = view !== 'tasks';
   $('imageSearchReviewPage').hidden = view !== 'review';
   if (view === 'catalog') $('showSearchTasks').removeAttribute('aria-current');
