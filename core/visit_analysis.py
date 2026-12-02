@@ -55,7 +55,7 @@ ARTIFACT_FIELDS = [
     ('context','考古背景'),('provenance','流传与入藏信息'),('description','文物说明'),('notes','备注'),
 ]
 PINNED = ['period','type','material','collection']
-PINNABLE = tuple(key for key,_ in ARTIFACT_FIELDS if key not in ('name','description','notes','inscription','inscription_reading'))
+PINNABLE = tuple(key for key,_ in ARTIFACT_FIELDS if key not in ('name','notes','inscription','inscription_reading'))
 OBJECT_STATUSES = ('原件','复制品','复原件','拓片','模型','待鉴别')
 NOTES_LIMIT = 16000
 FACETS = ['scheme','period','phase','culture','arch_type','kind','type','material','collection','site','object_status']

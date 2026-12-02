@@ -479,13 +479,15 @@
     const inscriptionKeys=['inscription','inscription_reading'];
     const fields = catalogData.fields.filter(([key])=>!['name','description',...inscriptionKeys].includes(key));
     const pinned=fields.filter(([key])=>catalogData.pinned.includes(key) && artifact[key]);
-    basics.append(heading,pinned.length ? facts(pinned.map(([key,label])=>[label,archiveValue(artifact,key)]),'archive-facts')
+    const basicBody=elem('div','','archive-section-body');
+    basicBody.append(pinned.length ? facts(pinned.map(([key,label])=>[label,archiveValue(artifact,key)]),'archive-facts')
       : elem('p','暂无常显属性。','muted'));
     const extra = fields.filter(([key])=>!catalogData.pinned.includes(key) && artifact[key]);
     const more = elem('details');
     more.append(elem('summary',extra.length ? '更多属性（'+extra.length+'）' : '更多属性'),
       extra.length ? facts(extra.map(([key,label])=>[label,archiveValue(artifact,key)]),'archive-facts') : elem('p','暂无更多属性。','muted'));
-    basics.append(more);
+    basicBody.append(more);
+    basics.append(heading,basicBody);
     const narrative=elem('section','','archive-section');
     const narrativeHeading=elem('div','','heading');
     narrativeHeading.append(elem('h3','文物说明'));
@@ -494,7 +496,9 @@
       narrativeHeading.append(button(resultCount ? '联网查找资料（'+resultCount+'）' : '联网查找资料',
         ()=>openDescriptionResearch(artifact)));
     }
-    narrative.append(narrativeHeading,archiveNarrative(artifact.description));
+    const narrativeBody=elem('div','','archive-section-body');
+    narrativeBody.append(archiveNarrative(artifact.description));
+    narrative.append(narrativeHeading,narrativeBody);
     const source=elem('section','','archive-section');
     source.append(elem('h3','展签'));
     const signs = context.photos.filter(photo=>draft
@@ -508,31 +512,42 @@
       entry.append(button('查看展签原图',()=>showViewer(photo,context,draft?null:artifact)),recognitionPanel(photo));
       sign.append(entry);
     }
-    source.append(sign);
+    const signBody=elem('div','','archive-section-body');
+    signBody.append(sign);
+    source.append(signBody);
     let content=panel;
     if (compact) {
       const details=elem('details','','archive-details');
       content=elem('div','','archive-details-content');
       details.append(elem('summary','查看文物资料'),content);
       if (pinned.length) panel.append(archiveOverview(artifact,pinned));
+      if (catalogData.pinned.includes('description') && artifact.description) {
+        const preview=elem('div','','archive-description-preview');
+        preview.append(elem('h4','文物说明'),elem('p',artifact.description));
+        panel.append(preview);
+      }
       panel.append(details);
     }
     content.append(basics,narrative);
     if (inscriptionKeys.some(key=>artifact[key])) {
       const entry=elem('section','','archive-section');
-      entry.append(elem('h3','铭文'));
+      const body=elem('div','','archive-section-body');
       for (const [key,label] of catalogData.fields) {
         if (!inscriptionKeys.includes(key) || !artifact[key]) continue;
-        entry.append(elem('h4',label),elem('p',artifact[key],'notes'));
+        body.append(elem('h4',label),elem('p',artifact[key],'notes'));
       }
+      entry.append(elem('h3','铭文'),body);
       content.append(entry);
     }
+    if (compact) content.append(source);
     if (artifact.sources?.length) {
       const entry=elem('section','','archive-section');
-      entry.append(elem('h3','资料出处'),sourceList(artifact.sources));
+      const body=elem('div','','archive-section-body');
+      body.append(sourceList(artifact.sources));
+      entry.append(elem('h3','资料出处'),body);
       content.append(entry);
     }
-    content.append(source);
+    if (!compact) content.append(source);
     return panel;
   }
   function archiveValue(artifact,key) {
@@ -2085,8 +2100,18 @@
     return wrapper;
   }
   function openPinned() {
-    $('pinnedOptions').replaceChildren(...catalogData.fields.filter(([key])=>catalogData.pinnable.includes(key))
-      .map(([key,label])=>checkField('fields',key,label,catalogData.pinned.includes(key))));
+    const options=$('pinnedOptions');
+    options.replaceChildren();
+    for (const [key,label] of catalogData.fields) {
+      if (!catalogData.pinnable.includes(key)) continue;
+      const option=checkField('fields',key,label,catalogData.pinned.includes(key));
+      if (key==='description') {
+        option.classList.add('pinned-description-option');
+        options.prepend(option);
+      } else {
+        options.append(option);
+      }
+    }
     $('pinnedError').textContent='';
     $('pinnedEditor').showModal();
   }
