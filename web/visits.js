@@ -27,6 +27,13 @@
   const visitFeatures = {localAnalysis:false,descriptionResearch:false};
   for (const id of ['analyseVisit','analysisStatus','importAnalysisOption']) $(id).hidden=!visitFeatures.localAnalysis;
   let galleryMode = 'objects', galleryBusy = false;
+  const thumbnailSizes={compact:'紧凑',standard:'标准',large:'较大'};
+  const thumbnailPreference='heritage-visit-thumbnail-size';
+  let thumbnailSize='standard';
+  try {
+    const saved=localStorage.getItem(thumbnailPreference);
+    if (Object.hasOwn(thumbnailSizes,saved)) thumbnailSize=saved;
+  } catch {}
   const checkedGroups = new Set();
   let route = 0, importTimer;
   const visitName = visit => [visit.venue,visit.exhibition].filter(Boolean).join(' · ');
@@ -142,10 +149,10 @@
     return photo.name || groupName || inheritedPhotoName(photo,context) || photo.original;
   }
 
-  function photoCard(photo,context=current,artifact=null,groupName=artifact?.name,large=false) {
+  function photoCard(photo,context=current,artifact=null,groupName=artifact?.name) {
     const card = elem('figure','','photo-card');
     const image = document.createElement('img');
-    image.src = url('photo',{id:photo.id,thumb:large?'gallery':1});
+    image.src = url('photo',{id:photo.id,thumb:1});
     image.loading = 'lazy';
     image.alt = '';
     const open = button('',() => showViewer(photo,context,artifact),'photo-card-open');
@@ -168,6 +175,7 @@
     layout.dataset.mode=galleryMode;
     const sidebar = elem('aside','','box visit-directory');
     const content = elem('div','','visit-gallery');
+    content.dataset.thumbnailSize=thumbnailSize;
     content.setAttribute('role','region');
     content.setAttribute('aria-label','参观图册');
     for (const [mode,label] of [['objects','按文物'],['photos','按拍摄顺序'],['history','按历史时期']]) {
@@ -182,6 +190,24 @@
       control.setAttribute('aria-pressed',String(galleryMode===mode));
       sidebar.append(control);
     }
+    const thumbnailPicker=elem('label','缩略图尺寸','visit-thumbnail-picker');
+    const sizes=document.createElement('select');
+    sizes.replaceChildren(...Object.entries(thumbnailSizes).map(([size,label])=>new Option(label,size)));
+    sizes.value=thumbnailSize;
+    sizes.onchange=()=>{
+      const top=parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      const visible=window.scrollY>0 && [...content.querySelectorAll('.photo-card')].find(card=>{
+        const bounds=card.getBoundingClientRect();
+        return bounds.bottom>top && bounds.top<innerHeight;
+      });
+      const before=visible ? visible.getBoundingClientRect().top : 0;
+      thumbnailSize=sizes.value;
+      content.dataset.thumbnailSize=thumbnailSize;
+      if (visible) window.scrollBy(0,visible.getBoundingClientRect().top-before);
+      try { localStorage.setItem(thumbnailPreference,thumbnailSize); } catch {}
+    };
+    thumbnailPicker.append(sizes);
+    sidebar.append(thumbnailPicker);
     const jumps = elem('nav','','visit-jumps');
     jumps.setAttribute('aria-label','跳到图册分组');
     function jumpTo(label, section) {
@@ -352,7 +378,7 @@
       actions.append(...archiveActions(artifact,current));
     }
     header.append(heading,actions);
-    card.append(header,photoGrid(photos,current,artifact || null,artifact?.name || draft?.name,true),
+    card.append(header,photoGrid(photos,current,artifact || null,artifact?.name || draft?.name),
       archivePanel(fields,current,{compact:true,draft}));
     return card;
   }
@@ -420,10 +446,9 @@
     return photos.map(photo=>photo.captured ? timed[index++] : photo);
   }
 
-  function photoGrid(photos,context,artifact=null,groupName=artifact?.name,large=false) {
-    const grid = elem('div','',large?'photo-grid visit-photo-grid':'photo-grid');
-    if (large) grid.dataset.columns=String(Math.min(photos.length,3));
-    grid.append(...photos.map(photo=>photoCard(photo,context,artifact,groupName,large)));
+  function photoGrid(photos,context,artifact=null,groupName=artifact?.name) {
+    const grid = elem('div','','photo-grid');
+    grid.append(...photos.map(photo=>photoCard(photo,context,artifact,groupName)));
     return grid;
   }
 
