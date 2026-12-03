@@ -455,6 +455,17 @@ def main():
                     pg.get_by_role('navigation',name='主要功能').get_by_role('link',name='文物图库').click()
                     pg.reload()
                     assert pg.locator('html').get_attribute('data-appearance')=='classic'
+                    pg.locator('.appearance-menu summary').click()
+                    title_sizes=[]
+                    for slug,name in (('celadon','青瓷宋韵'),('catalog','典藏白'),('exhibition','深墨展厅')):
+                        pg.get_by_role('radio',name=name,exact=True).check()
+                        assert pg.locator('html').get_attribute('data-appearance')==slug
+                        title_sizes.append(pg.locator('h1').evaluate("node => getComputedStyle(node).fontSize"))
+                    assert len(set(title_sizes))==3,title_sizes
+                    pg.keyboard.press('Escape')
+                    assert not pg.locator('.appearance-menu').evaluate("menu => menu.open")
+                    pg.reload()
+                    assert pg.locator('html').get_attribute('data-appearance')=='exhibition'
                     assert not errors,errors
                     browser.close()
             print('PASS: 旧项目安全复制、路径移动、跨项目隔离、上传、去重、排序、出处、回收恢复、跨格式替换、书签/版本选择、Word/Excel/HTML/ZIP构建、输出下载、访问校验、批量搜图候选审核'+('、浏览器交互' if args.browser else ''))

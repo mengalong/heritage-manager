@@ -1,13 +1,16 @@
 (() => {
-  const palettes = {
-    stone: '浅灰石墨',
-    jade: '暖白墨绿',
-    blue: '冷白靛蓝',
-    classic: '原版暖白墨绿',
+  const themes = {
+    celadon: ['青瓷宋韵', '宋体标题 · 青绿与淡金'],
+    catalog: ['典藏白', '清晰黑体 · 纸白与棕红'],
+    exhibition: ['深墨展厅', '粗体大标题 · 墨黑与陶橙'],
+    stone: ['浅灰石墨'],
+    jade: ['暖白墨绿'],
+    blue: ['冷白靛蓝'],
+    classic: ['原版暖白墨绿'],
   };
   const preference = 'heritage-appearance';
   const root = document.documentElement;
-  const normalize = value => Object.hasOwn(palettes, value) ? value : 'stone';
+  const normalize = value => Object.hasOwn(themes, value) ? value : 'stone';
   let selected = 'stone';
 
   function apply(value) {
@@ -33,24 +36,34 @@
     choices.setAttribute('role', 'radiogroup');
     choices.setAttribute('aria-label', '界面主题');
     const options = new Map();
-    for (const [value, name] of Object.entries(palettes)) {
+    for (const [value, [name, description]] of Object.entries(themes)) {
       const option = document.createElement('label');
-      option.dataset.appearance = value;
       const sample = document.createElement('span');
       sample.className = 'appearance-swatch';
+      sample.dataset.appearance = value;
       sample.setAttribute('aria-hidden', 'true');
       const input = document.createElement('input');
+      const label = document.createElement('span');
+      label.textContent = name;
       input.type = 'radio';
       input.name = 'heritage-appearance';
       input.value = value;
-      option.append(sample, document.createTextNode(name), input);
+      input.setAttribute('aria-label', name);
+      if (description) {
+        const note = document.createElement('small');
+        note.id = 'appearance-description-' + value;
+        note.textContent = description;
+        label.append(note);
+        input.setAttribute('aria-describedby', note.id);
+      }
+      option.append(sample, label, input);
       choices.append(option);
       options.set(value, input);
     }
 
     function syncMenu() {
       options.get(selected).checked = true;
-      summary.title = palettes[selected];
+      summary.title = themes[selected][0];
     }
 
     choices.addEventListener('change', event => {

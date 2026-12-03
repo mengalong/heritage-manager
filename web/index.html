@@ -37,7 +37,7 @@ pre{background:var(--viewer-bg);color:var(--viewer-text);padding:14px;max-height
 details{margin-top:8px}
 summary{color:var(--muted)}
 .foot{margin:20px 0}
-#toast{position:fixed;bottom:20px;right:20px;background:var(--brand);color:white;padding:12px 20px;border-radius:var(--panel-radius);z-index:5;max-width:80vw;display:none;white-space:pre-wrap}
+#toast{position:fixed;bottom:20px;right:20px;background:var(--brand);color:var(--on-brand);padding:12px 20px;border-radius:var(--panel-radius);z-index:5;max-width:80vw;display:none;white-space:pre-wrap}
 .two,.meta-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .meta-fields label.wide{grid-column:1/-1}
 .image-facts{font-size:var(--text-small)}
@@ -156,6 +156,9 @@ summary{color:var(--muted)}
 .project-toolbar button[aria-current="page"]{background:var(--soft);border-color:var(--accent);color:var(--brand)}
 .project-search-count{color:var(--brand);font-size:var(--text-small)}
 #globalmsg:empty{display:none}
+:root:is([data-appearance="celadon"],[data-appearance="catalog"],[data-appearance="exhibition"]) .project-document{
+  max-inline-size:54em;font-size:var(--text-caption);line-height:var(--body-leading)
+}
 :root[data-appearance="classic"] .stats b{font-size:24px}
 :root[data-appearance="classic"] .cardhead h2{font-size:22px}
 :root[data-appearance="classic"] .search-workspace-top h2{font-size:24px}
