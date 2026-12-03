@@ -413,13 +413,44 @@ def main():
             if args.browser:
                 from playwright.sync_api import sync_playwright
                 with sync_playwright() as pw:
-                    chromium=shutil.which('chromium') or shutil.which('google-chrome');opts={'headless':True,'args':['--no-sandbox']}
-                    if chromium:opts['executable_path']=chromium
+                    chromium=shutil.which('chromium') or shutil.which('google-chrome')
+                    opts={'headless':True,'args':['--no-sandbox']}
+                    if chromium:
+                        opts['executable_path']=chromium
+                    elif (sys.platform=='darwin' and not Path(pw.chromium.executable_path).is_file()
+                          and Path('/Applications/Google Chrome.app').is_dir()):
+                        opts['channel']='chrome'
                     browser=pw.chromium.launch(**opts);pg=browser.new_page(viewport={'width':1280,'height':900});errors=[];pg.on('pageerror',lambda e:errors.append(str(e)))
                     pg.goto(url);pg.get_by_role('heading',name='测试文物1',exact=True).wait_for(timeout=15000);pg.locator('#search').fill('测试文物2');pg.get_by_role('heading',name='测试文物2',exact=True).wait_for();pg.get_by_role('button',name='＋ 补充图片').click()
-                    pg.locator('#files').set_input_files({'name':'01_浏览器自动识别.png','mimeType':'image/png','buffer':pic('purple')});assert pg.locator('[data-meta-key="图片名称"]').input_value()=='浏览器自动识别';pg.locator('[data-meta-key="图片来源"]').fill('浏览器测试来源');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.wait_for_function("document.querySelector('article .status').textContent.includes('1 张')");pg.get_by_text('浏览器自动识别',exact=True).wait_for(timeout=10000)
-                    pg.get_by_role('button',name='编辑信息').click();pg.locator('[data-meta-key="图片名称"]').fill('保存后自动刷新名称');pg.locator('#saveEdit').click();pg.locator('#edit').wait_for(state='hidden',timeout=10000);pg.get_by_text('保存后自动刷新名称',exact=True).wait_for(timeout=10000);pg.locator('figure img').click();pg.locator('#preview').wait_for(state='visible');pg.locator('#zoomIn').click();assert pg.locator('#zoomValue').text_content()=='125%';pg.get_by_text('浏览器测试来源',exact=True).wait_for();pg.locator('#closePreview').click();assert not errors,errors
-                    pg.locator('#project').select_option('ancient_china');pg.locator('#search').fill('');pg.get_by_role('heading',name='测试中国文物',exact=True).wait_for();assert not errors,errors;browser.close()
+                    pg.locator('#files').set_input_files({
+                        'name':'01_浏览器自动识别.png','mimeType':'image/png','buffer':pic('purple'),
+                    })
+                    assert pg.locator('[data-meta-key="图片名称"]').input_value()=='浏览器自动识别'
+                    pg.locator('[data-meta-key="图片来源"]').fill('浏览器测试来源')
+                    pg.locator('#saveEdit').click()
+                    pg.locator('#edit').wait_for(state='hidden',timeout=10000)
+                    pg.locator('article .status').filter(has_text='1 张').wait_for(timeout=10000)
+                    captions=pg.locator('article figure figcaption > b')
+                    captions.filter(has_text='浏览器自动识别').wait_for(timeout=10000)
+                    pg.get_by_role('button',name='编辑信息').click()
+                    pg.locator('[data-meta-key="图片名称"]').fill('保存后自动刷新名称')
+                    pg.locator('#saveEdit').click()
+                    pg.locator('#edit').wait_for(state='hidden',timeout=10000)
+                    captions.filter(has_text='保存后自动刷新名称').wait_for(timeout=10000)
+                    pg.locator('figure img').click()
+                    preview=pg.locator('#preview')
+                    preview.wait_for(state='visible')
+                    pg.locator('#zoomIn').click()
+                    assert pg.locator('#zoomValue').text_content()=='125%'
+                    preview.get_by_text('浏览器测试来源',exact=True).wait_for()
+                    pg.locator('#closePreview').click()
+                    assert not errors,errors
+                    pg.locator('.project-menu-picker summary').click()
+                    pg.locator('#project').select_option('ancient_china')
+                    pg.locator('#search').fill('')
+                    pg.get_by_role('heading',name='测试中国文物',exact=True).wait_for()
+                    assert not errors,errors
+                    browser.close()
             print('PASS: 旧项目安全复制、路径移动、跨项目隔离、上传、去重、排序、出处、回收恢复、跨格式替换、书签/版本选择、Word/Excel/HTML/ZIP构建、输出下载、访问校验、批量搜图候选审核'+('、浏览器交互' if args.browser else ''))
         finally:proc.terminate();proc.wait(timeout=15)
         if args.legacy_fixture:
