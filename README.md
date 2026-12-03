@@ -350,7 +350,7 @@ python tests/test_heic.py
 
 如需额外运行图鉴工坊浏览器交互测试，安装 `requirements-browser.txt` 中的 Playwright 和 Chromium，然后运行 `python tests/test_integration.py --browser`。macOS 上也可以用已安装的 Google Chrome。浏览器中间件的模拟测试使用 `python -m unittest discover -s tests -p test_doubao_bridge.py`。
 
-按 [AGENTS.md](AGENTS.md) 的项目约定，代码更新验证通过后应在本次任务结束前提交并推送，并核对远程分支的提交哈希。
+按 [AGENTS.md](AGENTS.md) 的项目约定，本项目直接在 `main` 开发。开始改动前先同步 `origin/main`。验证通过后，在任务结束前提交到 `main`、推送到 `origin/main` 并核对远程提交哈希。
 
 ## 12. 待开发功能
 
