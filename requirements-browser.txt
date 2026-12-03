@@ -1,0 +1,2 @@
+# Optional Chrome bridge for Doubao Work.
+playwright>=1.51,<2

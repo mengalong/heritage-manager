@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Heritage Manager document engine 1.8.2; derived from V1.7.2."""
+"""Heritage Manager document engine, derived from V1.7.2."""
 import argparse, csv, html, json, os, re, shutil, sys, tempfile, zipfile
 from collections import Counter
 from datetime import datetime
@@ -12,15 +12,19 @@ from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from PIL import Image
 import requests
-from .image_helpers import sha, valid, metadata, read_csv, checked_image, after, norm_id, PUBLIC, EXTS
+from .image_helpers import sha, valid, metadata, read_csv, checked_image, after, norm_id, PUBLIC, EXTS, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS
 
 BASE=Path(__file__).resolve().parent
 MAN=BASE/'manifest.json'; ROOT=BASE/'manual_images'; OUT=BASE/'output'
 LEGACY_OUT=OUT
-VERSION='1.8.2'
+VERSION='1.9.0'
 PREFIX=''
 WORD_OUT=None
 GENERATED_ID='ancient-america-generated-handbook'
+ARTIFACT_TEXT_FIELDS=('civilization','period','collection','introduction','notes','license','image_url')
+ARTIFACT_JSON_FIELDS=('artifact_id','name','legacy_number',*ARTIFACT_TEXT_FIELDS,'urls','met_ids')
+ARTIFACT_LABELS=(('civilization','所属文明'),('period','年代'),('collection','馆藏机构'),('introduction','文物介绍'),('license','官方图片许可'),('image_url','官方原图地址'),('notes','内部资料备注'))
+HTML_ARTIFACT_FIELDS=ARTIFACT_LABELS[1:4]
 
 def output_file(name):
     return OUT/(PREFIX+'_'+name if PREFIX else name)
@@ -88,7 +92,7 @@ def folder(r,create=False):
     else:obj={}
     if create:
         p.mkdir(parents=True,exist_ok=True)
-        obj.update({k:r[k] for k in ('artifact_id','name','civilization','legacy_number','collection','urls','met_ids','image_url','license','period','notes') if k in r});obj['bookmark']=r['artifact_id'];save(info,obj)
+        obj.update({k:r[k] for k in ARTIFACT_JSON_FIELDS if k in r});obj['bookmark']=r['artifact_id'];save(info,obj)
     return p
 
 def images(p):
@@ -101,27 +105,27 @@ def images(p):
         if not isinstance(names,list) or not all(isinstance(n,str) for n in names) or len(set(names))!=len(names):raise ValueError('图片排序文件格式错误')
         lookup={x.name:x for x in natural};return [lookup[n] for n in names if n in lookup]+[x for x in natural if x.name not in names]
     return natural
-def write_meta(p,meta):
+def write_meta(p,meta,*,preserve_empty=False):
     with p.open('x',encoding='utf-8') as f:
-        for k,v in meta.items():
-            if v:f.write(f'{k}：{str(v).replace(chr(10),"；")}\n')
-def copy_image(src,dest,meta):
+        json.dump({k:str(v) for k,v in meta.items() if preserve_empty or v!=''},f,ensure_ascii=False,indent=2)
+def copy_image(src,dest,meta,*,fill_missing_meta=True,preserve_empty=False):
     if not valid(src): raise ValueError(f'图片无效：{src}')
     digest=sha(src.read_bytes())
     for p in images(dest):
         if sha(p.read_bytes())==digest:
-            if not p.with_suffix('.txt').exists() and meta:write_meta(p.with_suffix('.txt'),meta)
+            if fill_missing_meta and meta and not any(p.with_suffix(suffix).exists() for suffix in ('.json','.txt')):
+                write_meta(p.with_suffix('.json'),meta,preserve_empty=preserve_empty)
             return p,False
     n=1
     used={int(p.stem) for p in dest.iterdir() if p.stem.isdigit()}
     while n in used:n+=1
     p=dest/f'{n:02d}{src.suffix.lower()}'
     with p.open('xb') as f:f.write(src.read_bytes())
-    if meta:write_meta(p.with_suffix('.txt'),meta)
+    if meta:write_meta(p.with_suffix('.json'),meta,preserve_empty=preserve_empty)
     return p,True
 
 def record_meta(p,common=None):
-    return {**(common or {}),**metadata(p.parent/'source.txt'),**metadata(p.with_suffix('.txt'))}
+    return {**(common or {}),**metadata(p.parent/'source.txt'),**metadata(p.with_suffix('.txt')),**metadata(p.with_suffix('.json'))}
 def old_official(r,hit):
     p=LEGACY_OUT/'文物图片'/Path(hit.get('图片文件') or '_missing').name
     if hit.get('文物或遗址')!=r['name'] or not hit.get('图片来源') or '_manual_' in p.name:return None
@@ -287,8 +291,10 @@ def get_official(r,args,session):
     resp=session.get(url,headers={'Referer':page,'Accept':'image/*','User-Agent':'Mozilla/5.0'},timeout=45);resp.raise_for_status()
     # Preserve original image bytes and format.
     from io import BytesIO
-    with Image.open(BytesIO(resp.content)) as im:im.load();ext={'JPEG':'.jpg','PNG':'.png','WEBP':'.webp','TIFF':'.tiff','BMP':'.bmp','HEIF':'.heic','HEIC':'.heic'}.get(im.format,'.img')
-    if ext not in EXTS:raise ValueError('不支持的图片格式')
+    with Image.open(BytesIO(resp.content)) as im:
+        im.load()
+        ext=IMAGE_FORMAT_EXTENSIONS.get(im.format)
+    if not ext:raise ValueError('不支持的图片格式')
     with tempfile.TemporaryDirectory() as t:
         p=Path(t)/('official'+ext);p.write_bytes(resp.content)
         return copy_image(p,folder(r,True),{'图片来源':url,'馆藏信息':info,'许可':lic,'获取方式':'官方图片','说明':r.get('verification_note','')})[0]
@@ -304,7 +310,12 @@ def build(args,doc,records):
                 if not args.offline and (not ps or args.refresh):
                     try:get_official(r,args,session)
                     except Exception as e:err.append(str(e))
-                anchor=x['p'];seen=set()
+                anchor=x['p'];introduction=str(r.get('introduction','')).strip()
+                if introduction:
+                    for text in re.split(r'\n\s*\n',introduction):
+                        intro=after(anchor);intro.style='Normal';intro.alignment=WD_ALIGN_PARAGRAPH.JUSTIFY
+                        intro.add_run(text.strip());anchor=intro
+                seen=set()
                 for p in images(d):
                     try:
                         raw=p.read_bytes();digest=sha(raw)
@@ -317,7 +328,8 @@ def build(args,doc,records):
                         q=after(anchor);q.alignment=WD_ALIGN_PARAGRAPH.CENTER;q.paragraph_format.keep_with_next=True
                         q.add_run().add_picture(str(dest),width=Inches(min(MAX_W,MAX_H*w/h)))
                         cap=after(q);cap.style='Caption';cap.alignment=WD_ALIGN_PARAGRAPH.CENTER
-                        rr=cap.add_run(f'图 {x["idx"] or aid}-{count+1:02d}  {r["name"]}');rr.font.size=Pt(9);rr.font.color.rgb=RGBColor.from_string('333333');anchor=cap;seen.add(digest);count+=1
+                        caption_name=meta.get('图片名称') or r['name']
+                        rr=cap.add_run(f'图 {x["idx"] or aid}-{count+1:02d}  {caption_name}');rr.font.size=Pt(9);rr.font.color.rgb=RGBColor.from_string('333333');anchor=cap;seen.add(digest);count+=1
                         reports.append([aid,x['idx'],r['name'],'已嵌入',str(p.relative_to(BASE)),meta.get('图片来源',''),meta.get('许可',''),digest,''])
                     except Exception as e:err.append(f'{p.name}: {e}')
             except Exception as e:err.append(str(e))
@@ -335,7 +347,7 @@ def build(args,doc,records):
         for r in reports:
             if r[3]!='已嵌入':continue
             p=BASE/r[4]
-            for q in (p,p.with_suffix('.txt'),p.parent/'source.txt',p.parent/'artifact.json',p.parent/'.image_order.json'):
+            for q in (p,p.with_suffix('.json'),p.with_suffix('.txt'),p.parent/'source.txt',p.parent/'artifact.json',p.parent/'.image_order.json'):
                 if q.exists() and q not in added:z.write(q,str(q.relative_to(BASE)));added.add(q)
     print(f'生成 {dest}：{cases} 个案例，{total} 张图片')
 
@@ -346,7 +358,7 @@ def index(doc,records):
     cols=['永久ID','文物名称','所属文明','当前章节','有效图片数','图片目录','官方资料入口','书签状态','来源待补图片数']
     s.write_row(0,0,cols,h);s.set_row(0,28);s.freeze_panes(1,2);s.autofilter(0,0,len(rows),len(cols)-1)
     for j,w in enumerate([12,34,29,13,14,45,28,27,19]):s.set_column(j,j,w)
-    esc=html.escape; cards=[]
+    esc=html.escape; cards=[];image_archive_rows=[]
     def rel(p):return quote(os.path.relpath(p,OUT).replace(os.sep,'/'),safe='/')
     for i,x in enumerate(rows,1):
         r=x['r'];d=x['d'];pics=x['pics'];aid=x['aid'];urls=r.get('urls',[]);status=x['status'];n=r['name'];s.set_row(i,38)
@@ -356,24 +368,34 @@ def index(doc,records):
         if urls and re.match(r'https?://',urls[0]):s.write_url(i,6,urls[0],link,'官方资料/参考入口')
         s.write(i,7,status,body if status=='正常' else warn);s.write(i,8,x['missing'],body)
         thumbs=[]
-        for p in pics:
+        for image_order,p in enumerate(pics,1):
             m=record_meta(p);src=rel(p);u=m.get('图片来源','');source=(f'<a href="{esc(u,quote=True)}">图片来源</a>' if re.match(r'https?://',u) else esc(u or '来源待补充'))
+            image_archive_rows.append([aid,n,p.name,image_order]+[m.get(field['key'],'') for field in IMAGE_META_SCHEMA])
             # Browser-friendly thumbnail; full source file available through separate link.
             thumb_dir=OUT/'thumbnails';thumb_dir.mkdir(exist_ok=True);thumb=thumb_dir/(sha(p.read_bytes())+'.jpg')
             if not valid(thumb):
                 from PIL import ImageOps
                 with Image.open(p) as im:
                     im=ImageOps.exif_transpose(im);im.thumbnail((480,360));im.convert('RGB').save(thumb,'JPEG',quality=85)
-            thumbs.append(f'<figure><a href="{src}"><img loading="lazy" src="{rel(thumb)}" alt="{esc(n)}"></a><figcaption>{esc(p.name)} · {source}<br>{esc(m.get("馆藏信息",""))}<br>{esc(m.get("许可") or "许可待核实")}</figcaption></figure>')
+            image_name=m.get('图片名称') or n
+            details=''.join(f'<dt>{esc(field["label"])}</dt><dd>{esc(str(m.get(field["key"],"")))}</dd>' for field in IMAGE_META_SCHEMA if m.get(field['key']))
+            thumbs.append(f'<figure><a href="{src}"><img loading="lazy" src="{rel(thumb)}" alt="{esc(image_name)}"></a><figcaption><strong>{esc(image_name)}</strong><br>{esc(p.name)} · {source}<br>{esc(m.get("馆藏信息",""))}'+(f'<details><summary>图片详细信息</summary><dl class="image-archive">{details}</dl></details>' if details else '')+'</figcaption></figure>')
         directory=f'<a href="{rel(d)}/">打开图片目录</a> · {esc(d.name)}' if d and d.exists() else '目录尚未创建'
-        cards.append(f'<article data-count="{len(pics)}" data-status="{esc(status)}" data-group="{esc(r.get("civilization",""))}"><div class="meta">{aid} · {esc(x["idx"] or "未定位")} · {esc(r.get("civilization",""))}</div><h2>{esc(n)}</h2><p class="status">{esc(status)} · {len(pics)} 张 · {x["missing"]} 张来源待补</p><p>{directory}</p><div class="photos">'+(''.join(thumbs) or '<p class="empty">暂无图片</p>')+'</div></article>')
+        facts=''.join(f'<dt>{esc(label)}</dt><dd>{esc(str(r.get(key,"")))}</dd>' for key,label in HTML_ARTIFACT_FIELDS if r.get(key))
+        cards.append(f'<article data-count="{len(pics)}" data-status="{esc(status)}" data-group="{esc(r.get("civilization",""))}"><div class="meta">{aid} · {esc(x["idx"] or "未定位")} · {esc(r.get("civilization",""))}</div><h2>{esc(n)}</h2><p class="status">{esc(status)} · {len(pics)} 张 · {x["missing"]} 张来源待补</p>'+('<dl class="archive">'+facts+'</dl>' if facts else '')+f'<p>{directory}</p><div class="photos">'+(''.join(thumbs) or '<p class="empty">暂无图片</p>')+'</div></article>')
     a=book.add_worksheet('关联异常');a.write_row(0,0,['类型','详情'],h);a.set_column(0,0,25);a.set_column(1,1,85);issues=[('未绑定三级标题',v) for v in extras]+[('未知书签',v) for v in unknown];issues += [(x['status'],x['aid']+' '+x['r']['name']) for x in rows if x['status']!='正常'];
     for i,row in enumerate(issues,1):a.write_row(i,0,row,body)
+    archive=book.add_worksheet('文物档案');archive_cols=['永久ID','文物名称','当前章节']+[label for _,label in ARTIFACT_LABELS]+['参考链接','Met 对象编号'];archive.write_row(0,0,archive_cols,h);archive.freeze_panes(1,2);archive.autofilter(0,0,len(rows),len(archive_cols)-1)
+    archive.set_column(0,2,18);archive.set_column(3,len(archive_cols)-1,24)
+    for i,x in enumerate(rows,1):
+        r=x['r'];archive.write_row(i,0,[x['aid'],r['name'],x['idx']]+[r.get(key,'') for key,_ in ARTIFACT_LABELS]+['\n'.join(r.get('urls',[])),', '.join(map(str,r.get('met_ids',[])))],body)
+    image_archive=book.add_worksheet('图片档案');image_cols=['永久ID','文物名称','图片文件','图片顺序']+[field['label'] for field in IMAGE_META_SCHEMA];image_archive.write_row(0,0,image_cols,h);image_archive.freeze_panes(1,4);image_archive.autofilter(0,0,len(image_archive_rows),len(image_cols)-1);image_archive.set_column(0,3,18);image_archive.set_column(4,len(image_cols)-1,24)
+    for i,row in enumerate(image_archive_rows,1):image_archive.write_row(i,0,row,body)
     book.close()
     groups=sorted({r.get('civilization','') for r in records if r.get('civilization')});options=''.join(f'<option>{esc(g)}</option>' for g in groups)
-    head='''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>古代美洲文物图鉴</title><style>body{background:#f6f5ef;color:#202824;font:16px/1.5 system-ui,sans-serif;margin:0}header{background:#234c45;color:#fff;padding:28px max(20px,5vw)}main{max-width:1280px;margin:auto;padding:22px}.controls{display:flex;gap:10px;flex-wrap:wrap;position:sticky;top:0;background:#f6f5ef;padding:12px 0;z-index:1}input,select{font:inherit;padding:10px;border:1px solid #9aa9a2;border-radius:6px;background:white}input{flex:1;min-width:160px}article{background:white;border:1px solid #d5dcd5;border-radius:9px;margin:16px 0;padding:20px}h1,h2,p{margin:0 0 10px}h2{font-size:21px}.meta{color:#35675a;font-weight:bold}.status{color:#71533f}.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px}figure{margin:0;background:#f3f4ef;border-radius:5px;overflow:hidden}img{width:100%;height:185px;object-fit:contain;background:#efefe9}figcaption{padding:8px;font-size:12px;overflow-wrap:anywhere}a{color:#17654f}article[hidden]{display:none}.empty{color:#7d7068}</style><header><h1>古代美洲文物资源库</h1><p>永久 ID · 本地真实照片 · V1.8.2</p></header><main><div class="controls"><input id="q" placeholder="搜索名称、ID、章节…"><select id="g"><option value="">全部文明</option>'''
+    head='''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>古代美洲文物图鉴</title><style>body{background:#f6f5ef;color:#202824;font:16px/1.5 system-ui,sans-serif;margin:0}header{background:#234c45;color:#fff;padding:28px max(20px,5vw)}main{max-width:1280px;margin:auto;padding:22px}.controls{display:flex;gap:10px;flex-wrap:wrap;position:sticky;top:0;background:#f6f5ef;padding:12px 0;z-index:1}input,select{font:inherit;padding:10px;border:1px solid #9aa9a2;border-radius:6px;background:white}input{flex:1;min-width:160px}article{background:white;border:1px solid #d5dcd5;border-radius:9px;margin:16px 0;padding:20px}h1,h2,p{margin:0 0 10px}h2{font-size:21px}.meta{color:#35675a;font-weight:bold}.status{color:#71533f}.archive,.image-archive{display:grid;grid-template-columns:max-content 1fr;gap:5px 14px;padding:12px;background:#f7f7f2;border-radius:6px}.archive dt,.image-archive dt{font-weight:bold;color:#49675f}.archive dd,.image-archive dd{margin:0;white-space:pre-wrap}.image-archive{margin-top:7px;padding:8px}.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px}figure{margin:0;background:#f3f4ef;border-radius:5px;overflow:hidden}img{width:100%;height:185px;object-fit:contain;background:#efefe9}figcaption{padding:8px;font-size:12px;overflow-wrap:anywhere}a{color:#17654f}article[hidden]{display:none}.empty{color:#7d7068}@media(max-width:600px){.archive,.image-archive{grid-template-columns:1fr}.archive dd,.image-archive dd{margin-bottom:6px}}</style><header><h1>古代美洲文物资源库</h1><p>永久 ID · 本地真实照片 · V__VERSION__</p></header><main><div class="controls"><input id="q" placeholder="搜索名称、ID、章节…"><select id="g"><option value="">全部文明</option>'''
     tail='''</main><script>const q=document.querySelector('#q'),g=document.querySelector('#g'),m=document.querySelector('#m'),n=document.querySelector('#n');function filter(){let count=0;document.querySelectorAll('article').forEach(a=>{let visible=a.textContent.toLowerCase().includes(q.value.toLowerCase())&&(!g.value||a.dataset.group===g.value)&&(m.value==='all'||(m.value==='yes'&&+a.dataset.count>0)||(m.value==='no'&&+a.dataset.count===0)||(m.value==='issue'&&a.dataset.status!=='正常'));a.hidden=!visible;count+=visible});n.textContent='显示 '+count+' 项'}q.oninput=g.onchange=m.onchange=filter;filter()</script></html>'''
-    head=head.replace('古代美洲文物图鉴',esc(PROJECT_NAME)+'文物图鉴').replace('古代美洲文物资源库',esc(PROJECT_NAME)+'文物资源库'); (output_file('文物图鉴.html')).write_text(head+options+'</select><select id="m"><option value="all">全部记录</option><option value="yes">有图</option><option value="no">缺图</option><option value="issue">关联异常</option></select></div><p id="n"></p>'+''.join(cards)+tail,encoding='utf-8')
+    head=head.replace('__VERSION__',VERSION).replace('古代美洲文物图鉴',esc(PROJECT_NAME)+'文物图鉴').replace('古代美洲文物资源库',esc(PROJECT_NAME)+'文物资源库'); (output_file('文物图鉴.html')).write_text(head+options+'</select><select id="m"><option value="all">全部记录</option><option value="yes">有图</option><option value="no">缺图</option><option value="issue">关联异常</option></select></div><p id="n"></p>'+''.join(cards)+tail,encoding='utf-8')
     print('索引已生成：',output_file('文物资源索引.xlsx'),output_file('文物图鉴.html'))
 
 def main(argv=None):

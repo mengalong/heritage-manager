@@ -54,7 +54,9 @@ def main():
             with cp.open(encoding='utf-8-sig',newline='') as f:r=csv.DictReader(f);fields=r.fieldnames;rows=list(r)
             for row in rows:
                 v=row.get('文件路径','');p=Path(v).expanduser() if v else None
-                if p and p.is_absolute() and p.is_relative_to(src):row['文件路径']=str(p.relative_to(src))
+                if p and p.is_absolute():
+                    resolved=p.resolve(strict=False)
+                    if resolved.is_relative_to(src):row['文件路径']=str(resolved.relative_to(src))
             if fields:
                 with cp.open('w',encoding='utf-8-sig',newline='') as f:w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rows)
         write_project(dst,a.project,a.name,'AM',str(newdoc.relative_to(dst)))
