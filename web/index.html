@@ -159,7 +159,7 @@ summary{color:var(--muted)}
 <header class="site-header">
   <div class="site-header-inner">
     <a class="site-brand" href="/">Heritage Manager <small>V__VERSION__</small></a>
-    <nav class="site-nav" aria-label="主要功能"><a id="showWorkshop" href="/" aria-current="page">图鉴工坊</a><a href="/visits">文博足迹</a></nav>
+    <nav class="site-nav" aria-label="主要功能"><a id="showWorkshop" href="/" aria-current="page">图鉴工坊</a><a href="/visits">文博足迹</a><a href="/gallery">文物图库</a></nav>
   </div>
 </header>
 <section class="project-toolbar" aria-label="项目操作">
@@ -201,7 +201,7 @@ summary{color:var(--muted)}
   <div id="previewSurface" class="viewer-surface">
     <div class="actions viewerbar">
       <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
-      <div class="actions"><button id="previewFullscreen" aria-pressed="false">全屏</button><button id="closePreview" class="quiet">关闭</button></div>
+      <div class="actions"><button id="previewOriginalInfo" type="button" aria-haspopup="dialog" hidden>图片详情</button><button id="previewFullscreen" aria-pressed="false">全屏</button><button id="removeWorkshopPreviewPhoto" type="button" class="quiet danger preview-delete" aria-haspopup="dialog" hidden>删除照片…</button><button id="closePreview" class="quiet">关闭</button></div>
     </div>
     <div id="previewLayout">
       <div class="viewer-canvas">
@@ -313,6 +313,8 @@ summary{color:var(--muted)}
 const $=id=>document.getElementById(id), token='__TOKEN__';let records=[], state={}, mode='upload', current=null, currentPhoto=null, chosen=[], infoItem=null, packageItem=null;let generation=0;
 let packageDraft=null, packageBusy=false;
 const pid=()=>$('project').value;const txt=(tag,value,cls)=>{let e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e};const btn=(label,fn,cls)=>{let b=txt('button',label,cls);b.onclick=fn;return b};const toast=m=>{$('toast').textContent=m;$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',4500)};
+const workshopRoute=new URLSearchParams(location.search);
+$('search').value=workshopRoute.get('artifact') || '';
 async function api(route,data){let options=data===undefined?{cache:'no-store'}:{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Heritage-Token':token},body:JSON.stringify(data)};let res=await fetch(route,options);let obj=await res.json();if(!res.ok)throw Error(obj.error||'请求失败');return obj}
 const post=(r,d)=>api('/api/'+r,{project:pid(),input:$('sourceDoc').value,...d});const query=(r,d={})=>'/api/'+r+'?'+new URLSearchParams({project:pid(),...d});const photo=(a,f,t)=>query('photo',{id:a.id,file:f.name,thumb:t?'1':'0'});
 function projectPreference(next){
@@ -347,7 +349,7 @@ for(const menu of projectMenus){
 document.addEventListener('pointerdown',event=>{
   for(const menu of projectMenus)if(menu.open && !menu.contains(event.target))menu.open=false;
 });
-async function listProjects(prefer=projectPreference()){
+async function listProjects(prefer=workshopRoute.get('project') || projectPreference()){
   const projects=await api('/api/projects');
   $('project').replaceChildren(...projects.map(project=>new Option(project.name,project.id)));
   if (projects.some(project=>project.id===prefer)) $('project').value=prefer;
@@ -456,10 +458,27 @@ $('preview').addEventListener('cancel',event=>{
     exitPreviewFullscreen();
   }
 });
-function openPreview(x,p){const meta=p.meta||{};showPhotoPreview(meta,meta['图片名称']||x.name,`${x.id} · ${x.name} · ${p.name}`,photo(x,p,false))}
-function showPhotoPreview(meta,imageName,subtitle,imageUrl){
+function openPreview(x,p){
+  const meta=p.meta||{};
+  showPhotoPreview(meta,meta['图片名称']||x.name,`${x.id} · ${x.name} · ${p.name}`,photo(x,p,false),{
+    info:()=>window.showOriginalPhotoInfo(query('photo-info',{id:x.id,file:p.name})),
+    remove:()=>window.confirmPreviewPhotoRemoval({
+      message:'可以在该文物的「回收站」中恢复。',
+      remove:()=>post('delete',{id:x.id,file:p.name}),
+      onRemoved:()=>{$('preview').close();load();},
+    }),
+  });
+}
+function showPhotoPreview(meta,imageName,subtitle,imageUrl,photoActions=null){
   $('previewTitle').textContent=imageName;
   $('previewArtifact').textContent=subtitle;
+  for(const [id,action] of [['previewOriginalInfo',photoActions?.info],['removeWorkshopPreviewPhoto',photoActions?.remove]]){
+    $(id).hidden=!action;
+    $(id).onclick=action ? async()=>{
+      if(document.fullscreenElement) await document.exitFullscreen().catch(()=>{});
+      action();
+    } : null;
+  }
   const facts=$('previewFacts');
   facts.replaceChildren();
   for(const field of state.image_fields||[])if(meta[field.key])facts.append(txt('dt',field.label),txt('dd',meta[field.key]));
@@ -650,4 +669,4 @@ function openInfo(x){infoItem=x;$('infoTitle').textContent=x.id+' · '+x.name;le
 $('infoSave').onclick=async()=>{let b=$('infoSave');b.disabled=true;try{await post('info',{id:infoItem.id,info:{civilization:$('infoGroup').value,period:$('infoPeriod').value,collection:$('infoCollection').value,introduction:$('infoIntroduction').value,urls:$('infoUrls').value.split(/\r?\n/).filter(x=>x.trim()),image_url:$('infoImage').value,met_ids:$('infoMet').value.split(/[,，\s]+/).filter(Boolean),notes:$('infoNotes').value}});$('infoDialog').close();await load();toast('基础信息已保存')}catch(e){$('infoMsg').textContent=e.message}finally{b.disabled=false}};
 $('outputsButton').onclick=async()=>{try{let files=await api(query('outputs'));$('outputFiles').replaceChildren();for(let f of files){let line=txt('p',''),a=txt('a',f.path,'link');a.href=query('download',{file:f.path});line.append(a,txt('small',`  · ${(f.size/1024).toFixed(0)} KB · ${f.time}`));$('outputFiles').append(line)}if(!files.length)$('outputFiles').append(txt('p','尚无输出，请先构建。'));$('outputsDialog').showModal()}catch(e){toast(e.message)}};
 $('check').onclick=async()=>{try{let j=await post('check',{});$('regDialog').showModal();await poll(j.job,$('regLog'),$('startReg'))}catch(e){toast(e.message)}};
-</script><script src="/static/image-search.js"></script></body></html>
+</script><script src="/static/photo-info.js"></script><script src="/static/image-search.js"></script></body></html>

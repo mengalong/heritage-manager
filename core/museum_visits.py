@@ -47,6 +47,11 @@ CREATE TABLE IF NOT EXISTS photos (
  meta TEXT NOT NULL DEFAULT '{}', analysis TEXT,
  UNIQUE(visit,asset), UNIQUE(visit,position)
 );
+CREATE TABLE IF NOT EXISTS deleted_photos (
+ id TEXT PRIMARY KEY, visit TEXT NOT NULL REFERENCES visits(id),
+ deleted_at TEXT NOT NULL, snapshot TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS deleted_photos_by_visit ON deleted_photos(visit,deleted_at);
 CREATE TABLE IF NOT EXISTS imports (
  id TEXT PRIMARY KEY, visit TEXT NOT NULL REFERENCES visits(id), source TEXT NOT NULL,
  trash INTEGER NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT '',
@@ -64,7 +69,6 @@ CREATE TABLE IF NOT EXISTS links (
  artifact TEXT NOT NULL REFERENCES artifacts(id), photo TEXT NOT NULL REFERENCES photos(id),
  PRIMARY KEY(artifact,photo)
 );
-CREATE INDEX IF NOT EXISTS links_by_photo ON links(photo);
 CREATE TABLE IF NOT EXISTS visit_artifacts (
  visit TEXT NOT NULL REFERENCES visits(id), artifact TEXT NOT NULL REFERENCES artifacts(id),
  confirmed_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '',
@@ -207,6 +211,7 @@ class VisitLibrary:
         self.analysing = set()
         self.researching = set()
         self.doubao_file_checks = {}
+        self.ai_photo_previews = {}
 
     @contextmanager
     def db(self):
@@ -232,9 +237,49 @@ class VisitLibrary:
                             if column not in columns:
                                 db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
                         self.migrate_artifact_addresses(db)
+                        self.migrate_photo_groups(db)
                     self.initialized = True
                 with db:
                     yield db
+
+    @staticmethod
+    def clear_grouped_scenes(db,vid):
+        db.execute("""
+            UPDATE photos
+            SET role=CASE WHEN role='环境照' THEN '' ELSE role END,
+                meta=json_set(json_remove(meta,'$.scene'),'$.scene_manual',json('true'))
+            WHERE visit=? AND (role='环境照' OR json_extract(meta,'$.scene') IS NOT NULL)
+              AND (id IN (SELECT photo FROM links) OR id IN (
+                  SELECT member.value FROM drafts, json_each(groups) AS g,
+                       json_each(g.value,'$.photos') AS member WHERE drafts.visit=?
+              ))
+        """,(vid,vid))
+
+    def migrate_photo_groups(self,db):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='unique_photo_group'").fetchone():
+            return
+        # An existing archive takes precedence over a provisional assignment.
+        # Keep the first surviving archive association if a legacy photo has several.
+        db.execute("DELETE FROM links WHERE rowid NOT IN (SELECT min(rowid) FROM links GROUP BY photo)")
+        db.execute('CREATE UNIQUE INDEX unique_photo_group ON links(photo)')
+        db.execute('DROP INDEX IF EXISTS links_by_photo')
+        for row in db.execute('SELECT id FROM visits').fetchall():
+            vid = row['id']
+            draft = self.draft(db,vid)
+            archived = {item['photo'] for item in db.execute(
+                'SELECT l.photo FROM links l JOIN photos p ON p.id=l.photo WHERE p.visit=?',(vid,))}
+            changed = False
+            for group in draft['groups']:
+                members = [pid for pid in group['photos'] if pid not in archived]
+                if members != group['photos']:
+                    group['photos'] = members
+                    if group['anchor'] not in members:
+                        group['anchor'] = ''
+                    changed = True
+            if changed:
+                self.write_draft(db,vid,draft['revision'],draft['groups'])
+            else:
+                self.clear_grouped_scenes(db,vid)
 
     @staticmethod
     def migrate_artifact_addresses(db):
@@ -324,6 +369,36 @@ class VisitLibrary:
                 FROM visits v ORDER BY date DESC,rowid DESC
             """)]
 
+    def gallery_photos(self):
+        with self.db() as db:
+            draft_names = {}
+            for row in db.execute('SELECT groups FROM drafts'):
+                for group in json.loads(row['groups']):
+                    if name := group.get('name'):
+                        for photo_id in group['photos']:
+                            draft_names.setdefault(photo_id, name)
+            rows = db.execute("""
+                SELECT p.id,p.visit,p.name,p.original,p.captured,v.venue,v.exhibition,
+                       json_extract(p.meta,'$.scene.name') AS scene,
+                       (SELECT json_group_array(name) FROM (
+                            SELECT json_extract(a.fields,'$.name') AS name FROM links l
+                            JOIN artifacts a ON a.id=l.artifact WHERE l.photo=p.id ORDER BY l.artifact
+                        )) AS artifact_names
+                FROM photos p JOIN visits v ON v.id=p.visit
+                ORDER BY v.date DESC,v.rowid DESC,p.position
+            """)
+            photos = []
+            for row in rows:
+                names = [name for name in (*json.loads(row['artifact_names']),draft_names.get(row['id']),row['scene']) if name]
+                photos.append({
+                    'source':'visit','id':row['id'],'visit':row['visit'],
+                    'name':row['name'] or next(iter(names),row['original']),
+                    'original':row['original'],'artifact_names':names,
+                    'context':' · '.join(filter(None,(row['venue'],row['exhibition']))),
+                    'captured':row['captured'],
+                })
+            return photos
+
     def detail(self, vid):
         with self.db() as db:
             visit = dict(self.require_visit(db,vid))
@@ -388,6 +463,14 @@ class VisitLibrary:
         visits = {}
         for row in db.execute("SELECT DISTINCT l.artifact,p.visit FROM links l JOIN photos p ON p.id=l.photo"):
             visits.setdefault(row['artifact'],set()).add(row['visit'])
+        linked_visits = {}
+        for row in db.execute("""
+            SELECT va.artifact,v.id,v.venue,v.date,v.exhibition
+            FROM visit_artifacts va JOIN visits v ON v.id=va.visit
+            ORDER BY v.date DESC,v.rowid DESC
+        """):
+            record = dict(row)
+            linked_visits.setdefault(record.pop('artifact'),[]).append(record)
         research = {(row['artifact'],row['name']):self.research_result(row)
                     for row in db.execute('SELECT * FROM visit_research WHERE artifact IS NOT NULL ORDER BY rowid')}
         artifacts = []
@@ -396,6 +479,7 @@ class VisitLibrary:
             fields = json.loads(row['fields'])
             artifacts.append({'id':aid,**fields,'updated_at':row['updated_at'],
                               'visits':sorted(visits.get(aid,[])),
+                              'linked_visits':linked_visits.get(aid,[]),
                               'research':research.get((aid,fields.get('name')))})
         return artifacts
 
@@ -478,6 +562,8 @@ class VisitLibrary:
         for group in groups:
             old = previous.get(group['id'],{})
             content = {key:value for key,value in group.items() if key!='updated_at'}
+            if old.get('original_artifact'):
+                content['original_artifact'] = old['original_artifact']
             if content != {key:value for key,value in old.items() if key!='updated_at'}:
                 content['updated_at'] = now
             elif old.get('updated_at'):
@@ -485,6 +571,7 @@ class VisitLibrary:
             stamped.append(content)
         groups = stamped
         db.execute('INSERT OR REPLACE INTO drafts VALUES (?,?,?)',(vid,revision+1,json.dumps(groups,ensure_ascii=False)))
+        self.clear_grouped_scenes(db,vid)
         names = {group['id']:group['name'] for group in groups}
         stale = [(vid,row['group_id']) for row in db.execute(
             'SELECT group_id,name FROM visit_research WHERE visit=? AND artifact IS NULL',(vid,))
@@ -518,6 +605,8 @@ class VisitLibrary:
                 raise ValueError('分组或照片格式无效')
             if len(members)!=len(set(members)) or any(pid not in available or pid in used for pid in members):
                 raise ValueError('照片重复或不属于本次参观')
+            if any(available[pid]['artifacts'] for pid in members):
+                raise ValueError('照片已归档，请通过「移动并保存」更改分组')
             used.update(members)
             ids.add(gid)
             anchor = group.get('anchor','')
@@ -553,50 +642,50 @@ class VisitLibrary:
                 pid, source = move['photo'], move['source']
                 if pid not in photos:
                     raise ValueError('照片不属于本次参观')
-                sources = {'artifact:'+aid for aid in photos[pid]['artifacts']}
-                if pid in pending_by_photo:
-                    sources.add(pending_by_photo[pid])
+                linked = photos[pid]['artifacts']
                 loose_source = 'scene' if photos[pid]['meta'].get('scene') else 'ungrouped'
-                if source not in (sources or {loose_source}):
+                current_source = 'artifact:'+linked[0] if linked else pending_by_photo.get(pid,loose_source)
+                if source != current_source:
                     raise ValueError('照片归属已变化，请刷新后重新操作')
-                selected.setdefault(pid,set()).add(source)
+                selected[pid] = source
 
             target_draft = pending.get(target)
             target_artifact = archived.get(target)
             changed_artifacts = set()
-            for pid,sources in selected.items():
+            for pid,source in selected.items():
                 photo = photos[pid]
-                if 'scene' in sources:
+                if source == target:
+                    continue
+                if source == 'scene' or (target=='ungrouped' and photo['role']=='环境照'):
                     photo['meta'].pop('scene')
                     photo['meta']['scene_manual'] = True
                     role = '' if photo['role']=='环境照' else photo['role']
                     db.execute('UPDATE photos SET role=?,meta=? WHERE id=?',
                                (role,json.dumps(photo['meta'],ensure_ascii=False),pid))
-                original = pending_by_photo.get(pid)
-                if original and original != target and (original in sources or target_draft is not None):
-                    group = pending[original]
+                if source in pending:
+                    group = pending[source]
                     group['photos'].remove(pid)
                     if group['anchor'] == pid:
                         group['anchor'] = ''
                         if target_artifact:
                             db.execute("UPDATE photos SET role='展签' WHERE id=? AND role=''",(pid,))
-                for source in sources - {target}:
-                    if source in archived:
-                        db.execute('DELETE FROM links WHERE artifact=? AND photo=?',(archived[source],pid))
-                        changed_artifacts.add(archived[source])
-                if target_draft is not None and original != target:
+                if source in archived:
+                    db.execute('DELETE FROM links WHERE artifact=? AND photo=?',(archived[source],pid))
+                    changed_artifacts.add(archived[source])
+                if target_draft is not None:
                     target_draft['photos'].append(pid)
                 if target_artifact:
-                    if db.execute('INSERT OR IGNORE INTO links VALUES (?,?)',(target_artifact,pid)).rowcount:
-                        changed_artifacts.add(target_artifact)
+                    db.execute('INSERT INTO links VALUES (?,?)',(target_artifact,pid))
+                    changed_artifacts.add(target_artifact)
             db.executemany('UPDATE visit_artifacts SET updated_at=? WHERE visit=? AND artifact=?',
                            [(timestamp(),vid,aid) for aid in changed_artifacts])
             self.write_draft(db,vid,draft['revision'],groups)
         return self.detail(vid)
 
-    def remove_archived_group(self,data):
+    def remove_archived_group(self,data,*,return_to_review=False):
         vid = data['visit']
         aid = text(data.get('artifact',''),64)
+        returned_group = None
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.require_visit(db,vid)
@@ -606,11 +695,25 @@ class VisitLibrary:
             deleted = db.execute('DELETE FROM visit_artifacts WHERE visit=? AND artifact=?',(vid,aid))
             if not deleted.rowcount:
                 raise ValueError('本次参观没有该分组')
-            available = {row['id'] for row in self.photo_rows(db,vid)}
+            available = {row['id']:row for row in self.photo_rows(db,vid)}
             groups = self.clean_groups(data['groups'],available)
+            if return_to_review:
+                photos = [photo for photo in available.values() if aid in photo['artifacts']]
+                members = [photo['id'] for photo in photos]
+                row = db.execute('SELECT fields FROM artifacts WHERE id=?',(aid,)).fetchone()
+                fields = json.loads(row['fields'])
+                returned_group = uuid4().hex
+                groups.append({
+                    'id':returned_group,'name':text(fields['name'],160),'fields':fields,
+                    'photos':members,'anchor':next((photo['id'] for photo in photos if photo['role']=='展签'),''),
+                    'original_artifact':aid,
+                })
             db.execute('DELETE FROM links WHERE artifact=? AND photo IN (SELECT id FROM photos WHERE visit=?)',(aid,vid))
             self.write_draft(db,vid,draft['revision'],groups)
-        return self.detail(vid)
+        detail = self.detail(vid)
+        if returned_group:
+            detail['returned_group'] = returned_group
+        return detail
 
     @staticmethod
     def clean_fields(data,require_name=True):
@@ -660,9 +763,36 @@ class VisitLibrary:
             if not group or not group['photos']:
                 raise ValueError('分组需要至少一张照片')
             fields = self.clean_fields(data.get('fields',{}),require_name=False)
-            aid = self.archive_group(db,vid,group,{**group['fields'],**fields},data.get('artifact'),timestamp())
+            artifact = data.get('artifact',group.get('original_artifact'))
+            now = timestamp()
+            if 'merge' in data:
+                self.merge_archive_fields(db,artifact,fields,data['merge'],now)
+            aid = self.archive_group(db,vid,group,{**group['fields'],**fields},artifact,now)
             self.write_draft(db,vid,draft['revision'],[other for other in draft['groups'] if other['id']!=group['id']])
         return {'id':aid}
+
+    def merge_archive_fields(self,db,artifact,fields,merge,now):
+        if not artifact or not isinstance(merge,dict):
+            raise ValueError('请选择要合并到的已有档案')
+        selected = merge.get('fields')
+        if not isinstance(selected,list) or any(
+            not isinstance(key,str) or key not in fields for key in selected
+        ):
+            raise ValueError('请选择有效的档案字段')
+        row = db.execute('SELECT fields,updated_at FROM artifacts WHERE id=?',(artifact,)).fetchone()
+        if not row:
+            raise ValueError('已选文物档案不存在')
+        if row['updated_at'] != merge.get('updated_at'):
+            raise ValueError('已有档案已更新，请重新打开归档窗口核对')
+        old = json.loads(row['fields'])
+        updates = {key:fields[key] for key in selected}
+        if 'sources' in updates:
+            updates['sources'] = visit_doubao.merge_sources(old.get('sources',[]),updates['sources'])
+        if updates:
+            merged = self.clean_fields({**old,**updates})
+            if merged != old:
+                db.execute('UPDATE artifacts SET fields=?,updated_at=? WHERE id=?',
+                           (json.dumps(merged,ensure_ascii=False),now,artifact))
 
     def confirm_groups(self,data):
         vid = data['visit']
@@ -687,7 +817,7 @@ class VisitLibrary:
                     anchor = recognition_text(photos.get(group['anchor'],{}))
                     fields['description'] = '\n'.join(line for line in anchor.splitlines()
                                                        if line.strip() and line.strip()!=group['name'])
-                self.archive_group(db,vid,group,fields,None,now)
+                self.archive_group(db,vid,group,fields,group.get('original_artifact'),now)
             confirmed = set(ids)
             self.write_draft(db,vid,draft['revision'],[group for gid,group in groups.items() if gid not in confirmed])
         return self.detail(vid)
@@ -704,7 +834,7 @@ class VisitLibrary:
         db.execute("""INSERT INTO visit_artifacts (visit,artifact,confirmed_at,updated_at) VALUES (?,?,?,?)
                       ON CONFLICT(visit,artifact) DO UPDATE SET
                       confirmed_at=excluded.confirmed_at,updated_at=excluded.updated_at""",(vid,aid,now,now))
-        db.executemany('INSERT OR IGNORE INTO links VALUES (?,?)',[(aid,pid) for pid in group['photos']])
+        db.executemany('INSERT INTO links VALUES (?,?)',[(aid,pid) for pid in group['photos']])
         db.execute('UPDATE visit_research SET artifact=? WHERE visit=? AND group_id=? AND name=?',
                    (aid,vid,group['id'],group['name']))
         if group['anchor']:
@@ -758,16 +888,96 @@ class VisitLibrary:
                     meta['ocr_correction'] = correction
                 else:
                     raise ValueError('展签文字须为不超过 120000 字符的文本')
+            if role=='环境照' and (db.execute('SELECT 1 FROM links WHERE photo=?',(pid,)).fetchone() or any(
+                pid in group['photos'] for group in self.draft(db,row['visit'])['groups']
+            )):
+                raise ValueError('请先将照片移出文物分组，再设为环境照')
             db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
                        (text(data.get('name',row['name']),500),role,
                         text(data.get('description',row['description']),12000),json.dumps(meta,ensure_ascii=False),pid))
         return {'ok':True}
 
+    def deleted_photos(self,vid):
+        with self.db() as db:
+            self.require_visit(db,vid)
+            return [dict(row) for row in db.execute("""
+                SELECT id,deleted_at,json_extract(snapshot,'$.photo.original') AS original,
+                    json_extract(snapshot,'$.photo.name') AS name
+                FROM deleted_photos WHERE visit=? ORDER BY deleted_at DESC,rowid DESC
+            """,(vid,))]
+
+    def delete_photo(self,data):
+        vid,pid = data['visit'],data['id']
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            photo = db.execute('SELECT * FROM photos WHERE id=? AND visit=?',(pid,vid)).fetchone()
+            if not photo:
+                raise ValueError('照片已移除或不属于本次参观')
+            if vid in self.analysing:
+                raise ValueError('请等本次参观的本机识别结束后再删除照片')
+            draft = self.draft(db,vid)
+            drafts = []
+            for group in draft['groups']:
+                if pid in group['photos']:
+                    drafts.append({'id':group['id'],'position':group['photos'].index(pid),'anchor':group['anchor']==pid})
+                    group['photos'].remove(pid)
+                    if group['anchor']==pid:
+                        group['anchor'] = ''
+            artifacts = [row['artifact'] for row in db.execute('SELECT artifact FROM links WHERE photo=?',(pid,))]
+            imports = [dict(row) for row in db.execute('SELECT job,position FROM import_files WHERE photo=?',(pid,))]
+            snapshot = {'photo':dict(photo),'artifacts':artifacts,'drafts':drafts,'imports':imports}
+            now = timestamp()
+            db.execute('INSERT INTO deleted_photos VALUES (?,?,?,?)',(pid,vid,now,json.dumps(snapshot,ensure_ascii=False)))
+            db.execute('UPDATE import_files SET photo=NULL WHERE photo=?',(pid,))
+            db.execute('DELETE FROM links WHERE photo=?',(pid,))
+            db.execute('DELETE FROM photos WHERE id=?',(pid,))
+            db.executemany('UPDATE visit_artifacts SET updated_at=? WHERE visit=? AND artifact=?',
+                           [(now,vid,aid) for aid in artifacts])
+            self.write_draft(db,vid,draft['revision'],draft['groups'])
+        return {'ok':True}
+
+    def restore_photo(self,data):
+        vid,pid = data['visit'],data['id']
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT snapshot FROM deleted_photos WHERE id=? AND visit=?',(pid,vid)).fetchone()
+            if not row:
+                raise ValueError('没有找到这张已删除的照片')
+            snapshot = json.loads(row['snapshot'])
+            photo = snapshot['photo']
+            if db.execute('SELECT 1 FROM photos WHERE visit=? AND asset=?',(vid,photo['asset'])).fetchone():
+                raise ValueError('这张原图已重新导入本次参观')
+            if db.execute('SELECT 1 FROM photos WHERE visit=? AND position=?',(vid,photo['position'])).fetchone():
+                photo['position'] = self.next_position(db,vid)
+            db.execute("""
+                INSERT INTO photos(id,visit,asset,position,original,captured,time_source,name,role,description,meta,analysis)
+                VALUES (:id,:visit,:asset,:position,:original,:captured,:time_source,:name,:role,:description,:meta,:analysis)
+            """,photo)
+            active_artifacts = {row['artifact'] for row in db.execute('SELECT artifact FROM visit_artifacts WHERE visit=?',(vid,))}
+            archived = next((aid for aid in snapshot['artifacts'] if aid in active_artifacts),None)
+            if archived:
+                db.execute('INSERT INTO links VALUES (?,?)',(archived,pid))
+                db.execute('UPDATE visit_artifacts SET updated_at=? WHERE visit=? AND artifact=?',
+                           (timestamp(),vid,archived))
+            db.executemany('UPDATE import_files SET photo=? WHERE job=? AND position=? AND photo IS NULL',
+                           [(pid,item['job'],item['position']) for item in snapshot['imports']])
+            draft = self.draft(db,vid)
+            saved_groups = {item['id']:item for item in snapshot['drafts']}
+            for group in draft['groups']:
+                if not archived and (item := saved_groups.get(group['id'])):
+                    group['photos'].insert(item['position'],pid)
+                    if item['anchor'] and not group['anchor']:
+                        group['anchor'] = pid
+                    break
+            self.write_draft(db,vid,draft['revision'],draft['groups'])
+            db.execute('DELETE FROM deleted_photos WHERE id=?',(pid,))
+        return {'ok':True}
+
     def set_links(self,data):
         pid = data['photo']
         ids = data['artifacts']
-        if not isinstance(ids,list) or any(not isinstance(aid,str) for aid in ids) or len(ids)!=len(set(ids)):
-            raise ValueError('关联的文物选择无效')
+        if not isinstance(ids,list) or len(ids)>1 or any(not isinstance(aid,str) for aid in ids):
+            raise ValueError('一张照片只能选择一个文物分组')
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             photo = db.execute('SELECT * FROM photos WHERE id=?',(pid,)).fetchone()
@@ -782,12 +992,16 @@ class VisitLibrary:
             db.executemany('UPDATE visit_artifacts SET updated_at=? WHERE visit=? AND artifact=?',
                            [(timestamp(),vid,aid) for aid in before.symmetric_difference(ids)])
             draft = self.draft(db,vid)
-            if ids:
-                for group in draft['groups']:
-                    if pid in group['photos']:
-                        group['photos'].remove(pid)
-                    if group.get('anchor') == pid:
-                        group['anchor'] = ''
+            for group in draft['groups']:
+                if pid in group['photos']:
+                    group['photos'].remove(pid)
+                if group.get('anchor') == pid:
+                    group['anchor'] = ''
+            if not ids and (photo['role']=='环境照' or json.loads(photo['meta']).get('scene')):
+                db.execute("""
+                    UPDATE photos SET role=CASE WHEN role='环境照' THEN '' ELSE role END,
+                        meta=json_set(json_remove(meta,'$.scene'),'$.scene_manual',json('true')) WHERE id=?
+                """,(pid,))
             self.write_draft(db,vid,draft['revision'],draft['groups'])
         return {'ok':True}
 
@@ -832,13 +1046,18 @@ class VisitLibrary:
                 raise ValueError('照片的库内原图校验失败')
             yield {'bytes':raw,'ext':ext,'meta':meta}
 
-    def doubao_summary(self,db,row,photos,result):
+    @staticmethod
+    def doubao_task_relative(job,request):
+        folder = 'AI整理任务' if request.get('task_folder')=='AI整理任务' else '豆包任务'
+        return Path(folder) / job
+
+    def doubao_summary(self,db,row,request,result):
         version = db.execute("""SELECT version,loaded_at,signature,digest FROM doubao_result_versions
                                 WHERE job=? ORDER BY version DESC LIMIT 1""",(row['id'],)).fetchone()
         return {'id':row['id'],'created_at':row['created_at'],'state':row['state'],'error':row['error'],
-                'count':len(photos),
+                'count':len(request['photos']),
                 'version':version['version'] if version else 0,
-                'update_available':bool(version and self.doubao_has_update(row,photos,result,version)),
+                'update_available':bool(version and self.doubao_has_update(row,request,result,version)),
                 'applied':result.get('applied',0),'candidates':result.get('candidates',0),
                 'scene_photos':sum(len(scene['photos'])-len(scene.get('skipped',{})) for scene in result.get('scenes',[])),
                 'scene_skipped':sum(len(scene.get('skipped',{})) for scene in result.get('scenes',[])),
@@ -849,11 +1068,11 @@ class VisitLibrary:
         jobs, states = [], {}
         rows = db.execute('SELECT * FROM doubao_jobs WHERE visit=? ORDER BY rowid DESC',(vid,))
         for row in rows:
-            photos = json.loads(row['request'])['photos']
+            request = json.loads(row['request'])
             result = json.loads(row['result'])
-            jobs.append(self.doubao_summary(db,row,photos,result))
+            jobs.append(self.doubao_summary(db,row,request,result))
             unassigned = set(result.get('unassigned',[]))
-            for photo in photos:
+            for photo in request['photos']:
                 state = 'unassigned' if row['state']=='done' and photo['id'] in unassigned else row['state']
                 states.setdefault(photo['photo'],state)
         return jobs,states
@@ -861,8 +1080,19 @@ class VisitLibrary:
     def create_doubao_job(self,data):
         vid = data.get('visit')
         selection = data.get('photos')
+        review_photo = data.get('review_photo') is True
+        if 'preview_id' in data:
+            if not review_photo or not isinstance(selection,list) or len(selection)!=1:
+                raise ValueError('请选择一张已预览提示词的照片')
+            return self.create_ai_photo_from_preview(vid,selection[0],data['preview_id'])
+        request,revision,jpegs = self.plan_doubao_job(vid,selection,review_photo)
+        return self.register_doubao_job(vid,uuid4().hex,request,revision,jpegs)
+
+    def plan_doubao_job(self,vid,selection,review_photo):
         if not isinstance(selection,list) or not selection or any(not isinstance(pid,str) for pid in selection):
-            raise ValueError('请选择要交给豆包整理的照片')
+            raise ValueError('请选择要交给 AI 整理的照片')
+        if review_photo and len(selection)!=1:
+            raise ValueError('单图识别只能选择一张照片')
         wanted = set(selection)
         if len(wanted)!=len(selection):
             raise ValueError('照片选择不能重复')
@@ -873,18 +1103,60 @@ class VisitLibrary:
                 raise ValueError('照片选择包含其他参观的照片')
             revision = self.draft(db,vid)['revision']
         pictures = []
+        jpegs = []
         for index,photo in enumerate(selected,1):
             source,ext = self.photo_path(photo['id'])
             if ext=='.heic':
-                try:
-                    source = self.heic_jpeg(photo['asset'],source)
-                except (OSError,ValueError) as exc:
-                    raise ValueError(f"{photo['original']} 的 JPEG 准备失败：{exc}") from exc
+                jpegs.append((photo['asset'],source,photo['original']))
+                source = self.file(HEIC_JPEG_DIR / (photo['asset']+'.jpg'))
             pictures.append({'id':f'P{index:03d}','library_path':str(source.relative_to(self.root)),
                              'photo':photo['id'],'original':photo['original'],'captured':photo['captured']})
-        request = {'visit':{key:visit[key] for key in ('venue','exhibition','date')},'photos':pictures}
+        request = {'visit':{key:visit[key] for key in ('venue','exhibition','date')},
+                   'photos':pictures,'task_folder':'AI整理任务'}
+        if review_photo:
+            request['review_photo'] = True
+        return request,revision,jpegs
+
+    def preview_ai_photo_prompt(self,vid,pid):
+        request,_,_ = self.plan_doubao_job(vid,[pid],True)
         job = uuid4().hex
-        directory = self.file('豆包任务/'+job)
+        with self.db() as db:
+            preview = self.doubao_prompt_details(job,request,self.saved_periods(db))
+            if len(self.ai_photo_previews)>=128:
+                self.ai_photo_previews.pop(next(iter(self.ai_photo_previews)))
+            self.ai_photo_previews[job] = (vid,pid,request,preview['prompt'])
+        return {'id':job,**preview}
+
+    def create_ai_photo_from_preview(self,vid,pid,job):
+        if not isinstance(job,str) or not re.fullmatch(r'[0-9a-f]{32}',job):
+            raise ValueError('请重新打开 AI识图预览')
+        with self.lock:
+            with self.db() as db:
+                existing = db.execute('SELECT request FROM doubao_jobs WHERE id=? AND visit=?',(job,vid)).fetchone()
+            if existing:
+                request = json.loads(existing['request'])
+                if request.get('review_prompt') and request['photos'][0]['photo']==pid:
+                    return self.doubao_job(vid,job)
+            preview = self.ai_photo_previews.get(job)
+            if not preview or preview[:2]!=(vid,pid):
+                raise ValueError('提示词预览已失效，请关闭后重新打开 AI识图')
+            request,revision,jpegs = self.plan_doubao_job(vid,[pid],True)
+            _,_,planned,prompt = preview
+            if request['photos']!=planned['photos']:
+                raise ValueError('照片信息已变更，请关闭后重新打开 AI识图')
+            request['visit'] = planned['visit']
+            request['review_prompt'] = prompt
+            task = self.register_doubao_job(vid,job,request,revision,jpegs)
+            self.ai_photo_previews.pop(job,None)
+            return task
+
+    def register_doubao_job(self,vid,job,request,revision,jpegs):
+        for asset,source,original in jpegs:
+            try:
+                self.heic_jpeg(asset,source)
+            except (OSError,ValueError) as exc:
+                raise ValueError(f'{original} 的 JPEG 准备失败：{exc}') from exc
+        directory = self.file(self.doubao_task_relative(job,request))
         directory.mkdir(parents=True)
         try:
             with self.db() as db:
@@ -903,11 +1175,11 @@ class VisitLibrary:
         with self.db() as db:
             row = db.execute('SELECT * FROM doubao_jobs WHERE id=? AND visit=?',(job,vid)).fetchone()
             if not row:
-                raise ValueError('豆包任务不存在')
-            saved_periods = self.saved_periods(db) if row['state']!='done' else {}
+                raise ValueError('AI 整理任务不存在')
             request = json.loads(row['request'])
+            saved_periods = self.saved_periods(db) if row['state']!='done' and not request.get('review_prompt') else {}
             result = json.loads(row['result'])
-            summary = self.doubao_summary(db,row,request['photos'],result)
+            summary = self.doubao_summary(db,row,request,result)
             versions = [dict(record) for record in db.execute(
                 'SELECT version,loaded_at FROM doubao_result_versions WHERE job=? ORDER BY version DESC',(job,))]
             if version is not None and version!=summary['version']:
@@ -915,7 +1187,11 @@ class VisitLibrary:
                 if not record:
                     raise ValueError('此任务的加载记录不存在')
                 result = json.loads(record['result'])
-        directory = self.file('豆包任务/'+row['id'])
+        return {**summary,'versions':versions,'result':result,**self.doubao_prompt_details(job,request,saved_periods)}
+
+    def doubao_prompt_details(self,job,request,saved_periods):
+        relative_directory = self.doubao_task_relative(job,request)
+        directory = self.file(relative_directory)
         photos = []
         input_directories = {}
         for photo in request['photos']:
@@ -925,14 +1201,16 @@ class VisitLibrary:
                 folder,kind = (HEIC_JPEG_DIR,'JPEG 处理图') if relative.parent==HEIC_JPEG_DIR else ('原图','原图')
                 input_directories.setdefault(str(self.file(folder)),kind)
             else:
-                path = self.file(f"豆包任务/{row['id']}/{photo['file']}")
+                path = self.file(relative_directory / photo['file'])
                 input_directories.setdefault(str(directory),'照片')
             photos.append({**photo,'path':str(path)})
-        return {**summary,'directory':str(directory),'versions':versions,
+        review_photo = request.get('review_photo',False)
+        return {'directory':str(directory),'review_photo':review_photo,
                 'input_directory':next(iter(input_directories),str(directory)),
                 'input_directories':[{'path':path,'kind':kind} for path,kind in input_directories.items()],
-                'prompt':visit_doubao.task_prompt(job,request['visit'],photos,directory,saved_periods),
-                'result':result,'photos':photos}
+                'prompt':request.get('review_prompt') or visit_doubao.task_prompt(
+                    job,request['visit'],photos,directory,saved_periods,review_photo=review_photo),
+                'photos':photos}
 
     @staticmethod
     def doubao_result_payload(report):
@@ -970,9 +1248,9 @@ class VisitLibrary:
         raw = json.dumps({**payload,'version':1,'job_id':job}).encode()
         return self.checked_doubao_result(raw,job,pictures)
 
-    def doubao_has_update(self,row,pictures,result,version):
+    def doubao_has_update(self,row,request,result,version):
         try:
-            path = self.file('豆包任务/'+row['id'])/'result.json'
+            path = self.file(self.doubao_task_relative(row['id'],request))/'result.json'
             signature = self.doubao_file_signature(path.lstat())
         except (OSError,ValueError):
             return False
@@ -987,6 +1265,7 @@ class VisitLibrary:
             if version['digest'] and hashlib.sha256(raw).hexdigest()==version['digest']:
                 changed = False
             else:
+                pictures = request['photos']
                 current = self.checked_doubao_result(raw,row['id'],pictures)
                 changed = current!=self.comparable_doubao_result(result,row['id'],pictures)
         except (OSError,ValueError,RecursionError):
@@ -1004,8 +1283,9 @@ class VisitLibrary:
             row = db.execute("SELECT rowid,* FROM doubao_jobs WHERE id=? AND visit=? AND state='done'",(job,vid)).fetchone()
             if not row:
                 raise ValueError('请选择本次参观中已完成的任务')
-        pictures = json.loads(row['request'])['photos']
-        path = self.file('豆包任务/'+row['id'])/'result.json'
+        request = json.loads(row['request'])
+        pictures = request['photos']
+        path = self.file(self.doubao_task_relative(job,request))/'result.json'
         try:
             raw,signature = self.read_doubao_file(path)
             result = self.checked_doubao_result(raw,job,pictures)
@@ -1024,7 +1304,7 @@ class VisitLibrary:
     def doubao_adoption_context(self,db,vid,job,index,result_version=None):
         row = db.execute("SELECT * FROM doubao_jobs WHERE id=? AND visit=? AND state='done'",(job,vid)).fetchone()
         if not row:
-            raise ValueError('豆包任务结果不存在')
+            raise ValueError('AI 整理任务结果不存在')
         if result_version is not None:
             if type(result_version) is not int or result_version<1:
                 raise ValueError('请选择历史结果版本')
@@ -1044,7 +1324,8 @@ class VisitLibrary:
             raise ValueError('请选择一组补充资料候选')
         group['fields'] = self.clean_fields(group['fields'])
         group['sources'] = visit_doubao.clean_sources(group['sources'],text)
-        ids = {photo['id']:photo['photo'] for photo in json.loads(row['request'])['photos']}
+        request = json.loads(row['request'])
+        ids = {photo['id']:photo['photo'] for photo in request['photos']}
         observations = {ids[photo['id']]:photo for photo in group['photos']}
         available = {photo['id']:photo for photo in self.photo_rows(db,vid) if photo['id'] in observations}
         linked = {aid for photo in available.values() for aid in photo['artifacts']}
@@ -1060,14 +1341,18 @@ class VisitLibrary:
             photos = [(photo,observations[pid]) for pid,photo in available.items()
                       if result_version is None and aid in photo['artifacts']]
             targets.append(visit_doubao.adoption_target(group,artifact,photos,recognition_text,result_version))
-        if result_version is not None:
+        if result_version is not None or request.get('review_photo'):
             for draft_group in self.draft(db,vid)['groups']:
                 if not available.keys() & set(draft_group['photos']):
                     continue
                 key = 'draft:'+draft_group['id']
+                if result_version is None and key in group.get('adoptions',{}):
+                    continue
                 artifact = {'id':key,'fields':{**draft_group['fields'],'name':draft_group['name']}}
                 artifacts[key] = artifact
-                target = visit_doubao.adoption_target(group,artifact,[],recognition_text,result_version)
+                photos = [(available[pid],observations[pid]) for pid in draft_group['photos']
+                          if result_version is None and pid in available]
+                target = visit_doubao.adoption_target(group,artifact,photos,recognition_text,result_version)
                 target['name'] = (target['name'] or '未命名分组')+'（待确认）'
                 targets.append(target)
         return report,group,artifacts,available,targets
@@ -1128,6 +1413,8 @@ class VisitLibrary:
                 fields = {**photo,**updates}
                 db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
                            (fields['name'],fields['role'],fields['description'],json.dumps(meta,ensure_ascii=False),pid))
+            if photo_updates:
+                self.clear_grouped_scenes(db,vid)
             db.execute('UPDATE visit_artifacts SET updated_at=? WHERE visit=? AND artifact=?',(now,vid,aid))
             if result_version is None:
                 group.setdefault('adoptions',{})[aid] = now
@@ -1141,14 +1428,16 @@ class VisitLibrary:
                 if (self.root / '档案.sqlite3').is_file():
                     self.poll_doubao_jobs()
             except (OSError,sqlite3.Error,ValueError) as exc:
-                print('豆包任务检查失败：'+str(exc),file=sys.stderr)
+                print('AI 整理任务检查失败：'+str(exc),file=sys.stderr)
 
     def poll_doubao_jobs(self):
         with self.db() as db:
             rows = db.execute("SELECT * FROM doubao_jobs WHERE state IN ('waiting','invalid')").fetchall()
         for row in rows:
+            request = json.loads(row['request'])
+            relative_directory = self.doubao_task_relative(row['id'],request)
             try:
-                directory = self.file('豆包任务/'+row['id'])
+                directory = self.file(relative_directory)
                 path = directory / 'result.json'
                 if not path.exists() and not path.is_symlink():
                     continue
@@ -1158,7 +1447,7 @@ class VisitLibrary:
                     continue
             except (OSError,ValueError):
                 continue
-            pictures = json.loads(row['request'])['photos']
+            pictures = request['photos']
             try:
                 raw,signature = self.read_doubao_file(path)
                 result = self.checked_doubao_result(raw,row['id'],pictures)
@@ -1175,7 +1464,7 @@ class VisitLibrary:
                     if 'library_path' in photo or not re.fullmatch(r'P\d+\.jpg', filename):
                         continue
                     try:
-                        self.file(f"豆包任务/{row['id']}/{filename}").unlink(missing_ok=True)
+                        self.file(relative_directory / filename).unlink(missing_ok=True)
                     except (OSError,ValueError):
                         pass
 
@@ -1204,6 +1493,7 @@ class VisitLibrary:
 
     def apply_doubao_result(self,row,pictures,result,signature,digest,reload_version=None):
         vid = row['visit']
+        review_photo = json.loads(row['request']).get('review_photo',False)
         ids = {photo['id']:photo['photo'] for photo in pictures}
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -1241,6 +1531,10 @@ class VisitLibrary:
                             pid = ids[photo['id']]
                             old_values[pid] = {**photo,'role':'环境照'}
                             old_scenes[pid] = visit_doubao.scene_metadata(scene)
+            if review_photo:
+                # Single-photo rechecks can propose edits to a draft without splitting it.
+                protected.update(draft_members)
+                replaceable.clear()
 
             def value(saved,pid,key,proposed):
                 if key in old_values.get(pid,{}) and old_values[pid][key] and saved==old_values[pid][key]:
@@ -1646,6 +1940,18 @@ class VisitLibrary:
         if not path.is_file():
             raise ValueError('库内原图文件不存在')
         return path,row['extension']
+
+    def photo_info(self,pid):
+        with self.db() as db:
+            row = db.execute("""
+                SELECT p.original,p.captured,p.time_source,a.path,a.extension,a.width,a.height
+                FROM photos p JOIN assets a ON p.asset=a.hash WHERE p.id=?
+            """,(pid,)).fetchone()
+            if not row:
+                raise ValueError('照片不存在')
+            info = dict(row)
+            info['size'] = self.file(info.pop('path')).stat().st_size
+        return info
 
     def thumbnail(self,pid,path,large=False):
         with self.db() as db:

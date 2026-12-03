@@ -8,7 +8,7 @@ from PIL import Image, ImageOps
 from docx import Document
 from core import engine as E
 from core import image_search
-from core.museum_visits import VisitLibrary
+from core.museum_visits import VisitLibrary, inspect_image
 from core.projects import APP, config, project, projects, create, project_lock, workspace
 from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS, PACKAGE_REQUIRED_FIELDS
 
@@ -25,6 +25,37 @@ OUTPUT_EXTS={'.docx','.xlsx','.zip','.csv','.html'}
 
 def setup(pid):
     p=project(pid); E.configure(p); rs=E.load(E.MAN); E.ensure_registry(rs); return p,rs
+
+def gallery_photos():
+    rows=VISITS.gallery_photos()
+    errors=[]
+    try:
+        workspaces=projects()
+    except (OSError,ValueError):
+        return {'photos':rows,'errors':['无法读取图鉴工坊的项目列表。']}
+    with LOCK:
+        for workspace_project in workspaces:
+            try:
+                E.configure(workspace_project)
+                records=E.load(E.MAN)
+                E.ensure_registry(records)
+            except (OSError,ValueError):
+                errors.append('无法读取图鉴工坊项目「'+workspace_project['name']+'」。')
+                continue
+            unreadable=0
+            for record in records:
+                try:
+                    photos=[{
+                        'source':'workshop','project':workspace_project['id'],'artifact':record['artifact_id'],
+                        'file':image.name,'name':E.record_meta(image).get('图片名称') or record['name'],
+                        'context':workspace_project['name'],'artifact_names':[record['name']],
+                    } for image in E.images(E.folder(record))]
+                    rows.extend(photos)
+                except (OSError,ValueError):
+                    unreadable+=1
+            if unreadable:
+                errors.append(f"图鉴工坊项目「{workspace_project['name']}」有 {unreadable} 件文物的照片无法读取。")
+    return {'photos':rows,'errors':errors}
 
 def item(rs,aid):
     r=next((r for r in rs if r['artifact_id']==aid),None)
@@ -601,16 +632,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.guard();u=urlsplit(self.path);q=parse_qs(u.query);pid=q.get('project',[None])[0]
-            if u.path in ('/','/visits'):
-                template='index.html' if u.path=='/' else 'visits.html'
+            if u.path in ('/','/visits','/gallery'):
+                template={'/':'index.html','/visits':'visits.html','/gallery':'gallery.html'}[u.path]
                 page=(APP/'web'/template).read_text(encoding='utf-8')
                 return self.reply(page.replace('__TOKEN__',TOKEN).replace('__VERSION__',E.VERSION),ctype='text/html; charset=utf-8')
-            if u.path in ('/static/visits.js','/static/visits.css','/static/site-header.css'):
+            if u.path in ('/static/visits.js','/static/visits.css','/static/site-header.css','/static/gallery.js','/static/photo-info.js',
+                          '/static/progressive-gallery.js'):
                 path=APP/'web'/u.path.rsplit('/',1)[1]
                 kind='text/css' if path.suffix=='.css' else 'text/javascript'
                 return self.reply(path.read_bytes(),ctype=kind+'; charset=utf-8')
             if u.path.startswith('/api/visits/'):
                 return self.visit_get(u.path.removeprefix('/api/visits/'),{key:values[0] for key,values in q.items()})
+            if u.path=='/api/gallery-photos':
+                return self.reply(gallery_photos())
             if u.path=='/static/image-search.js':
                 return self.reply((APP/'web/image-search.js').read_bytes(),ctype='text/javascript; charset=utf-8')
             if u.path=='/api/projects':return self.reply([{'id':x['id'],'name':x['name']} for x in projects()])
@@ -647,8 +681,12 @@ class Handler(BaseHTTPRequestHandler):
                     for x in rows:
                         r=x['r'];data.append({'id':x['aid'],'name':r['name'],'group':r.get('civilization',''),'chapter':x['idx'],'status':x['status'],'directory':str(x['d'] or ''),'urls':r.get('urls',[]),'info':{k:r.get(k,'' if k!='met_ids' else []) for k in (*E.ARTIFACT_TEXT_FIELDS,'met_ids')},'photos':[{'name':f.name,'meta':E.record_meta(f)} for f in x['pics']]})
                     return self.reply({'items':data,'image_fields':[dict(x) for x in IMAGE_META_SCHEMA],'input':str(f.relative_to(p['root'])),'documents':document_options(p),'output':str(p['paths']['output'].relative_to(p['root'])),'extras':extras,'unknown':unknown})
-                if u.path=='/api/photo':
+                if u.path in ('/api/photo','/api/photo-info'):
                     r=item(rs,q.get('id',[''])[0]);f=photo_path(r,q.get('file',[''])[0])
+                    if u.path=='/api/photo-info':
+                        extension,captured,source,(width,height)=inspect_image(f,f.name)
+                        return self.reply({'original':f.name,'extension':extension,'captured':captured,'time_source':source,
+                                           'width':width,'height':height,'size':f.stat().st_size})
                     if q.get('thumb',['0'])[0]=='1' or f.suffix.lower() in ('.tif','.tiff','.heic','.heif'):
                         # TIFF display uses a JPEG preview; original is retained on disk.
                         with Image.open(f) as im:
@@ -821,6 +859,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(VISITS.detail(query.get('id')))
         if action=='imports':
             return self.reply(VISITS.imports(query.get('id')))
+        if action=='deleted-photos':
+            return self.reply(VISITS.deleted_photos(query.get('id')))
+        if action=='photo-info':
+            return self.reply(VISITS.photo_info(query.get('id')))
+        if action=='ai-photo-prompt':
+            return self.reply(VISITS.preview_ai_photo_prompt(query.get('visit'),query.get('photo')))
         if action=='doubao-job':
             version = int(query['version']) if 'version' in query else None
             return self.reply(VISITS.doubao_job(query.get('visit'),query.get('id'),version))
@@ -881,6 +925,8 @@ class Handler(BaseHTTPRequestHandler):
                 with project_lock(p['root']):
                     record=item(E.load(E.MAN),data['target'])
                     return self.reply(import_image_rows(record,E.folder(record),images))
+        if action=='unarchive-group':
+            return self.reply(VISITS.remove_archived_group(data,return_to_review=True))
         operations={
             'create-doubao-job':VISITS.create_doubao_job,
             'reload-doubao-result':VISITS.reload_doubao_result,
@@ -888,6 +934,7 @@ class Handler(BaseHTTPRequestHandler):
             'analyse':VISITS.analyse,'save-groups':VISITS.save_groups,'confirm':VISITS.confirm,'confirm-groups':VISITS.confirm_groups,
             'move-photos':VISITS.move_photos,'remove-archived-group':VISITS.remove_archived_group,
             'save-artifact':VISITS.save_artifact,'save-photo':VISITS.save_photo,
+            'delete-photo':VISITS.delete_photo,'restore-photo':VISITS.restore_photo,
             'set-links':VISITS.set_links,'set-pinned':VISITS.set_pinned,
         }
         if action in operations:

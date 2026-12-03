@@ -168,17 +168,43 @@ server.main()
             assert [x['id'] for x in get('catalog',period='西周',kind='鼎',material='青铜')['items']]==[aid]
             assert [x['id'] for x in get('catalog',culture='仰韶文化',arch_type='半坡类型',material='陶')['items']]==[pottery]
             assert not get('catalog',period='西周',material='陶')['items']
-            post('set-links',photo=second,artifacts=[aid,pottery])
-            repeat=get('detail',id=other)['photos'][0]['id']
-            post('set-links',photo=repeat,artifacts=[aid])
+            post('set-links',ok=False,photo=second,artifacts=[aid,pottery])
+            revisited=get('detail',id=other)
+            repeat=revisited['photos'][0]['id']
+            revisit_draft=post('save-groups',visit=other,revision=revisited['draft']['revision'],groups=[
+                {'id':'revisit-a','name':'测试鼎','photos':[repeat]},
+            ])
+            original=get('artifact',id=aid)
+            merge_request={'visit':other,'group':'revisit-a','revision':revisit_draft['revision'],'artifact':aid,
+                           'fields':{'name':'测试鼎','dimensions':'口径 14 厘米','description':'本次其他说明'}}
+            post('confirm',ok=False,**merge_request,merge={'fields':['dimensions'],'updated_at':'stale'})
+            assert get('detail',id=other)['draft']['groups'][0]['photos']==[repeat]
+            assert get('artifact',id=aid)==original
+            post('confirm',ok=False,**merge_request,merge={
+                'fields':['material'],'updated_at':original['artifact']['updated_at'],
+            })
+            assert post('confirm',**merge_request,merge={
+                'fields':['dimensions'],'updated_at':original['artifact']['updated_at'],
+            })['id']==aid
+            merged=get('artifact',id=aid)
+            assert merged['artifact']['dimensions']=='口径 14 厘米'
+            assert merged['artifact']['description']=='展签核对说明'
+            assert merged['artifact']['material']=='青铜'
             assert len(get('artifact',id=aid)['records'])==2
+            assert {visit['id'] for visit in merged['artifact']['linked_visits']}=={vid,other}
+            post('save-artifact',id=aid,fields={'dimensions':'口径 14.2 厘米'})
+            for visit in (vid,other):
+                shared=next(row for row in get('detail',id=visit)['artifacts'] if row['id']==aid)
+                assert shared['dimensions']=='口径 14.2 厘米'
             post('save-photo',id=first,role='展签')
             post('save-photo',id=repeat,role='全景（含展签）')
             gallery=next(row for row in get('catalog',kind='鼎')['items'] if row['id']==aid)
             assert gallery['cover']==repeat and gallery['photo_count']==3 and not gallery['only_labels']
             assert gallery['latest_visit_date']==max(entry['visit']['date'] for entry in get('artifact',id=aid)['records'])
             pottery_group='artifact:'+pottery
+            post('set-links',photo=second,artifacts=[pottery])
             before=get('detail',id=vid)
+            assert next(photo for photo in before['photos'] if photo['id']==second)['artifacts']==[pottery]
             move(pottery_group,archived,ok=False,extra=[{'photo':repeat,'source':archived}])
             assert get('detail',id=vid)==before
             state=move(pottery_group,archived,pid=second)
@@ -188,17 +214,39 @@ server.main()
             assert not any(pottery in photo['artifacts'] for photo in state['photos'])
             state=move('ungrouped',pottery_group)
             assert next(photo for photo in state['photos'] if photo['id']==third)['artifacts']==[pottery]
-            # A provisional assignment can coexist with the confirmed association that was not moved.
-            post('set-links',photo=second,artifacts=[aid,pottery])
+            # Move the photo out of its archive before it can join a draft.
+            post('set-links',photo=second,artifacts=[pottery])
             before=get('detail',id=vid)
             before['draft']['groups'].append({'id':'group-c','name':'待核对'})
+            post('save-groups',ok=False,visit=vid,revision=before['draft']['revision'],
+                 groups=[{'id':'group-c','name':'待核对','photos':[second]}])
             state=move(pottery_group,'draft:group-c',pid=second,detail=before)
-            assert next(photo for photo in state['photos'] if photo['id']==second)['artifacts']==[aid]
+            assert not next(photo for photo in state['photos'] if photo['id']==second)['artifacts']
             assert state['draft']['groups'][0]['photos']==[second]
             state=move('draft:group-c',archived,pid=second)
             assert state['draft']['groups'][0]['photos']==[]
-            post('set-links',photo=second,artifacts=[aid,pottery])
-            post('set-links',photo=repeat,artifacts=[aid,pottery])
+            post('set-links',photo=second,artifacts=[pottery])
+            post('set-links',photo=repeat,artifacts=[pottery])
+            before=get('detail',id=vid)
+            post('unarchive-group',ok=False,visit=vid,artifact=pottery,revision=0,groups=[])
+            conflicting=[*before['draft']['groups'],{'id':'already-pending','name':'待确认','photos':[third]}]
+            post('unarchive-group',ok=False,visit=vid,artifact=pottery,
+                 revision=before['draft']['revision'],groups=conflicting)
+            assert get('detail',id=vid)==before
+            returned=post('unarchive-group',visit=vid,artifact=pottery,**before['draft'])
+            pending_id=returned['returned_group']
+            pending_group=next(group for group in returned['draft']['groups'] if group['id']==pending_id)
+            assert pending_group['name']=='测试陶盆' and pending_group['original_artifact']==pottery
+            assert pending_group['photos']==[second,third]
+            assert not next(photo for photo in returned['photos'] if photo['id']==second)['artifacts']
+            assert [record['visit']['id'] for record in get('artifact',id=pottery)['records']]==[other]
+            pending_group.pop('original_artifact')
+            saved=post('save-groups',visit=vid,**returned['draft'])
+            recovered=post('confirm-groups',visit=vid,revision=saved['revision'],ids=[pending_id])
+            assert [record['id'] for record in recovered['artifacts'] if record['name']=='测试陶盆']==[pottery]
+            returned=post('unarchive-group',visit=vid,artifact=pottery,**recovered['draft'])
+            assert post('confirm',visit=vid,revision=returned['draft']['revision'],group=returned['returned_group'])['id']==pottery
+            move(pottery_group,archived,pid=second)
             before=get('detail',id=vid)
             post('remove-archived-group',ok=False,visit=vid,artifact=pottery,revision=0,groups=[])
             assert get('detail',id=vid)==before
@@ -208,6 +256,7 @@ server.main()
             remaining=get('artifact',id=pottery)
             assert remaining['artifact']['name']=='测试陶盆'
             assert [record['visit']['id'] for record in remaining['records']]==[other]
+            assert [visit['id'] for visit in remaining['artifact']['linked_visits']]==[other]
             assert len(list((app/'文博足迹'/'原图').rglob('*.png')))==3
             # Direct batch confirmation can consume legacy suggestions without reopening the editor.
             with sqlite3.connect(app/'文博足迹'/'档案.sqlite3') as db:
@@ -215,11 +264,12 @@ server.main()
                     json.dumps({'text':'测试造像\n北魏（386—534年）\n展签说明'},ensure_ascii=False),third))
             draft=post('save-groups',visit=vid,revision=removed['draft']['revision'],groups=[
                 {'id':'quick-a','name':'测试造像','photos':[third],'anchor':third},
-                {'id':'quick-b','name':'测试附图','photos':[second],'fields':{'period':'商','description':'手工说明'}},
+                {'id':'quick-b','name':'测试附图','photos':[],'fields':{'period':'商','description':'手工说明'}},
                 {'id':'quick-empty','name':'','photos':[]},
             ])
             assert draft['suggested_eras']['quick-a']['start']=='386'
             assert all(group['updated_at'] for group in draft['groups'])
+            draft=move(archived,'draft:quick-b',pid=second)['draft']
             correction='测试造像\n北魏（405—406年）\n\n  人工校订说明  \n'
             post('save-photo',id=third,ocr_correction=correction)
             corrected=get('detail',id=vid)
@@ -249,6 +299,7 @@ server.main()
             assert updated['confirmed_at']==groups['测试造像']['confirmed_at'] and updated['updated_at']>=updated['confirmed_at']
             post('set-pinned',fields=['period','culture','collection'])
             assert get('catalog')['pinned']==['period','culture','collection']
+            post('set-links',photo=second,artifacts=[aid])
             post('save-photo',id=second,name='鼎足局部',role='局部',description='照片说明')
             target=get('targets',project='ancient_america')[1]['id']
             photo_ids={'artifact':aid,'photos':[second,first],'project':'ancient_america','target':target}
@@ -258,6 +309,40 @@ server.main()
             selected=next(row for row in current['items'] if row['id']==target)['photos']
             assert [photo['meta']['图片名称'] for photo in selected]==['鼎足局部','测试鼎 · 展签']
             assert '通史展' in selected[0]['meta']['图片来源'] and '展签核对说明' in selected[0]['meta']['说明']
+            gallery_page=ss.get(url+'/gallery',timeout=5)
+            assert gallery_page.ok and '文物图库' in gallery_page.text
+            response=ss.get(url+'/api/gallery-photos',timeout=5)
+            response.raise_for_status()
+            gallery_data=response.json()
+            assert gallery_data['errors']==[]
+            visits={photo['id']:photo for photo in gallery_data['photos'] if photo['source']=='visit'}
+            assert set(visits)=={photo['id'] for visit in (vid,other) for photo in get('detail',id=visit)['photos']}
+            assert visits[second]['name']=='鼎足局部' and visits[second]['visit']==vid
+            assert visits[second]['original']=='2026-11-05 135450.png' and '测试鼎' in visits[second]['artifact_names']
+            workshop=[photo for photo in gallery_data['photos'] if photo['source']=='workshop' and photo['artifact']==target]
+            assert [(photo['project'],photo['file'],photo['name']) for photo in workshop]==[
+                ('ancient_america',photo['name'],photo['meta']['图片名称']) for photo in selected]
+            assert all(photo['artifact_names']==[next(row['name'] for row in current['items'] if row['id']==target)]
+                       for photo in workshop)
+            photo_info=get('photo-info',id=first)
+            assert (photo_info['width'],photo_info['height'],photo_info['size'])==(180,120,(source/'01 展签.png').stat().st_size)
+            assert photo_info['captured']=='2026-11-05T13:54:43' and photo_info['time_source']=='EXIF'
+            handbook=ss.get(url+'/api/photo-info',params={'project':'ancient_america','id':target,
+                            'file':selected[0]['name']},timeout=5).json()
+            assert handbook['extension']=='.png' and handbook['width']==180 and handbook['size']>0
+            previous=get('detail',id=vid)
+            before_delete=next(photo for photo in previous['photos'] if photo['id']==second)
+            post('delete-photo',ok=False,visit=other,id=second)
+            post('delete-photo',visit=vid,id=second)
+            assert get('deleted-photos',id=vid)[0]['id']==second
+            assert all(photo['id']!=second for photo in get('detail',id=vid)['photos'])
+            assert len(get('detail',id=other)['photos'])==2
+            library=ss.get(url+'/api/gallery-photos',timeout=5).json()['photos']
+            assert all(photo.get('id')!=second for photo in library)
+            assert any(photo['source']=='workshop' and photo['file']==selected[0]['name'] for photo in library)
+            post('restore-photo',visit=vid,id=second)
+            assert get('deleted-photos',id=vid)==[]
+            assert next(photo for photo in get('detail',id=vid)['photos'] if photo['id']==second)==before_delete
             run=subprocess.run([sys.executable,str(app/'build.py'),'--project','ancient_america',
                                 '--offline','--prefix','足迹验证'],cwd=app,capture_output=True,text=True)
             assert run.returncode==0,run.stdout+run.stderr
@@ -301,6 +386,7 @@ server.main()
             job=post('create-doubao-job',visit=doubao_visit,photos=[photo2,photo1])
             assert get('detail',id=doubao_visit)['doubao_photo_states']=={photo1:'waiting',photo2:'waiting'}
             directory=Path(job['directory'])
+            assert directory.parent.name=='AI整理任务'
             assert not list(directory.iterdir())
             originals=(app/'文博足迹'/'原图').resolve()
             with sqlite3.connect(app/'文博足迹'/'档案.sqlite3') as db:
@@ -311,6 +397,8 @@ server.main()
             assert Path(job['input_directory'])==originals
             assert [Path(photo['path']) for photo in job['photos']]==paths
             assert all(str(path) in job['prompt'] for path in (*paths,directory/'result.json'))
+            opening=job['prompt'].splitlines()[0]
+            assert '支持本机文件读写' in opening and '豆包' not in opening
             assert '豆包整理验收' in job['prompt'] and 'collection（馆藏机构）' in job['prompt']
             assert 'object_status（原件或复制品）' in job['prompt'] and 'address（' not in job['prompt']
             fields = re.search(r'^fields 使用以下字段：(.+?)。',job['prompt'],re.MULTILINE)[1]
@@ -390,9 +478,13 @@ server.main()
             archived_task=post('create-doubao-job',visit=doubao_visit,photos=[photo1,photo2,photo3])
             assert get('detail',id=doubao_visit)['doubao_photo_states']=={
                 photo1:'waiting',photo2:'waiting',photo3:'waiting'}
-            legacy_folder=Path(archived_task['directory'])
+            legacy_folder=app/'文博足迹'/'豆包任务'/archived_task['id']
+            legacy_folder.parent.mkdir(parents=True,exist_ok=True)
+            Path(archived_task['directory']).rename(legacy_folder)
+            archived_task['directory']=str(legacy_folder)
             with sqlite3.connect(app/'文博足迹'/'档案.sqlite3') as db:
                 request=json.loads(db.execute('SELECT request FROM doubao_jobs WHERE id=?',(archived_task['id'],)).fetchone()[0])
+                request.pop('task_folder')
                 for row in request['photos']:
                     original=app/'文博足迹'/row.pop('library_path')
                     row['file']=row['id']+'.jpg'
@@ -468,6 +560,39 @@ server.main()
             reply(changing,[{'fields':{'name':'自动候选'},'photos':[{'id':'P001'}]}],[])
             assert completed(changing,'done')['candidates']==1
             assert get('detail',id=doubao_visit)['draft']['revision']==saved['revision']
+
+            post('create-doubao-job',ok=False,visit=doubao_visit,photos=[photo1,photo3],review_photo=True)
+            job_count=len(get('detail',id=doubao_visit)['doubao_jobs'])
+            preview=get('ai-photo-prompt',visit=doubao_visit,photo=photo3)
+            assert not Path(preview['directory']).exists()
+            assert len(get('detail',id=doubao_visit)['doubao_jobs'])==job_count
+            post('create-doubao-job',ok=False,visit=doubao_visit,photos=[photo1],
+                 review_photo=True,preview_id=preview['id'])
+            registration=dict(visit=doubao_visit,photos=[photo3],review_photo=True,preview_id=preview['id'])
+            single=post('create-doubao-job',**registration)
+            retry_single=post('create-doubao-job',**registration)
+            assert single['id']==retry_single['id']==preview['id']
+            assert single['prompt']==retry_single['prompt']==preview['prompt']
+            assert len(get('detail',id=doubao_visit)['doubao_jobs'])==job_count+1
+            assert single['review_photo'] and [p['photo'] for p in single['photos']]==[photo3]
+            assert '只复核清单中的这一张照片' in single['prompt']
+            reply(single,[{'fields':{'name':'识别候选'},'photos':[{'id':'P001','description':'单图复核说明'}]}],[])
+            assert completed(single,'done')['candidates']==1
+            before=get('detail',id=doubao_visit)
+            assert before['draft']['revision']==saved['revision']
+            assert not next(p for p in before['photos'] if p['id']==photo3)['description']
+            arguments_single=dict(visit=doubao_visit,job=single['id'],group=0)
+            single_target,=get('doubao-candidate',**arguments_single)['targets']
+            assert single_target['id']=='draft:manual-group'
+            change_id=photo3+':description'
+            assert change_id in [change['id'] for change in single_target['changes']]
+            assert post('adopt-doubao-result',**arguments_single,target=single_target['id'],
+                        version=single_target['version'],changes=[change_id])['updated']==1
+            after=get('detail',id=doubao_visit)
+            assert after['draft']['groups']==before['draft']['groups']
+            assert next(p for p in after['photos'] if p['id']==photo3)['description']=='单图复核说明'
+            assert not get('doubao-candidate',**arguments_single)['targets']
+            post('save-photo',id=photo3,description='')
 
             post('save-groups',visit=doubao_visit,revision=saved['revision'],groups=[])
             scene_task=post('create-doubao-job',visit=doubao_visit,photos=[photo1,photo3])

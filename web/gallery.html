@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>文物图库 · Heritage Manager</title>
+  <link rel="stylesheet" href="/static/site-header.css">
+  <link rel="stylesheet" href="/static/visits.css">
+  <script>window.heritageToken='__TOKEN__';</script>
+  <script src="/static/photo-info.js" defer></script>
+  <script src="/static/progressive-gallery.js" defer></script>
+  <script src="/static/gallery.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="site-brand" href="/">Heritage Manager <small>V__VERSION__</small></a>
+      <nav class="site-nav" aria-label="主要功能"><a href="/">图鉴工坊</a><a href="/visits">文博足迹</a><a href="/gallery" aria-current="page">文物图库</a></nav>
+    </div>
+  </header>
+  <main>
+    <div class="heading">
+      <h1>文物图库</h1>
+      <a class="gallery-archive-link" href="/visits?library=1">查看文物档案</a>
+    </div>
+    <div class="heading gallery-toolbar">
+      <div class="actions gallery-sources" role="group" aria-label="照片来源">
+        <button type="button" data-source="all" aria-pressed="true">全部照片</button>
+        <button type="button" data-source="visit" aria-pressed="false">文博足迹</button>
+        <button type="button" data-source="workshop" aria-pressed="false">图鉴工坊</button>
+      </div>
+      <form id="gallerySearch" class="collection-search" role="search" aria-label="搜索文物图库">
+        <label for="galleryQuery" class="visually-hidden">搜索文物或照片</label>
+        <input id="galleryQuery" type="search" placeholder="搜索文物或照片" autocomplete="off" enterkeyhint="search" disabled>
+        <p class="muted" id="galleryCount" role="status">正在加载照片…</p>
+      </form>
+    </div>
+    <p class="error" id="galleryError" role="alert"></p>
+    <div id="galleryPhotos" class="photo-grid collection-photos"></div>
+    <div id="galleryMore" class="gallery-more" hidden><button type="button" id="loadGalleryPhotos">加载更多照片</button></div>
+  </main>
+  <dialog id="galleryPreview" class="gallery-preview viewer-surface" aria-labelledby="galleryPhotoTitle">
+    <header class="heading gallery-preview-header">
+      <div><h2 id="galleryPhotoTitle"></h2><p id="galleryPhotoOrigin"></p></div>
+      <div class="actions">
+        <a id="galleryPhotoSource"></a>
+        <button type="button" id="galleryOriginalInfo" aria-haspopup="dialog">图片详情</button>
+        <button type="button" id="removeGalleryPreviewPhoto" class="quiet danger preview-delete" aria-haspopup="dialog">删除照片…</button>
+        <button type="button" id="closeGalleryPreview">关闭</button>
+      </div>
+    </header>
+    <div class="gallery-preview-image">
+      <img id="galleryPhoto" alt="">
+      <p id="galleryPhotoError" role="status" hidden>无法打开这张照片。</p>
+    </div>
+    <div class="actions gallery-preview-controls">
+      <button type="button" id="previousGalleryPhoto">上一张</button>
+      <span id="galleryPhotoIndex" role="status"></span>
+      <button type="button" id="nextGalleryPhoto">下一张</button>
+    </div>
+  </dialog>
+</body>
+</html>
