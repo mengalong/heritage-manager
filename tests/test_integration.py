@@ -449,6 +449,12 @@ def main():
                     pg.locator('#project').select_option('ancient_china')
                     pg.locator('#search').fill('')
                     pg.get_by_role('heading',name='测试中国文物',exact=True).wait_for()
+                    pg.locator('.appearance-menu summary').click()
+                    pg.get_by_role('radio',name='原版暖白墨绿',exact=True).check()
+                    assert pg.locator('html').get_attribute('data-appearance')=='classic'
+                    pg.get_by_role('navigation',name='主要功能').get_by_role('link',name='文物图库').click()
+                    pg.reload()
+                    assert pg.locator('html').get_attribute('data-appearance')=='classic'
                     assert not errors,errors
                     browser.close()
             print('PASS: 旧项目安全复制、路径移动、跨项目隔离、上传、去重、排序、出处、回收恢复、跨格式替换、书签/版本选择、Word/Excel/HTML/ZIP构建、输出下载、访问校验、批量搜图候选审核'+('、浏览器交互' if args.browser else ''))
