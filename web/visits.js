@@ -74,6 +74,7 @@
     const library = !id && params.has('library');
     clearTimeout(importTimer);
     $('pageError').textContent = '';
+    $('visitListStatus').textContent = '';
     $('galleryStatus').textContent = '';
     for (const id of ['doubaoDialog','visitTasks']) if ($(id).open) $(id).close();
     $('visitTasksError').textContent='';
@@ -113,7 +114,12 @@
             elem('small',visit.photo_count+' 张照片 · '+visit.artifact_count+' 件文物 · '+visit.pending_count+' 张待整理'));
           const edit=button('编辑参观',()=>openVisitEditor(visit),'quiet visit-list-edit');
           edit.setAttribute('aria-label','编辑参观 · '+name);
-          card.append(entry,edit);
+          const remove=button('彻底删除',()=>openVisitDeletion(visit),'quiet danger');
+          remove.setAttribute('aria-label','彻底删除参观 · '+name+' · '+visit.date);
+          remove.setAttribute('aria-haspopup','dialog');
+          const actions=elem('div','','actions visit-list-actions');
+          actions.append(edit,remove);
+          card.append(entry,actions);
           return card;
         }));
         if (!rows.length) list.append(elem('p','创建第一条参观记录后，即可导入你选好的照片。','empty'));
@@ -1040,6 +1046,73 @@
     } catch (error) { $('visitFormError').textContent = error.message; }
     finally { if (submit) submit.disabled = false; }
   };
+
+  const deleteVisitDialog=$('deleteVisitDialog');
+  const confirmDeleteVisit=$('confirmDeleteVisit');
+  const cancelDeleteVisit=$('cancelDeleteVisit');
+  let visitDeletion;
+
+  async function openVisitDeletion(visit) {
+    const deletion=visitDeletion={id:visit.id};
+    $('deleteVisitTarget').textContent=visit.date+' · '+visitName(visit);
+    $('deleteVisitSummary').textContent='正在核对这次参观的内容…';
+    $('deleteVisitEffects').hidden=false;
+    $('deleteVisitError').textContent='';
+    confirmDeleteVisit.textContent='确认彻底删除';
+    confirmDeleteVisit.disabled=true;
+    cancelDeleteVisit.textContent='取消';
+    deleteVisitDialog.showModal();
+    try {
+      const plan=await api('visit-removal',undefined,{id:visit.id});
+      if (visitDeletion!==deletion || !deleteVisitDialog.open) return;
+      deletion.revision=plan.revision;
+      const counts=[plan.photos+' 张照片'];
+      if (plan.deleted) counts.push('已删除照片中的 '+plan.deleted+' 张');
+      if (plan.archives) counts.push('仅本次参观使用的 '+plan.archives+' 份文物档案');
+      if (plan.imports) counts.push(plan.imports+' 批导入记录');
+      if (plan.jobs) counts.push(plan.jobs+' 批 AI 整理任务');
+      $('deleteVisitSummary').textContent=counts.join(' · ')+'。本次清理涉及 '+plan.assets+' 份专用原图。';
+      confirmDeleteVisit.disabled=false;
+    } catch (error) {
+      if (visitDeletion===deletion && deleteVisitDialog.open) {
+        $('deleteVisitSummary').textContent='';
+        $('deleteVisitError').textContent=error.message;
+      }
+    }
+  }
+
+  deleteVisitDialog.addEventListener('cancel',event=>{
+    if (visitDeletion?.saving) event.preventDefault();
+  });
+  $('deleteVisitForm').onsubmit=async event=>{
+    event.preventDefault();
+    const deletion=visitDeletion;
+    if (!deletion?.revision || confirmDeleteVisit.disabled) return;
+    deletion.saving=true;
+    confirmDeleteVisit.disabled=cancelDeleteVisit.disabled=true;
+    $('deleteVisitError').textContent='';
+    try {
+      const result=await api('delete-visit',{id:deletion.id,revision:deletion.revision,confirm:true});
+      if (result.pending) {
+        await openRoute();
+        $('deleteVisitEffects').hidden=true;
+        $('deleteVisitSummary').textContent='参观记录已移除，还有 '+result.pending+' 项文件等待清理。';
+        confirmDeleteVisit.textContent='重试清理';
+        cancelDeleteVisit.textContent='关闭';
+        return;
+      }
+      deleteVisitDialog.close();
+      await openRoute();
+      $('visitListStatus').textContent='已彻底删除所选参观记录。';
+      $('newVisit').focus({preventScroll:true});
+    } catch (error) {
+      $('deleteVisitError').textContent=error.message;
+    } finally {
+      deletion.saving=false;
+      confirmDeleteVisit.disabled=cancelDeleteVisit.disabled=false;
+    }
+  };
+
   for (const control of document.querySelectorAll('[data-close]')) {
     control.onclick = () => $(control.dataset.close).close();
   }

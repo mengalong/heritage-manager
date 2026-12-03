@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -52,6 +53,9 @@ CREATE TABLE IF NOT EXISTS deleted_photos (
  deleted_at TEXT NOT NULL, snapshot TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS deleted_photos_by_visit ON deleted_photos(visit,deleted_at);
+CREATE TABLE IF NOT EXISTS visit_removals (
+ visit TEXT PRIMARY KEY, files TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS imports (
  id TEXT PRIMARY KEY, visit TEXT NOT NULL REFERENCES visits(id), source TEXT NOT NULL,
  trash INTEGER NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT '',
@@ -368,6 +372,132 @@ class VisitLibrary:
                  (SELECT 1 FROM links l WHERE l.photo=p.id)) AS pending_count
                 FROM visits v ORDER BY date DESC,rowid DESC
             """)]
+
+    def visit_removal_plan(self,db,vid):
+        visit = dict(self.require_visit(db,vid))
+        photos = [row['id'] for row in db.execute('SELECT id FROM photos WHERE visit=? ORDER BY id',(vid,))]
+        deleted = [row['id'] for row in db.execute('SELECT id FROM deleted_photos WHERE visit=? ORDER BY id',(vid,))]
+        assets = [dict(row) for row in db.execute("""
+            WITH visit_assets AS (
+                SELECT asset FROM photos WHERE visit=:visit
+                UNION SELECT json_extract(snapshot,'$.photo.asset') FROM deleted_photos WHERE visit=:visit
+            )
+            SELECT a.hash,a.path FROM assets a JOIN visit_assets u ON u.asset=a.hash
+            WHERE NOT EXISTS (SELECT 1 FROM photos p WHERE p.asset=a.hash AND p.visit<>:visit)
+              AND NOT EXISTS (SELECT 1 FROM deleted_photos d
+                WHERE d.visit<>:visit AND json_extract(d.snapshot,'$.photo.asset')=a.hash)
+            ORDER BY a.hash
+        """,{'visit':vid})]
+        archives = [row['artifact'] for row in db.execute("""
+            WITH uses AS (
+                SELECT visit,artifact FROM visit_artifacts
+                UNION SELECT p.visit,l.artifact FROM links l JOIN photos p ON p.id=l.photo
+                UNION SELECT visit,artifact FROM visit_research WHERE artifact IS NOT NULL
+                UNION SELECT d.visit,json_extract(g.value,'$.original_artifact')
+                  FROM drafts d,json_each(d.groups) g WHERE json_extract(g.value,'$.original_artifact') IS NOT NULL
+                UNION SELECT d.visit,a.value FROM deleted_photos d,json_each(d.snapshot,'$.artifacts') a
+            )
+            SELECT artifact FROM uses WHERE visit=:visit
+            EXCEPT SELECT artifact FROM uses WHERE visit<>:visit
+            ORDER BY artifact
+        """,{'visit':vid})]
+        imports = [row['id'] for row in db.execute('SELECT id FROM imports WHERE visit=? ORDER BY id',(vid,))]
+        jobs = []
+        for row in db.execute('SELECT id,request FROM doubao_jobs WHERE visit=? ORDER BY id',(vid,)):
+            if not re.fullmatch(r'[0-9a-f]{32}',row['id']):
+                raise ValueError('AI 整理任务目录无效，无法安全删除参观')
+            jobs.append(str(self.doubao_task_relative(row['id'],json.loads(row['request']))))
+        return {'visit':visit,'photos':photos,'deleted':deleted,'assets':assets,'archives':archives,
+                'imports':imports,'jobs':jobs,'draft':self.draft(db,vid)['revision']}
+
+    @staticmethod
+    def visit_removal_revision(plan):
+        return hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).hexdigest()
+
+    def preview_visit_removal(self,vid):
+        with self.db() as db:
+            plan = self.visit_removal_plan(db,vid)
+        return {'visit':plan['visit'],'revision':self.visit_removal_revision(plan),
+                **{key:len(plan[key]) for key in ('photos','deleted','assets','archives','imports','jobs')}}
+
+    def delete_visit(self,data):
+        vid = data.get('id')
+        if not isinstance(vid,str) or not re.fullmatch(r'[0-9a-f]{32}',vid) or data.get('confirm') is not True:
+            raise ValueError('请确认彻底删除此参观记录')
+        with self.lock:
+            with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                if db.execute('SELECT 1 FROM visits WHERE id=?',(vid,)).fetchone():
+                    plan = self.visit_removal_plan(db,vid)
+                    if any(job in self.running for job in plan['imports']) or vid in self.analysing:
+                        raise ValueError('请等本次参观的照片导入或本机识别结束后再删除')
+                    if data.get('revision') != self.visit_removal_revision(plan):
+                        raise ValueError('参观内容已更新，请重新打开删除窗口核对')
+                    files = []
+                    for asset in plan['assets']:
+                        sha,path = asset['hash'],Path(asset['path'])
+                        if not re.fullmatch(r'[0-9a-f]{64}',sha) or not path.is_relative_to(Path('原图')) or '..' in path.parts:
+                            raise ValueError('库内原图路径无效，无法安全删除参观')
+                        files.extend([
+                            ('original',str(path),sha),
+                            ('cache',str(HEIC_JPEG_DIR / (sha+'.jpg')),sha),
+                            ('cache','缩略图缓存/'+sha+'.jpg',sha),
+                            ('cache','缩略图缓存/'+sha+'-840.jpg',sha),
+                        ])
+                    files.extend(('task',path,'') for path in plan['jobs'])
+                    for statement in (
+                        'DELETE FROM import_files WHERE job IN (SELECT id FROM imports WHERE visit=?)',
+                        'DELETE FROM doubao_result_versions WHERE job IN (SELECT id FROM doubao_jobs WHERE visit=?)',
+                        'DELETE FROM links WHERE photo IN (SELECT id FROM photos WHERE visit=?)',
+                    ):
+                        db.execute(statement,(vid,))
+                    for table in ('imports','doubao_jobs','visit_research','visit_artifacts','analysis_jobs',
+                                  'drafts','deleted_photos','photos'):
+                        db.execute(f'DELETE FROM {table} WHERE visit=?',(vid,))
+                    db.executemany('DELETE FROM artifacts WHERE id=?',[(aid,) for aid in plan['archives']])
+                    db.executemany('DELETE FROM assets WHERE hash=?',[(asset['hash'],) for asset in plan['assets']])
+                    db.execute('DELETE FROM visits WHERE id=?',(vid,))
+                    if files:
+                        db.execute('INSERT INTO visit_removals VALUES (?,?)',(vid,json.dumps(files,ensure_ascii=False)))
+            for key,preview in list(self.ai_photo_previews.items()):
+                if preview[0]==vid:
+                    self.ai_photo_previews.pop(key)
+            pending = self.clean_removed_visit_files(vid)
+        return {'ok':True,'pending':pending}
+
+    def clean_removed_visit_files(self,vid):
+        # Commit the reference changes before unlinking, so failures can be retried
+        # without leaving photos in another record pointing at a deleted file.
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT files FROM visit_removals WHERE visit=?',(vid,)).fetchone()
+            if not row:
+                return 0
+            pending = []
+            for kind,relative,sha in json.loads(row['files']):
+                try:
+                    if kind=='original' and db.execute('SELECT 1 FROM assets WHERE path=?',(relative,)).fetchone():
+                        continue
+                    if kind=='cache' and db.execute('SELECT 1 FROM assets WHERE hash=?',(sha,)).fetchone():
+                        continue
+                    path = self.file(relative)
+                    if kind=='task':
+                        if path.exists():
+                            shutil.rmtree(path)
+                    else:
+                        path.unlink(missing_ok=True)
+                        if kind=='original':
+                            try:
+                                path.parent.rmdir()
+                            except OSError:
+                                pass
+                except (OSError,ValueError):
+                    pending.append((kind,relative,sha))
+            if pending:
+                db.execute('UPDATE visit_removals SET files=? WHERE visit=?',(json.dumps(pending,ensure_ascii=False),vid))
+            else:
+                db.execute('DELETE FROM visit_removals WHERE visit=?',(vid,))
+        return len(pending)
 
     def gallery_photos(self):
         with self.db() as db:
@@ -1121,6 +1251,7 @@ class VisitLibrary:
         request,_,_ = self.plan_doubao_job(vid,[pid],True)
         job = uuid4().hex
         with self.db() as db:
+            self.require_visit(db,vid)
             preview = self.doubao_prompt_details(job,request,self.saved_periods(db))
             if len(self.ai_photo_previews)>=128:
                 self.ai_photo_previews.pop(next(iter(self.ai_photo_previews)))
@@ -1151,23 +1282,28 @@ class VisitLibrary:
             return task
 
     def register_doubao_job(self,vid,job,request,revision,jpegs):
-        for asset,source,original in jpegs:
-            try:
-                self.heic_jpeg(asset,source)
-            except (OSError,ValueError) as exc:
-                raise ValueError(f'{original} 的 JPEG 准备失败：{exc}') from exc
-        directory = self.file(self.doubao_task_relative(job,request))
-        directory.mkdir(parents=True)
+        directory = None
         try:
             with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                self.require_visit(db,vid)
+                for asset,source,original in jpegs:
+                    try:
+                        self.heic_jpeg(asset,source)
+                    except (OSError,ValueError) as exc:
+                        raise ValueError(f'{original} 的 JPEG 准备失败：{exc}') from exc
+                target = self.file(self.doubao_task_relative(job,request))
+                target.mkdir(parents=True)
+                directory = target
                 db.execute("""INSERT INTO doubao_jobs (id,visit,created_at,request,revision,state)
                               VALUES (?,?,?,?,?,'waiting')""",
                            (job,vid,timestamp(),json.dumps(request,ensure_ascii=False),revision))
         except (OSError,ValueError,sqlite3.Error):
-            try:
-                directory.rmdir()
-            except OSError:
-                pass
+            if directory:
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
             raise
         return self.doubao_job(vid,job)
 
@@ -1427,6 +1563,10 @@ class VisitLibrary:
             try:
                 if (self.root / '档案.sqlite3').is_file():
                     self.poll_doubao_jobs()
+                    with self.db() as db:
+                        removals = [row['visit'] for row in db.execute('SELECT visit FROM visit_removals')]
+                    for vid in removals:
+                        self.clean_removed_visit_files(vid)
             except (OSError,sqlite3.Error,ValueError) as exc:
                 print('AI 整理任务检查失败：'+str(exc),file=sys.stderr)
 
@@ -1498,7 +1638,7 @@ class VisitLibrary:
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             active = db.execute('SELECT state,result FROM doubao_jobs WHERE id=?',(row['id'],)).fetchone()
-            if reload_version is None and active['state']=='done':
+            if not active or (reload_version is None and active['state']=='done'):
                 return False
             available = {photo['id']:photo for photo in self.photo_rows(db,vid)}
             draft = self.draft(db,vid)
@@ -1955,14 +2095,16 @@ class VisitLibrary:
 
     def thumbnail(self,pid,path,large=False):
         with self.db() as db:
-            hash_value = db.execute('SELECT asset FROM photos WHERE id=?',(pid,)).fetchone()['asset']
-        suffix = '-840.jpg' if large else '.jpg'
-        target = self.file('缩略图缓存/'+hash_value+suffix)
-        if target.is_file():
-            return target.read_bytes()
-        preview = self.jpeg(path,thumbnail=True,max_edge=840 if large else None)
-        self.write_jpeg_cache(target,preview)
-        return preview
+            row = db.execute('SELECT asset FROM photos WHERE id=?',(pid,)).fetchone()
+            if not row:
+                raise ValueError('照片不存在')
+            suffix = '-840.jpg' if large else '.jpg'
+            target = self.file('缩略图缓存/'+row['asset']+suffix)
+            if target.is_file():
+                return target.read_bytes()
+            preview = self.jpeg(path,thumbnail=True,max_edge=840 if large else None)
+            self.write_jpeg_cache(target,preview)
+            return preview
 
     def heic_jpeg(self,sha,source):
         target = self.file(HEIC_JPEG_DIR / (sha+'.jpg'))
