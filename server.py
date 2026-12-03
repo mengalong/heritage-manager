@@ -857,6 +857,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(VISITS.visits())
         if action=='detail':
             return self.reply(VISITS.detail(query.get('id')))
+        if action=='visit-removal':
+            return self.reply(VISITS.preview_visit_removal(query.get('id')))
         if action=='imports':
             return self.reply(VISITS.imports(query.get('id')))
         if action=='deleted-photos':
@@ -928,6 +930,7 @@ class Handler(BaseHTTPRequestHandler):
         if action=='unarchive-group':
             return self.reply(VISITS.remove_archived_group(data,return_to_review=True))
         operations={
+            'delete-visit':VISITS.delete_visit,
             'create-doubao-job':VISITS.create_doubao_job,
             'reload-doubao-result':VISITS.reload_doubao_result,
             'adopt-doubao-result':VISITS.adopt_doubao_result,

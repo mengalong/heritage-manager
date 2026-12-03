@@ -714,7 +714,69 @@ server.main()
             assert migrated['revision']==moved['draft']['revision']
             baseline=get('doubao-job',visit=doubao_visit,id=scene_task['id'])
             assert baseline['versions']==[{'version':1,'loaded_at':''}] and not baseline['update_available']
-            print('PASS: 文博足迹、豆包重载与历史版本、展牌年代归组、人工核对及旧地址迁移')
+
+            remove_id=post('save-visit',venue='待清理参观',date='2026-11-07',notes='测试备注')['id']
+            keep_id=post('save-visit',venue='保留参观',date='2026-11-08')['id']
+            names=('专属原图.png','专属回收图.png','共用原图.png','共用回收图.png')
+            for name,color in zip(names,('lime','cyan','magenta','navy')):
+                image(source/name,color)
+            extra=post('choose')
+            selected={item['name']:item['id'] for item in extra['files']}
+            post('import',visit=remove_id,token=extra['token'],auto_analysis=False,files=[selected[name] for name in names])
+            assert imported(remove_id)['state']=='done'
+            post('import',visit=keep_id,token=extra['token'],auto_analysis=False,files=[selected[name] for name in names[2:]])
+            assert imported(keep_id)['state']=='done'
+            mine={photo['original']:photo['id'] for photo in get('detail',id=remove_id)['photos']}
+            kept={photo['original']:photo['id'] for photo in get('detail',id=keep_id)['photos']}
+            with sqlite3.connect(database) as db:
+                files={name:(sha,app/'文博足迹'/relative) for name,sha,relative in db.execute("""
+                    SELECT p.original,a.hash,a.path FROM photos p JOIN assets a ON p.asset=a.hash WHERE p.visit=?
+                """,(remove_id,))}
+            thumb=ss.get(url+'/api/visits/photo',params={'id':mine[names[0]],'thumb':1},timeout=5)
+            assert thumb.ok
+            thumb_path=app/'文博足迹'/'缩略图缓存'/(files[names[0]][0]+'.jpg')
+            assert thumb_path.is_file()
+            post('delete-photo',visit=remove_id,id=mine[names[1]])
+            post('delete-photo',visit=keep_id,id=kept[names[3]])
+            draft=get('detail',id=remove_id)['draft']
+            saved=post('save-groups',visit=remove_id,revision=draft['revision'],groups=[
+                {'id':'remove-only','name':'专属档案','photos':[mine[names[0]]]},
+                {'id':'remove-shared','name':'共用档案','photos':[mine[names[2]]]},
+            ])
+            outcome=post('confirm-groups',visit=remove_id,revision=saved['revision'],ids=['remove-only','remove-shared'])
+            archives={artifact['name']:artifact['id'] for artifact in outcome['artifacts']}
+            post('set-links',photo=kept[names[2]],artifacts=[archives['共用档案']])
+            cleanup_task=post('create-doubao-job',visit=remove_id,photos=[mine[names[0]]])
+            reply(cleanup_task,[],['P001'])
+            assert completed(cleanup_task,'done',remove_id)['version']==1
+            cleanup_dir=Path(cleanup_task['directory'])
+            parked=cleanup_dir.with_suffix('.fixture')
+            cleanup_dir.rename(parked)
+            cleanup_dir.symlink_to(source,target_is_directory=True)
+            plan=get('visit-removal',id=remove_id)
+            assert (plan['photos'],plan['deleted'],plan['assets'],plan['archives'],plan['imports'],plan['jobs'])==(3,1,2,1,1,1)
+            post('delete-visit',ok=False,id=remove_id,revision=plan['revision'])
+            post('delete-visit',ok=False,id=remove_id,confirm=True,revision='stale')
+            removed=post('delete-visit',id=remove_id,confirm=True,revision=plan['revision'])
+            assert removed=={'ok':True,'pending':1} and cleanup_dir.is_symlink()
+            assert remove_id not in {visit['id'] for visit in get('list')}
+            remaining=get('artifact',id=archives['共用档案'])
+            assert [visit['id'] for visit in remaining['artifact']['linked_visits']]==[keep_id]
+            assert all(item['id']!=archives['专属档案'] for item in get('catalog')['items'])
+            assert all(not files[name][1].exists() for name in names[:2]) and not thumb_path.exists()
+            assert all(files[name][1].is_file() for name in names[2:])
+            assert all((source/name).is_file() for name in names)
+            cleanup_dir.unlink()
+            parked.rename(cleanup_dir)
+            assert post('delete-visit',id=remove_id,confirm=True)=={'ok':True,'pending':0}
+            assert not cleanup_dir.exists()
+            post('restore-photo',visit=keep_id,id=kept[names[3]])
+            assert get('photo-info',id=kept[names[3]])['original']==names[3]
+            with sqlite3.connect(database) as db:
+                assert not db.execute('PRAGMA foreign_key_check').fetchall()
+                assert not db.execute('SELECT 1 FROM visit_removals WHERE visit=?',(remove_id,)).fetchone()
+                assert not db.execute('SELECT 1 FROM doubao_result_versions WHERE job=?',(cleanup_task['id'],)).fetchone()
+            print('PASS: 文博足迹、豆包重载与历史版本、展牌年代归组、人工核对、旧地址迁移及彻底删除参观')
         finally:
             proc.terminate()
             proc.wait(timeout=15)

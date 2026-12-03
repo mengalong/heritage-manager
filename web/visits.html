@@ -18,6 +18,7 @@
     <p id="pageError" role="alert" class="error"></p>
     <section id="visitHome" aria-labelledby="visitTitle">
       <div class="heading"><h1 id="visitTitle">参观记录</h1><button id="newVisit" class="primary">新建参观</button></div>
+      <p id="visitListStatus" class="muted" role="status"></p>
       <div id="visitList" class="visit-list"></div>
     </section>
     <section id="visitDetail" aria-labelledby="detailTitle" hidden>
@@ -116,6 +117,20 @@
       <label>参观备注<textarea name="notes" maxlength="12000"></textarea></label>
       <p class="error" role="alert" id="visitFormError"></p>
       <div class="actions"><button type="button" data-close="visitEditor">取消</button><button type="submit" class="primary">保存参观</button></div>
+    </form>
+  </dialog>
+  <dialog id="deleteVisitDialog" class="photo-remove-confirm" aria-labelledby="deleteVisitTitle"
+    aria-describedby="deleteVisitTarget deleteVisitSummary deleteVisitEffects">
+    <form id="deleteVisitForm">
+      <h2 id="deleteVisitTitle">彻底删除参观</h2>
+      <p id="deleteVisitTarget"></p>
+      <p id="deleteVisitSummary" role="status"></p>
+      <p id="deleteVisitEffects">参观、分组、照片、导入记录和 AI 整理任务将从资料库移除，删除后无法恢复。其他参观仍在使用的原图和档案会保留。</p>
+      <p id="deleteVisitError" class="error" role="alert"></p>
+      <div class="photo-remove-actions">
+        <button id="cancelDeleteVisit" type="button" data-close="deleteVisitDialog" autofocus>取消</button>
+        <button id="confirmDeleteVisit" type="submit" class="danger" disabled>确认彻底删除</button>
+      </div>
     </form>
   </dialog>
   <dialog id="importDialog" class="wide" aria-labelledby="importTitle">

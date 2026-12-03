@@ -20,7 +20,8 @@ h3{font-size:16px;line-height:1.45}
 .visit-list-card{display:grid;grid-template-rows:1fr auto;gap:6px}
 .visit-card{text-align:left;display:grid;align-content:start;gap:5px;border:0;padding:4px 6px}
 .visit-card span,.visit-card small{color:var(--muted)}
-.visit-list-edit{justify-self:end;font-size:13px}
+.visit-list-actions{justify-content:flex-end;gap:4px}
+.visit-list-actions button{font-size:13px}
 dialog{width:min(95vw,560px);max-height:90dvh;overflow:auto}
 dialog.wide{width:min(94vw,880px)}
 dialog h2{margin-bottom:6px}
