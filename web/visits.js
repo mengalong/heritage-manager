@@ -1619,12 +1619,17 @@
       }
       const adopted=new Set(Object.keys(group.adoptions || {}));
       const remaining=[...targets].some(id=>!adopted.has(id));
-      const label=resultVersion ? '历史结果' : adopted.size ? (remaining?'部分文物已采纳':'已采纳资料')
-        : group.candidate_reason?'补充资料候选':'已加入待确认';
       const linked=group.candidate_reason ? [...liveGroups].filter(id=>adopted.has(id)) : [...liveGroups];
       const originalName=group.fields.name;
       const shownName=!resultVersion && linked.length===1 ? savedNames.get(linked[0]) || originalName : originalName;
-      details.append(elem('summary',shownName+' · '+label));
+      const allPhotosGrouped=related.length===group.photos.length
+        && related.every(photo=>photo.artifacts.length || pending.has(photo.id));
+      const destination=!resultVersion && group.candidate_reason && liveGroups.size===1 && allPhotosGrouped
+        ? savedNames.get(liveGroups.values().next().value) : '';
+      const placement=destination && destination!==shownName ? '照片现归入「'+destination+'」' : '';
+      const label=resultVersion ? '历史结果' : adopted.size ? (remaining?'部分文物已采纳':'已采纳资料')
+        : group.candidate_reason ? (placement && remaining?'资料待核对':'补充资料候选') : '已加入待确认';
+      details.append(elem('summary',[shownName,placement,label].filter(Boolean).join(' · ')));
       if (shownName!==originalName) details.append(elem('p','AI 建议名称 · '+originalName,'muted'));
       if(group.candidate_reason)details.append(elem('p',group.candidate_reason,'muted'));
       details.append(doubaoPhotoPreviews(group.photos,byKey));
