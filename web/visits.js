@@ -1719,17 +1719,43 @@
     }
   };
 
+  function doubaoResultSections() {
+    return [...$('doubaoResult').querySelectorAll(':scope > details, :scope > .doubao-result-row > details')];
+  }
+
+  function rememberDoubaoResultPosition(group) {
+    const dialog=$('doubaoDialog');
+    const sections=doubaoResultSections();
+    return {
+      scrollTop:dialog.scrollTop,
+      offset:sections[group].getBoundingClientRect().top-dialog.getBoundingClientRect().top,
+      expanded:sections.map(section=>section.open),
+    };
+  }
+
+  function restoreDoubaoResultPosition({group,position}) {
+    const dialog=$('doubaoDialog');
+    const sections=doubaoResultSections();
+    sections.forEach((section,index)=>section.open=Boolean(position.expanded[index]));
+    const entry=sections[group];
+    entry?.querySelector('summary')?.focus({preventScroll:true});
+    dialog.scrollTop=entry
+      ? dialog.scrollTop+entry.getBoundingClientRect().top-dialog.getBoundingClientRect().top-position.offset
+      : position.scrollTop;
+  }
+
   async function openDoubaoAdoption(job,group,resultVersion=null) {
     const visit=current.visit.id;
     $('doubaoError').textContent='';
     try {
       const view=doubaoView;
+      const position=$('doubaoAdoption').hidden ? rememberDoubaoResultPosition(group) : doubaoAdoption.position;
       const query={visit,job,group};
       if(resultVersion)query.result_version=resultVersion;
       const preview=await api('doubao-candidate',undefined,query);
       if(current?.visit.id!==visit || doubaoOpen?.id!==job || !$('doubaoDialog').open)return;
       if(doubaoView!==view || Number($('doubaoVersion').value)!==(resultVersion || doubaoOpen.version))return;
-      doubaoAdoption={visit,job,group,view,resultVersion,targets:preview.targets,saving:false};
+      doubaoAdoption={visit,job,group,view,resultVersion,position,targets:preview.targets,saving:false};
       $('doubaoTask').hidden=true;
       $('doubaoAdoption').hidden=false;
       $('doubaoAdoptionTitle').textContent=(resultVersion?'回退到第 '+resultVersion+' 版':'采纳 AI 结果')+' · '+preview.name;
@@ -1821,6 +1847,7 @@
     $('doubaoTask').hidden=false;
     $('doubaoAdoption').hidden=true;
     $('doubaoError').textContent='';
+    restoreDoubaoResultPosition(doubaoAdoption);
   };
   for(const [id,checked] of [['doubaoSelectChanges',true],['doubaoClearChanges',false]]){
     $(id).onclick=()=>{
@@ -1850,6 +1877,7 @@
           renderDoubaoResult(view.job,resultVersion);
         }
         $('doubaoTaskStatus').textContent+=' · 本次'+(resultVersion?'回退 ':'更新 ')+saved.updated+' 项';
+        restoreDoubaoResultPosition(adoption);
       }
     } catch(error){$('doubaoError').textContent=error.message;}
     finally {adoption.saving=false;form.inert=false;}
