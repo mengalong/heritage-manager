@@ -17,6 +17,7 @@
   --on-brand: white;
   --button-min-height: 34px;
   --toolbar-height: 32px;
+  --control-row-height: 36px;
   --card-border: 1px solid var(--line);
   --action-line: var(--line);
   --viewer-bg: #24292c;
@@ -317,6 +318,13 @@ input:not([type="checkbox"], [type="radio"]), select, textarea {
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input:is([type="checkbox"], [type="radio"]), progress { accent-color: var(--brand); }
 textarea { resize: vertical; font-size: var(--textarea-text); }
+.control-row > :is(button, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select),
+.control-row > :is(form, label, details) > :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, summary) {
+  box-sizing: border-box;
+  height: var(--control-row-height);
+  min-height: var(--control-row-height);
+  padding-block: 0;
+}
 :is(a, button, input, select, textarea, summary):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -457,6 +465,7 @@ label.viewer-theme {
   scrollbar-color: var(--control-line) transparent;
 }
 @media (any-pointer: coarse) {
+  :root { --control-row-height: 40px; }
   button { min-height: 40px; }
 }
 .site-header {

@@ -172,6 +172,7 @@ function drawSearchQueue() {
     if (row.state === 'review') card.append(btn('审核图片',() => openSearchReview(row),'primary'));
     if (['review','missing','failed','skipped','imported'].includes(row.state) && selectableIds.has(row.id)) {
       const retry = document.createElement('form');
+      retry.className = 'control-row';
       const keyword = document.createElement('input');
       keyword.placeholder = '重搜可填写外文名或别名';
       keyword.maxLength = 160;
@@ -340,7 +341,7 @@ function fillCandidateFromPage(candidate,picture,url) {
 
 function candidateReferenceSearch(candidate,picture) {
   const form = document.createElement('form');
-  form.className = 'actions candidate-reference-search';
+  form.className = 'actions candidate-reference-search control-row';
   const keyword = document.createElement('input');
   keyword.type = 'search';
   keyword.value = picture.referenceKeyword ?? searchReview.row.name;

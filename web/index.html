@@ -139,8 +139,8 @@ summary{color:var(--muted)}
 .project-actions>button:not(.primary),.cardhead button:not(.primary){border-color:var(--action-line)}
 .project-menu{position:relative;margin:0}
 .project-menu-picker{position:static}
-.project-menu>summary{padding:5px 9px;border:1px solid var(--action-line);min-height:32px;border-radius:var(--radius);
-  color:var(--ink);font-size:var(--text-control);cursor:pointer}
+.project-menu>summary{padding-inline:9px;border:1px solid var(--action-line);border-radius:var(--radius);
+  color:var(--ink);font-size:var(--text-control);line-height:calc(var(--control-row-height) - 2px);white-space:nowrap;cursor:pointer}
 .project-menu>summary:hover,.project-menu[open]>summary{background:var(--soft)}
 .project-menu-panel{position:absolute;z-index:4;inset:calc(100% + 6px) 0 auto auto;width:min(28rem,calc(100vw - 2 * var(--site-gutter)));
   padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--panel-radius);box-shadow:var(--menu-shadow)}
@@ -174,7 +174,7 @@ summary{color:var(--muted)}
 <section class="project-toolbar" aria-label="项目操作">
   <div class="project-toolbar-inner">
     <div class="project-context">
-      <div class="project-identity">
+      <div class="project-identity control-row">
         <h1 id="projectTitle">图鉴工坊</h1>
         <details class="project-menu project-menu-picker">
           <summary>项目</summary>
@@ -186,7 +186,7 @@ summary{color:var(--muted)}
       </div>
       <p class="project-document">当前原稿<span id="currentSourceDoc">未选择</span></p>
     </div>
-    <div class="actions project-actions">
+    <div class="actions project-actions control-row">
       <button id="showSearchTasks" disabled>搜图任务<span class="project-search-count" id="projectSearchCount"></span></button>
       <details class="project-menu" id="projectDocuments">
         <summary>原稿与成果</summary>
@@ -204,7 +204,7 @@ summary{color:var(--muted)}
     </div>
   </div>
 </section>
-<main id="artifactHome" aria-label="图鉴工坊文物列表"><div id="globalmsg" class="msg"></div><div class="bar"><input id="search" placeholder="搜索文物名称、ID、章节…"><select id="group"><option value="">全部文明</option></select><select id="filter"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select><button id="batchSearch">批量搜图</button></div><p id="batchSearchStatus" class="tag" role="status" hidden></p><div class="stats" id="stats"></div><div id="items"></div><p class="foot">仅在本机运行。图片保存到项目资源库；Word 与离线索引需重新构建。照片身份及使用许可由资料提供者核实。</p></main>
+<main id="artifactHome" aria-label="图鉴工坊文物列表"><div id="globalmsg" class="msg"></div><div class="bar control-row"><input id="search" placeholder="搜索文物名称、ID、章节…"><select id="group"><option value="">全部文明</option></select><select id="filter"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select><button id="batchSearch">批量搜图</button></div><p id="batchSearchStatus" class="tag" role="status" hidden></p><div class="stats" id="stats"></div><div id="items"></div><p class="foot">仅在本机运行。图片保存到项目资源库；Word 与离线索引需重新构建。照片身份及使用许可由资料提供者核实。</p></main>
 <dialog id="edit" aria-labelledby="editTitle" class="wide"><header class="dialog-heading"><h2 id="editTitle"></h2><button type="button" class="quiet dialog-close" data-close="edit">关闭</button></header><p id="editSub" class="tag"></p><div id="uploadArea"><div class="drop" id="drop">拖拽图片到这里，或选择本地文件 / 粘贴剪贴板图片（支持 HEIC/HEIF）<input type="file" id="files" multiple accept="image/*,.tif,.tiff,.heic,.heif,.HEIC,.HEIF"></div><p id="selected"></p><label>直接图片 URL（可信官方域名）<input id="url" placeholder="https://…"></label><label><input type="checkbox" id="rights"> 已确认有权使用 URL 图片</label></div><div id="fields" class="meta-fields"></div><div class="msg" id="editMsg"></div><div class="actions"><button id="closeEdit" type="button" data-close="edit">取消</button><button class="primary" id="saveEdit">保存</button></div></dialog>
 <dialog id="preview" data-dismiss-backdrop aria-labelledby="previewTitle">
   <div id="previewSurface" class="viewer-surface">

@@ -563,7 +563,7 @@
   }
 
   function batchConfirmControls(searching) {
-    const row=elem('div','','actions batch-confirm');
+    const row=elem('div','','actions batch-confirm control-row');
     row.setAttribute('role','group');
     row.setAttribute('aria-label','批量核对');
     const label=elem('label','','checkbox');
@@ -1357,9 +1357,13 @@
   }
 
   const doubaoPhotoQuery=$('doubaoPhotoQuery');
+  const doubaoPhotoList=$('doubaoPhotos');
+  const showSelectedDoubao=$('showSelectedDoubao');
   let visibleDoubaoPhotos=[];
+  let doubaoShowingSelected=false, doubaoFilterScroll=0;
 
   function filteredDoubaoPhotos(groups) {
+    if (doubaoShowingSelected) return current.photos.filter(photo=>doubaoSelection.has(photo.id));
     const filter=$('doubaoPhotoFilter').value;
     const matches=window.gallerySearchMatcher(doubaoPhotoQuery.value);
     return current.photos.filter(photo=>{
@@ -1376,17 +1380,22 @@
     const pending=current.photos.filter(photo=>doubaoPhotoState(photo)==='todo').length;
     $('doubaoSelectionCount').textContent=doubaoCreating ? '正在准备 '+doubaoSelection.size+' 张照片…'
       : '已选择 '+doubaoSelection.size+' / '+current.photos.length+' 张'
-        +(doubaoPhotoQuery.value.trim() ? ' · 匹配 '+visibleDoubaoPhotos.length+' 张' : ' · 待整理 '+pending+' 张');
+        +(doubaoShowingSelected ? ' · 仅看已选'
+          : doubaoPhotoQuery.value.trim() ? ' · 匹配 '+visibleDoubaoPhotos.length+' 张' : ' · 待整理 '+pending+' 张');
     $('createDoubaoJob').disabled=doubaoCreating || !doubaoSelection.size;
-    $('selectPendingDoubao').disabled=doubaoCreating || !pending;
-    $('selectAllDoubao').disabled=doubaoCreating || !visibleDoubaoPhotos.length;
-    $('clearDoubao').disabled=doubaoCreating;
-    $('doubaoPhotoFilter').disabled=doubaoCreating;
-    doubaoPhotoQuery.disabled=doubaoCreating;
-    $('doubaoPhotos').inert=doubaoCreating;
+    const filtersDisabled=doubaoCreating || doubaoShowingSelected;
+    $('selectPendingDoubao').disabled=filtersDisabled || !pending;
+    $('selectAllDoubao').disabled=filtersDisabled || !visibleDoubaoPhotos.length;
+    $('clearDoubao').disabled=doubaoCreating || !doubaoSelection.size;
+    showSelectedDoubao.textContent=doubaoShowingSelected ? '返回筛选结果' : '定位已选';
+    showSelectedDoubao.disabled=doubaoCreating || (!doubaoShowingSelected && !doubaoSelection.size);
+    $('doubaoPhotoFilter').disabled=filtersDisabled;
+    doubaoPhotoQuery.disabled=filtersDisabled;
+    doubaoPhotoList.inert=doubaoCreating;
   }
 
   function renderDoubaoSelection() {
+    const scroll=doubaoPhotoList.scrollTop;
     const groups=new Map(visitGroups(current.draft).flatMap(group=>group.photos.map(photo=>[photo.id,group])));
     visibleDoubaoPhotos=filteredDoubaoPhotos(groups);
     const rows=visibleDoubaoPhotos.map(photo=>{
@@ -1401,7 +1410,18 @@
       selected.checked=doubaoSelection.has(photo.id);
       selected.onchange=()=>{
         if(selected.checked)doubaoSelection.add(photo.id);
-        else doubaoSelection.delete(photo.id);
+        else {
+          doubaoSelection.delete(photo.id);
+          if (doubaoShowingSelected) {
+            const next=(row.nextElementSibling || row.previousElementSibling)?.querySelector('input');
+            row.remove();
+            visibleDoubaoPhotos=visibleDoubaoPhotos.filter(item=>item.id!==photo.id);
+            if (!visibleDoubaoPhotos.length) renderDoubaoSelection();
+            else syncDoubaoSelection();
+            (next || showSelectedDoubao).focus({preventScroll:true});
+            return;
+          }
+        }
         syncDoubaoSelection();
       };
       const groupName=groups.get(photo.id)?.title || photo.meta.scene?.name;
@@ -1417,8 +1437,10 @@
       row.append(image,label);
       return row;
     });
-    if(!rows.length)rows.push(elem('li',doubaoPhotoQuery.value.trim()?'没有找到匹配的照片。':'当前状态下没有照片。','empty'));
-    $('doubaoPhotos').replaceChildren(...rows);
+    if(!rows.length)rows.push(elem('li',doubaoShowingSelected ? '还没有选中的照片。'
+      : doubaoPhotoQuery.value.trim() ? '没有找到匹配的照片。' : '当前状态下没有照片。','empty'));
+    doubaoPhotoList.replaceChildren(...rows);
+    doubaoPhotoList.scrollTop=scroll;
     syncDoubaoSelection();
   }
 
@@ -1426,6 +1448,8 @@
     if(!current?.photos.length || doubaoCreating)return;
     doubaoOpen=null;
     doubaoSelection.clear();
+    doubaoShowingSelected=false;
+    doubaoFilterScroll=0;
     doubaoPhotoQuery.value='';
     $('doubaoPhotoFilter').value=current.photos.some(photo=>doubaoPhotoState(photo)==='todo')?'todo':'all';
     $('doubaoError').textContent='';
@@ -1436,12 +1460,13 @@
     $('doubaoTask').hidden=true;
     $('doubaoAdoption').hidden=true;
     renderDoubaoSelection();
+    doubaoPhotoList.scrollTop=0;
     $('doubaoDialog').showModal();
     refreshJobs();
   };
   window.bindGallerySearch($('doubaoPhotoSearch'),doubaoPhotoQuery,()=>{
     renderDoubaoSelection();
-    $('doubaoPhotos').scrollTop=0;
+    doubaoPhotoList.scrollTop=0;
   });
   $('doubaoPhotoFilter').onchange=renderDoubaoSelection;
   $('selectPendingDoubao').onclick=()=>{
@@ -1455,7 +1480,17 @@
     visibleDoubaoPhotos.forEach(photo=>doubaoSelection.add(photo.id));
     renderDoubaoSelection();
   };
-  $('clearDoubao').onclick=()=>{doubaoSelection.clear();renderDoubaoSelection();};
+  $('clearDoubao').onclick=()=>{
+    doubaoSelection.clear();
+    renderDoubaoSelection();
+    if (doubaoShowingSelected) showSelectedDoubao.focus();
+  };
+  showSelectedDoubao.onclick=()=>{
+    if (!doubaoShowingSelected) doubaoFilterScroll=doubaoPhotoList.scrollTop;
+    doubaoShowingSelected=!doubaoShowingSelected;
+    renderDoubaoSelection();
+    doubaoPhotoList.scrollTop=doubaoShowingSelected ? 0 : doubaoFilterScroll;
+  };
 
   $('createDoubaoJob').onclick=async()=>{
     if($('createDoubaoJob').disabled)return;
@@ -2550,8 +2585,8 @@
       const panel=elem('section','','box review-group');
       panel.dataset.groupId=group.ref;
       panel.tabIndex=-1;
-      const head=elem('div','','review-group-head');
-      const actions=elem('div','','actions review-group-actions');
+      const head=elem('div','','review-group-head control-row');
+      const actions=elem('div','','actions review-group-actions control-row');
       panel.dataset.searchName=draft ? draft.name : group.loose ? '' : group.title;
       panel.dataset.searchKind=draft ? '待确认' : group.artifact ? '已归档' : '场景';
       panel.dataset.selectionName=group.title;
