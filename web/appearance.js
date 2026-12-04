@@ -1,20 +1,28 @@
 (() => {
-  const themes = {
-    celadon: ['青瓷宋韵', '宋体标题 · 青绿与淡金'],
-    catalog: ['典藏白', '清晰黑体 · 纸白与棕红'],
-    exhibition: ['深墨展厅', '粗体大标题 · 墨黑与陶橙'],
-    stone: ['浅灰石墨'],
-    jade: ['暖白墨绿'],
-    blue: ['冷白靛蓝'],
-    classic: ['原版暖白墨绿'],
+  const themeGroups = {
+    '新主题': {
+      cloud: ['云白微蓝', '云白与柔蓝 · 无衬线标题'],
+      porcelain: ['米白陶棕', '暖纸与陶棕 · 宋体标题'],
+      iris: ['雾灰黛紫', '雾灰与黛紫 · 紧凑排版'],
+    },
+    '其他主题': {
+      celadon: ['青瓷宋韵'],
+      catalog: ['典藏白'],
+      exhibition: ['深墨展厅'],
+      stone: ['浅灰石墨'],
+      jade: ['暖白墨绿'],
+      blue: ['冷白靛蓝'],
+      classic: ['原版暖白墨绿'],
+    },
   };
+  const themes = Object.assign({}, ...Object.values(themeGroups));
+  const defaultTheme = 'cloud';
   const preference = 'heritage-appearance';
   const root = document.documentElement;
-  const normalize = value => Object.hasOwn(themes, value) ? value : 'stone';
-  let selected = 'stone';
+  let selected = defaultTheme;
 
   function apply(value) {
-    selected = normalize(value);
+    selected = Object.hasOwn(themes, value) ? value : defaultTheme;
     root.dataset.appearance = selected;
   }
 
@@ -36,29 +44,40 @@
     choices.setAttribute('role', 'radiogroup');
     choices.setAttribute('aria-label', '界面主题');
     const options = new Map();
-    for (const [value, [name, description]] of Object.entries(themes)) {
-      const option = document.createElement('label');
-      const sample = document.createElement('span');
-      sample.className = 'appearance-swatch';
-      sample.dataset.appearance = value;
-      sample.setAttribute('aria-hidden', 'true');
-      const input = document.createElement('input');
-      const label = document.createElement('span');
-      label.textContent = name;
-      input.type = 'radio';
-      input.name = 'heritage-appearance';
-      input.value = value;
-      input.setAttribute('aria-label', name);
-      if (description) {
-        const note = document.createElement('small');
-        note.id = 'appearance-description-' + value;
-        note.textContent = description;
-        label.append(note);
-        input.setAttribute('aria-describedby', note.id);
+    for (const [heading, groupThemes] of Object.entries(themeGroups)) {
+      const group = document.createElement('div');
+      group.className = 'appearance-group';
+      group.setAttribute('role', 'group');
+      const title = document.createElement('p');
+      title.id = 'appearance-group-' + choices.childElementCount;
+      title.textContent = heading;
+      group.setAttribute('aria-labelledby', title.id);
+      group.append(title);
+      for (const [value, [name, description]] of Object.entries(groupThemes)) {
+        const option = document.createElement('label');
+        const sample = document.createElement('span');
+        sample.className = 'appearance-swatch';
+        sample.dataset.appearance = value;
+        sample.setAttribute('aria-hidden', 'true');
+        const input = document.createElement('input');
+        const label = document.createElement('span');
+        label.textContent = name;
+        input.type = 'radio';
+        input.name = 'heritage-appearance';
+        input.value = value;
+        input.setAttribute('aria-label', name);
+        if (description) {
+          const note = document.createElement('small');
+          note.id = 'appearance-description-' + value;
+          note.textContent = description;
+          label.append(note);
+          input.setAttribute('aria-describedby', note.id);
+        }
+        option.append(sample, label, input);
+        group.append(option);
+        options.set(value, input);
       }
-      option.append(sample, label, input);
-      choices.append(option);
-      options.set(value, input);
+      choices.append(group);
     }
 
     function syncMenu() {
