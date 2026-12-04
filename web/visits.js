@@ -46,7 +46,7 @@
   const visitGalleryQuery=$('visitGalleryQuery');
   let confirmableGroups=[], displayedConfirmableGroups=[], visitGalleryLoader, renderedVisitQuery='';
   let route = 0, importTimer, taskRefresh = 0;
-  let visitImportJobs=[], visitTaskTab;
+  let visitImportJobs=[];
   const visitName = visit => [visit.venue,visit.exhibition].filter(Boolean).join(' · ');
   const today = () => new Date().toLocaleDateString('sv-SE');
   const pageError = error => { $('pageError').textContent = error.message; };
@@ -82,7 +82,6 @@
     $('openVisitTasks').disabled=true;
     $('visitTaskNotice').hidden=true;
     visitImportJobs=[];
-    visitTaskTab=null;
     checkedGroups.clear();
     confirmableGroups=[];
     displayedConfirmableGroups=[];
@@ -1220,23 +1219,21 @@
 
   function visitTaskNotice() {
     const jobs=current.doubao_jobs || [];
-    if (jobs.some(job=>job.update_available)) return ['ai','有新结果'];
-    if (visitImportJobs.some(importInProgress)) return ['imports','导入中'];
+    if (jobs.some(job=>job.update_available)) return '有新结果';
+    if (visitImportJobs.some(importInProgress)) return '导入中';
     if (visitImportJobs.some(job=>job.state==='interrupted' || job.error || job.files.some(file=>
-      file.error || file.state==='failed' || file.trash?.startsWith('回收失败')))) return ['imports','待处理'];
-    if (jobs.some(job=>job.state==='invalid')) return ['ai','待处理'];
-    return [];
+      file.error || file.state==='failed' || file.trash?.startsWith('回收失败')))) return '待处理';
+    return jobs.some(job=>job.state==='invalid') ? '待处理' : '';
   }
 
   function updateVisitTaskNotice() {
-    const [,label]=visitTaskNotice();
+    const label=visitTaskNotice();
     const notice=$('visitTaskNotice');
-    notice.textContent=label || '';
+    notice.textContent=label;
     notice.hidden=!label;
   }
 
   function showVisitTaskTab(tab) {
-    visitTaskTab=tab;
     for (const [name,control,panel] of [
       ['imports','showImportRecords','importJobs'],['ai','showAiRecords','doubaoJobs'],['deleted','showDeletedPhotos','deletedPhotos'],
     ]) {
@@ -1254,7 +1251,7 @@
   $('showDeletedPhotos').onclick=()=>showVisitTaskTab('deleted');
   $('openVisitTasks').onclick=()=>{
     if (!current) return;
-    showVisitTaskTab(visitTaskNotice()[0] || visitTaskTab || 'imports');
+    showVisitTaskTab('ai');
     $('visitTasks').showModal();
   };
 
