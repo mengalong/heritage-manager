@@ -79,10 +79,17 @@ summary{cursor:pointer;color:var(--brand)}
 .doubao-photo-filter select{width:auto}
 .doubao-photo-state{margin-inline-start:6px}
 .doubao-photo-state[data-state=done]{color:var(--brand)}
-.doubao-result-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;margin:10px 0}
+#doubaoResult{margin-block:8px}
+.doubao-result-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;
+  gap:4px 10px;padding:4px 0;border-bottom:1px solid var(--line)}
 #doubaoResult details{padding:8px 10px;background:var(--editable);border-radius:var(--radius);overflow-wrap:anywhere}
+#doubaoResult .doubao-result-row>details{padding:0 6px;background:transparent}
+.doubao-result-row>details>summary{padding:4px 0;font-size:var(--text-control)}
 #doubaoResult li{overflow-wrap:anywhere}
-.doubao-result-row>.actions{align-items:flex-end;flex-direction:column;margin:4px 0}
+.doubao-result-row>.actions{justify-content:flex-end;gap:4px}
+.doubao-result-row>.actions>button,#reviewDoubaoAdoptionPhotos{
+  min-height:28px;padding:3px 7px;font-size:var(--text-small);white-space:nowrap}
+.doubao-result-row>.actions>button:not(.quiet){color:var(--brand);border-color:var(--control-line)}
 .doubao-new-result{margin-inline-start:8px;color:var(--brand)}
 .doubao-result-photos{grid-template-columns:repeat(auto-fill,minmax(min(100%,128px),1fr))}
 #doubaoVersion{width:auto;max-width:100%}
@@ -98,8 +105,11 @@ summary{cursor:pointer;color:var(--brand)}
 .doubao-change-list small{display:block;color:var(--muted)}
 .doubao-change-list .notes{margin:0}
 .doubao-adoption-footer{position:sticky;bottom:0;justify-content:space-between;background:var(--panel);padding:8px 0}
-@media(max-width:560px){.doubao-result-row{grid-template-columns:minmax(0,1fr)}
-  .doubao-result-row>.actions{align-items:center;flex-direction:row}.doubao-change-list :is(th,td){padding:5px}}
+@media(max-width:520px){.doubao-result-row{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.doubao-change-list :is(th,td){padding:5px}}
+@media(any-pointer:coarse){
+  .doubao-result-row>.actions>button,#reviewDoubaoAdoptionPhotos{min-height:40px}
+}
 progress{width:100%;accent-color:var(--brand)}
 .photo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,152px),1fr));gap:8px;margin:9px 0}
 .photo-card{background:var(--editable);overflow:hidden;border-radius:var(--radius);min-width:0}

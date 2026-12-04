@@ -1631,16 +1631,17 @@
       const row=elem('div','','doubao-result-row');
       const actions=elem('div','','actions');
       if (related.length) {
-        const regroup=button('调整照片分组',()=>openReviewFromDoubao(related.map(photo=>photo.id),group.draft_id && 'draft:'+group.draft_id));
+        const regroup=button('调整分组',()=>openReviewFromDoubao(related.map(photo=>photo.id),group.draft_id && 'draft:'+group.draft_id),'quiet');
         regroup.setAttribute('aria-haspopup','dialog');
         actions.append(regroup);
       }
       if(resultVersion && (archived.size || related.some(photo=>pending.has(photo.id)))){
         actions.append(button('回退到此版本',()=>openDoubaoAdoption(job.id,index,resultVersion)));
       } else if(!resultVersion && group.candidate_reason && remaining){
-        actions.append(button('采纳 AI 结果',()=>openDoubaoAdoption(job.id,index)));
+        actions.append(button('采纳结果',()=>openDoubaoAdoption(job.id,index)));
       }
-      row.append(details,actions);
+      row.append(details);
+      if (actions.childElementCount) row.append(actions);
       result.append(row);
     }
     for(const scene of job.result.scenes || []){
