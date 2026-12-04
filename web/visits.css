@@ -340,8 +340,7 @@ progress{width:100%;accent-color:var(--brand)}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
   clip-path:inset(50%);white-space:nowrap}
 #visitLibrary{container-type:inline-size}
-.library-back{display:inline-block;margin-bottom:8px;font-size:var(--text-control);text-decoration:none}
-.library-back:hover,.library-card-title:hover{text-decoration:underline;text-underline-offset:.18em}
+.library-card-title:hover{text-decoration:underline;text-underline-offset:.18em}
 .library-heading{gap:6px 16px}
 .library-heading h1{overflow-wrap:anywhere;min-width:0}
 .library-search{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;

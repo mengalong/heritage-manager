@@ -329,6 +329,20 @@ textarea { resize: vertical; font-size: var(--textarea-text); }
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.breadcrumbs { margin-bottom: 8px; color: var(--muted); font-size: var(--text-control); }
+.breadcrumbs ol { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; }
+.breadcrumbs li { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.breadcrumbs li:not(:first-child)::before {
+  content: "";
+  width: .38em;
+  height: .38em;
+  flex: none;
+  border-top: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+.breadcrumbs a { text-decoration: none; }
+.breadcrumbs a:hover { text-decoration: underline; text-underline-offset: .18em; }
 dialog {
   border: 1px solid var(--line);
   border-radius: var(--panel-radius);

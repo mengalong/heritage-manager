@@ -109,12 +109,12 @@ INSERT OR IGNORE INTO doubao_result_versions
 """
 
 ARCHIVE_VISIT_REFERENCES = """
-    SELECT visit,artifact FROM visit_artifacts
-    UNION SELECT p.visit,l.artifact FROM links l JOIN photos p ON p.id=l.photo
-    UNION SELECT visit,artifact FROM visit_research WHERE artifact IS NOT NULL
-    UNION SELECT d.visit,json_extract(g.value,'$.original_artifact')
+    SELECT visit,artifact,'visit' AS kind FROM visit_artifacts
+    UNION SELECT p.visit,l.artifact,'photo' FROM links l JOIN photos p ON p.id=l.photo
+    UNION SELECT visit,artifact,'research' FROM visit_research WHERE artifact IS NOT NULL
+    UNION SELECT d.visit,json_extract(g.value,'$.original_artifact'),'draft'
       FROM drafts d,json_each(d.groups) g WHERE json_extract(g.value,'$.original_artifact') IS NOT NULL
-    UNION SELECT d.visit,a.value FROM deleted_photos d,json_each(d.snapshot,'$.artifacts') a
+    UNION SELECT d.visit,a.value,'recycle' FROM deleted_photos d,json_each(d.snapshot,'$.artifacts') a
 """
 
 
@@ -670,7 +670,7 @@ class VisitLibrary:
             if aid not in artifacts:
                 raise ValueError('文物档案不存在')
             artifact = artifacts[aid]
-            artifact['can_delete'] = not self.archive_has_references(db,aid)
+            artifact['delete_blocker'] = self.archive_delete_blocker(db,aid)
             records = [dict(self.require_visit(db,vid)) for vid in artifact['visits']]
             records.sort(key=lambda visit:visit['date'])
             referenced = {row['photo'] for row in db.execute('SELECT photo FROM links WHERE artifact=?',(aid,))}
@@ -679,9 +679,18 @@ class VisitLibrary:
                 for visit in records]}
 
     @staticmethod
-    def archive_has_references(db,aid):
-        return db.execute(f'SELECT 1 FROM ({ARCHIVE_VISIT_REFERENCES}) WHERE artifact=? LIMIT 1',
-                          (aid,)).fetchone() is not None
+    def archive_delete_blocker(db,aid):
+        kinds = {row['kind'] for row in db.execute(
+            f'SELECT kind FROM ({ARCHIVE_VISIT_REFERENCES}) WHERE artifact=?',(aid,))}
+        for kind,reason in (
+            ('photo','本档案仍有关联照片，请先处理照片归属。'),
+            ('draft','待确认分组仍在引用本档案，请先处理该分组。'),
+            ('recycle','已删除照片仍可恢复到本档案，请先处理恢复记录。'),
+            ('research','仍有研究记录引用本档案，请先处理该记录。'),
+        ):
+            if kind in kinds:
+                return reason
+        return ''
 
     def delete_artifact(self,data):
         aid = data.get('id')
@@ -693,8 +702,13 @@ class VisitLibrary:
             if row:
                 if data.get('updated_at')!=row['updated_at']:
                     raise ValueError('档案资料已更新，请重新打开档案后核对')
-                if self.archive_has_references(db,aid):
-                    raise ValueError('这份档案仍有参观、照片、待确认分组或其他记录引用，暂不能删除')
+                if reason := self.archive_delete_blocker(db,aid):
+                    raise ValueError(reason)
+                visits = [link['visit'] for link in db.execute(
+                    'SELECT visit FROM visit_artifacts WHERE artifact=? ORDER BY visit',(aid,))]
+                if data.get('visits')!=visits:
+                    raise ValueError('关联的参观已更新，请重新打开档案后核对')
+                db.execute('DELETE FROM visit_artifacts WHERE artifact=?',(aid,))
                 db.execute('DELETE FROM artifacts WHERE id=?',(aid,))
         return {'ok':True}
 

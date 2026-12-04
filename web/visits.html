@@ -65,8 +65,16 @@
       <div id="visitContent"></div>
     </section>
     <section id="visitLibrary" aria-labelledby="libraryTitle" hidden>
-      <a id="libraryBack" class="library-back" href="/visits?library=1" hidden>← 返回筛选结果</a>
-      <a class="library-back" href="/gallery">← 文物图库</a>
+      <nav class="breadcrumbs" aria-label="面包屑">
+        <ol>
+          <li><a href="/gallery">文物图库</a></li>
+          <li>
+            <a id="libraryBack" href="/visits?library=1" hidden>文物档案</a>
+            <span id="libraryIndexCrumb" aria-current="page">文物档案</span>
+          </li>
+          <li id="libraryArchiveCrumb" hidden><span aria-current="page"></span></li>
+        </ol>
+      </nav>
       <div class="heading library-heading">
         <h1 id="libraryTitle">文物档案</h1>
         <div class="actions">
@@ -137,6 +145,7 @@
       </header>
       <p id="deleteArtifactTarget"></p>
       <p id="deleteArtifactEffects">这份档案的资料将永久删除。</p>
+      <ul id="deleteArtifactVisits" class="review-delete-effects" aria-label="将解除档案关联的参观" hidden></ul>
       <p id="deleteArtifactError" class="error" role="alert"></p>
       <div class="photo-remove-actions">
         <button type="button" id="cancelDeleteArtifact" data-close="deleteArtifactDialog" autofocus>取消</button>

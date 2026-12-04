@@ -3764,7 +3764,15 @@
   function openArtifactDeletion(artifact) {
     artifactDeletion={artifact,saving:false};
     $('deleteArtifactTarget').textContent='「'+artifact.name+'」';
-    $('deleteArtifactError').textContent='';
+    const visits=artifact.linked_visits;
+    const visitList=$('deleteArtifactVisits');
+    visitList.replaceChildren(...visits.map(visit=>elem('li',visit.date+' · '+visitName(visit))));
+    visitList.hidden=!visits.length;
+    $('deleteArtifactEffects').textContent=visits.length
+      ? '这份档案将永久删除，并解除它与下列参观的关联。'
+      : '这份档案的资料将永久删除。';
+    $('deleteArtifactError').textContent=artifact.delete_blocker || '';
+    confirmDeleteArtifact.disabled=Boolean(artifact.delete_blocker);
     deleteArtifactDialog.showModal();
   }
 
@@ -3774,13 +3782,14 @@
   $('deleteArtifactForm').onsubmit=async event=>{
     event.preventDefault();
     const deletion=artifactDeletion;
-    if (!deletion || deletion.saving) return;
+    if (!deletion || confirmDeleteArtifact.disabled) return;
     const {artifact}=deletion, version=route;
     deletion.saving=true;
     confirmDeleteArtifact.disabled=cancelDeleteArtifact.disabled=true;
     $('deleteArtifactError').textContent='';
     try {
-      await api('delete-artifact',{id:artifact.id,updated_at:artifact.updated_at,confirm:true});
+      const visits=artifact.linked_visits.map(visit=>visit.id).sort();
+      await api('delete-artifact',{id:artifact.id,updated_at:artifact.updated_at,visits,confirm:true});
       if (route!==version) return;
       deleteArtifactDialog.close();
       history.replaceState(null,'',libraryHref());
@@ -3793,7 +3802,10 @@
       if (route===version) $('deleteArtifactError').textContent=error.message;
     } finally {
       deletion.saving=false;
-      confirmDeleteArtifact.disabled=cancelDeleteArtifact.disabled=false;
+      if (artifactDeletion===deletion) {
+        confirmDeleteArtifact.disabled=Boolean(artifact.delete_blocker);
+        cancelDeleteArtifact.disabled=false;
+      }
     }
   };
 
@@ -3809,7 +3821,7 @@
     $('libraryTitle').textContent=artifact.name;
     const actions=archiveActions(artifact,allPhotos);
     actions[1].disabled=!allPhotos.photos.length;
-    if (artifact.can_delete) {
+    if (!allPhotos.photos.length) {
       const remove=button('删除档案',()=>openArtifactDeletion(artifact),'quiet danger');
       remove.setAttribute('aria-haspopup','dialog');
       actions.push(remove);
@@ -3888,14 +3900,22 @@
     }
   };
 
+  function renderLibraryBreadcrumb(id,name='') {
+    const back=$('libraryBack'), currentCrumb=$('libraryArchiveCrumb');
+    back.hidden=!id;
+    back.href=libraryHref();
+    $('libraryIndexCrumb').hidden=Boolean(id);
+    currentCrumb.hidden=!name;
+    currentCrumb.firstElementChild.textContent=name;
+  }
+
   async function showLibrary(params,version,{restore=false,catalog=null,record=null}={}) {
     const id=params.get('artifact');
     if (!restore) {
       librarySearch=readLibrarySearch(params);
       $('libraryToolbar').hidden=true;
       $('libraryArchiveActions').hidden=true;
-      $('libraryBack').hidden=!id;
-      $('libraryBack').href=libraryHref();
+      renderLibraryBreadcrumb(id);
       $('libraryTitle').textContent='文物档案';
       $('libraryContent').replaceChildren(elem('p','正在加载…','muted'));
     }
@@ -3906,8 +3926,7 @@
     catalogData=data;
     librarySearch=readLibrarySearch(params);
     $('libraryToolbar').hidden=Boolean(id);
-    $('libraryBack').hidden=!id;
-    $('libraryBack').href=libraryHref();
+    renderLibraryBreadcrumb(id,archive?.artifact?.name);
     $('libraryArchiveActions').hidden=!id;
     if (id) renderLibraryArchive(archive,restore);
     else {
