@@ -405,12 +405,11 @@ body:has(#libraryFilterDialog[open]){overflow:hidden}
 }
 #visitReview{width:min(94vw,960px);padding:clamp(10px,1.4vw,16px);background:var(--paper)}
 #visitReview[open]{display:flex;flex-direction:column;overflow:hidden}
-.review-header{--review-field-width:14rem;--review-action-width:7rem;--review-gap:8px;--review-control-height:36px;
+.review-header{--review-field-width:clamp(10rem,21vw,13rem);--review-action-width:7rem;--review-gap:8px;--review-control-height:36px;
   flex:none;padding-bottom:10px;border-bottom:1px solid var(--line)}
-.review-heading{display:grid;grid-template-columns:minmax(0,1fr) var(--review-field-width) var(--review-action-width);
-  align-items:center;gap:var(--review-gap)}
+.review-heading{display:flex;align-items:center;gap:12px}
 .review-heading h2{margin:0}
-.review-heading #closeReview{justify-self:end;white-space:nowrap}
+.review-heading #closeReview{margin-inline-start:auto;white-space:nowrap}
 .review-search{position:relative;min-width:0}
 .review-header :is(#reviewQuery,#groupDestination,#groupDestinationQuery,#closeReview,#reviewControls button:not(.review-search-results button)){
   height:var(--review-control-height);min-height:var(--review-control-height);
@@ -428,10 +427,12 @@ body:has(#libraryFilterDialog[open]){overflow:hidden}
 .review-search-results button small{color:var(--muted);white-space:nowrap;flex:none}
 .review-search-results button:focus-visible{outline-offset:-2px}
 #reviewGroups>.review-group:focus{outline:2px solid var(--accent);outline-offset:-2px}
-#reviewControls{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;
+#reviewControls{display:flex;flex-wrap:wrap;align-items:center;
   gap:var(--review-gap);margin-top:var(--review-gap)}
+#reviewSearch{flex:0 1 var(--review-field-width)}
 #reviewControls>.actions{gap:var(--review-gap)}
-.review-move{display:grid;grid-template-columns:var(--review-field-width) var(--review-action-width);gap:var(--review-gap);min-width:0}
+.review-move{display:grid;grid-template-columns:minmax(0,var(--review-field-width)) var(--review-action-width);
+  gap:var(--review-gap);min-width:0;max-width:100%;margin-inline-start:auto}
 .review-move>button{white-space:nowrap}
 #groupDestination{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:start}
 #groupDestinationLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -440,17 +441,11 @@ body:has(#libraryFilterDialog[open]){overflow:hidden}
 #groupDestinationMatches{overflow:auto;overscroll-behavior:contain}
 #groupDestinationMatches button[aria-current]{background:var(--editable)}
 #reviewCount,#reviewStatus{font-size:var(--text-small)}
-#reviewCount{justify-self:end;white-space:nowrap}
+#reviewCount{white-space:nowrap}
 #reviewStatus:not(:empty){margin-top:5px}
-@media(max-width:690px){
-  #reviewControls{grid-template-columns:minmax(0,1fr) auto}
-  .review-move{grid-column:1/-1;justify-self:end}
-}
 @media(max-width:500px){
-  .review-heading{grid-template-columns:minmax(0,1fr) auto}
-  .review-heading #closeReview{grid-area:1/2}
-  .review-heading>.review-search{grid-column:1/-1}
-  .review-move{justify-self:stretch;grid-template-columns:minmax(0,1fr) var(--review-action-width)}
+  #reviewSearch{flex-basis:100%}
+  .review-move{width:100%;grid-template-columns:minmax(0,1fr) var(--review-action-width)}
 }
 .review-delete-effects{margin:8px 0 0;padding-inline-start:1.35em}
 .review-delete-effects li+li{margin-top:5px}

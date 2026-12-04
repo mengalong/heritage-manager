@@ -275,6 +275,10 @@
     <header class="review-header">
       <div class="review-heading">
         <h2 id="reviewTitle">分组管理</h2>
+        <p id="reviewCount" role="status" class="muted"></p>
+        <button id="closeReview" type="button" class="quiet" data-close="visitReview" autofocus>关闭</button>
+      </div>
+      <div id="reviewControls">
         <form id="reviewSearch" class="review-search" role="search" aria-label="搜索分组">
           <label for="reviewQuery" class="visually-hidden">搜索文物名称</label>
           <input id="reviewQuery" type="search" placeholder="搜索文物名称" aria-controls="reviewSearchResults" autocomplete="off">
@@ -284,13 +288,9 @@
           </div>
           <p id="reviewSearchStatus" class="visually-hidden" role="status"></p>
         </form>
-        <button id="closeReview" type="button" class="quiet" data-close="visitReview" autofocus>关闭</button>
-      </div>
-      <div id="reviewControls">
         <div class="actions" role="group" aria-label="管理分组">
           <button id="newGroup">新增分组</button><button id="saveGroups">保存名称与展签</button>
         </div>
-        <p id="reviewCount" role="status" class="muted"></p>
         <div class="review-move" role="group" aria-label="移动已选照片">
           <div id="groupDestinationPicker" class="review-search">
             <button type="button" id="groupDestination" aria-expanded="false" aria-controls="groupDestinationPanel">

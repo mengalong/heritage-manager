@@ -2630,7 +2630,6 @@
     reviewBusy=true;
     $('closeReview').disabled=true;
     $('reviewControls').inert=true;
-    reviewSearch.inert=true;
     $('reviewGroups').inert=true;
     errorOutput.textContent='';
     try { return await action(); }
@@ -2639,7 +2638,6 @@
       reviewBusy=false;
       $('closeReview').disabled=false;
       $('reviewControls').inert=false;
-      reviewSearch.inert=false;
       $('reviewGroups').inert=false;
       $('moveGroupPhotos').disabled = !reviewedSelection.size || !reviewDestination;
     }
