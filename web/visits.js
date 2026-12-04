@@ -1647,7 +1647,9 @@
       if(resultVersion && (archived.size || related.some(photo=>pending.has(photo.id)))){
         actions.append(button('回退到此版本',()=>openDoubaoAdoption(job.id,index,resultVersion)));
       } else if(!resultVersion && group.candidate_reason && remaining){
-        actions.append(button('采纳结果',()=>openDoubaoAdoption(job.id,index)));
+        const adopt=button('采纳结果',()=>openDoubaoAdoption(job.id,index));
+        adopt.dataset.doubaoAdopt='';
+        actions.append(adopt);
       }
       row.append(details);
       if (actions.childElementCount) row.append(actions);
@@ -1743,15 +1745,29 @@
     };
   }
 
-  function restoreDoubaoResultPosition({group,position}) {
+  function restoreDoubaoResultPosition({group,position},{advance=false}={}) {
     const dialog=$('doubaoDialog');
     const sections=doubaoResultSections();
     sections.forEach((section,index)=>section.open=Boolean(position.expanded[index]));
     const entry=sections[group];
-    entry?.querySelector('summary')?.focus({preventScroll:true});
     dialog.scrollTop=entry
       ? dialog.scrollTop+entry.getBoundingClientRect().top-dialog.getBoundingClientRect().top-position.offset
       : position.scrollTop;
+    if (advance) {
+      for (const section of sections.slice(group)) {
+        const action=section.parentElement.querySelector(':scope > .actions > [data-doubao-adopt]');
+        if (!action) continue;
+        if (section!==entry) {
+          const bounds=dialog.getBoundingClientRect();
+          const offset=section.getBoundingClientRect().top-bounds.top-16;
+          const overflow=action.getBoundingClientRect().bottom-bounds.bottom+12;
+          dialog.scrollTop+=Math.max(0,offset,overflow);
+        }
+        action.focus({preventScroll:true});
+        return;
+      }
+    }
+    entry?.querySelector('summary')?.focus({preventScroll:true});
   }
 
   async function openDoubaoAdoption(job,group,resultVersion=null) {
@@ -1955,7 +1971,7 @@
           renderDoubaoResult(view.job,resultVersion);
         }
         $('doubaoTaskStatus').textContent+=' · 本次'+(resultVersion?'回退 ':'更新 ')+saved.updated+' 项';
-        restoreDoubaoResultPosition(adoption);
+        restoreDoubaoResultPosition(adoption,{advance:!resultVersion});
       }
     } catch(error){$('doubaoError').textContent=error.message;}
     finally {adoption.saving=false;form.inert=false;}
