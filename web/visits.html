@@ -79,6 +79,7 @@
           <label for="libraryQuery" class="visually-hidden">搜索文物</label>
           <input id="libraryQuery" type="search" placeholder="搜索名称、器类或遗址" maxlength="160">
           <button id="openLibraryFilters" type="button" aria-haspopup="dialog">筛选</button>
+          <button id="libraryNoPhotos" type="button" aria-pressed="false">仅看无照片</button>
         </div>
         <div id="libraryCriteria" class="actions library-criteria" role="group" aria-label="已选筛选条件" hidden></div>
         <div class="heading library-results">
@@ -86,6 +87,7 @@
           <label>排序 <select id="librarySort"><option value="recent">最近参观</option><option value="era">年代从早到晚</option></select></label>
         </div>
       </section>
+      <p id="libraryArchiveStatus" role="status"></p>
       <div id="libraryContent"></div>
     </section>
   </main>
@@ -126,6 +128,21 @@
       <button id="resetLibraryFilters" type="button">清空条件</button>
       <button id="applyLibraryFilters" class="primary" type="button">查看文物</button>
     </div>
+  </dialog>
+  <dialog id="deleteArtifactDialog" class="photo-remove-confirm" aria-labelledby="deleteArtifactTitle" aria-describedby="deleteArtifactTarget deleteArtifactEffects">
+    <form id="deleteArtifactForm">
+      <header class="dialog-heading">
+        <h2 id="deleteArtifactTitle">删除文物档案</h2>
+        <button type="button" class="quiet dialog-close" data-close="deleteArtifactDialog">关闭</button>
+      </header>
+      <p id="deleteArtifactTarget"></p>
+      <p id="deleteArtifactEffects">这份档案的资料将永久删除。</p>
+      <p id="deleteArtifactError" class="error" role="alert"></p>
+      <div class="photo-remove-actions">
+        <button type="button" id="cancelDeleteArtifact" data-close="deleteArtifactDialog" autofocus>取消</button>
+        <button type="submit" id="confirmDeleteArtifact" class="danger">确认删除档案</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="visitEditor" aria-labelledby="visitEditorTitle">
     <form id="visitForm">

@@ -108,6 +108,15 @@ INSERT OR IGNORE INTO doubao_result_versions
  AND NOT EXISTS (SELECT 1 FROM doubao_result_versions WHERE job=doubao_jobs.id);
 """
 
+ARCHIVE_VISIT_REFERENCES = """
+    SELECT visit,artifact FROM visit_artifacts
+    UNION SELECT p.visit,l.artifact FROM links l JOIN photos p ON p.id=l.photo
+    UNION SELECT visit,artifact FROM visit_research WHERE artifact IS NOT NULL
+    UNION SELECT d.visit,json_extract(g.value,'$.original_artifact')
+      FROM drafts d,json_each(d.groups) g WHERE json_extract(g.value,'$.original_artifact') IS NOT NULL
+    UNION SELECT d.visit,a.value FROM deleted_photos d,json_each(d.snapshot,'$.artifacts') a
+"""
+
 
 def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec='milliseconds')
@@ -388,15 +397,8 @@ class VisitLibrary:
                 WHERE d.visit<>:visit AND json_extract(d.snapshot,'$.photo.asset')=a.hash)
             ORDER BY a.hash
         """,{'visit':vid})]
-        archives = [row['artifact'] for row in db.execute("""
-            WITH uses AS (
-                SELECT visit,artifact FROM visit_artifacts
-                UNION SELECT p.visit,l.artifact FROM links l JOIN photos p ON p.id=l.photo
-                UNION SELECT visit,artifact FROM visit_research WHERE artifact IS NOT NULL
-                UNION SELECT d.visit,json_extract(g.value,'$.original_artifact')
-                  FROM drafts d,json_each(d.groups) g WHERE json_extract(g.value,'$.original_artifact') IS NOT NULL
-                UNION SELECT d.visit,a.value FROM deleted_photos d,json_each(d.snapshot,'$.artifacts') a
-            )
+        archives = [row['artifact'] for row in db.execute(f"""
+            WITH uses AS ({ARCHIVE_VISIT_REFERENCES})
             SELECT artifact FROM uses WHERE visit=:visit
             EXCEPT SELECT artifact FROM uses WHERE visit<>:visit
             ORDER BY artifact
@@ -668,12 +670,33 @@ class VisitLibrary:
             if aid not in artifacts:
                 raise ValueError('文物档案不存在')
             artifact = artifacts[aid]
+            artifact['can_delete'] = not self.archive_has_references(db,aid)
             records = [dict(self.require_visit(db,vid)) for vid in artifact['visits']]
             records.sort(key=lambda visit:visit['date'])
             referenced = {row['photo'] for row in db.execute('SELECT photo FROM links WHERE artifact=?',(aid,))}
             return {'artifact':artifact,'records':[
                 {'visit':visit,'photos':[photo for photo in self.photo_rows(db,visit['id']) if photo['id'] in referenced]}
                 for visit in records]}
+
+    @staticmethod
+    def archive_has_references(db,aid):
+        return db.execute(f'SELECT 1 FROM ({ARCHIVE_VISIT_REFERENCES}) WHERE artifact=? LIMIT 1',
+                          (aid,)).fetchone() is not None
+
+    def delete_artifact(self,data):
+        aid = data.get('id')
+        if not isinstance(aid,str) or not re.fullmatch(r'[0-9a-f]{32}',aid) or data.get('confirm') is not True:
+            raise ValueError('请确认删除此文物档案')
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT updated_at FROM artifacts WHERE id=?',(aid,)).fetchone()
+            if row:
+                if data.get('updated_at')!=row['updated_at']:
+                    raise ValueError('档案资料已更新，请重新打开档案后核对')
+                if self.archive_has_references(db,aid):
+                    raise ValueError('这份档案仍有参观、照片、待确认分组或其他记录引用，暂不能删除')
+                db.execute('DELETE FROM artifacts WHERE id=?',(aid,))
+        return {'ok':True}
 
     def pinned(self):
         with self.db() as db:

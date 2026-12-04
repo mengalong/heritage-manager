@@ -257,6 +257,24 @@ server.main()
             assert remaining['artifact']['name']=='测试陶盆'
             assert [record['visit']['id'] for record in remaining['records']]==[other]
             assert [visit['id'] for visit in remaining['artifact']['linked_visits']]==[other]
+            assert not remaining['artifact']['can_delete']
+            post('delete-artifact',ok=False,id=pottery,updated_at=remaining['artifact']['updated_at'],confirm=True)
+            orphan='ab'*16
+            database=app/'文博足迹'/'档案.sqlite3'
+            with sqlite3.connect(database) as db:
+                db.execute('INSERT INTO artifacts VALUES (?,?,?)',
+                           (orphan,json.dumps({'name':'测试空档案'},ensure_ascii=False),''))
+                db.execute('INSERT INTO visit_artifacts (visit,artifact) VALUES (?,?)',(vid,orphan))
+            assert not get('artifact',id=orphan)['artifact']['can_delete']
+            post('delete-artifact',ok=False,id=orphan,updated_at='',confirm=True)
+            with sqlite3.connect(database) as db:
+                db.execute('DELETE FROM visit_artifacts WHERE artifact=?',(orphan,))
+            assert get('artifact',id=orphan)['artifact']['can_delete']
+            post('delete-artifact',ok=False,id=orphan,updated_at='')
+            post('delete-artifact',ok=False,id=orphan,updated_at='旧资料',confirm=True)
+            post('delete-artifact',id=orphan,updated_at='',confirm=True)
+            assert orphan not in [item['id'] for item in get('catalog')['items']]
+            assert get('detail',id=vid)==removed
             assert len(list((app/'文博足迹'/'原图').rglob('*.png')))==3
             # Direct batch confirmation can consume legacy suggestions without reopening the editor.
             with sqlite3.connect(app/'文博足迹'/'档案.sqlite3') as db:

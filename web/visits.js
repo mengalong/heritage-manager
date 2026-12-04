@@ -76,7 +76,10 @@
     $('pageError').textContent = '';
     $('visitListStatus').textContent = '';
     $('galleryStatus').textContent = '';
-    for (const id of ['doubaoSceneReview','visitReview','doubaoDialog','deleteAiTaskDialog','visitTasks']) if ($(id).open) $(id).close();
+    for (const id of ['doubaoSceneReview','visitReview','doubaoDialog','deleteAiTaskDialog','visitTasks','deleteArtifactDialog']) {
+      if ($(id).open) $(id).close();
+    }
+    $('libraryArchiveStatus').textContent='';
     $('visitTasksError').textContent='';
     $('visitTasksStatus').hidden=true;
     $('openVisitTasks').disabled=true;
@@ -3507,15 +3510,17 @@
 
   function readLibrarySearch(params) {
     const filters=new Map(libraryFacets.map(key=>[key,new Set(params.getAll(key))]));
-    return {filters,query:(params.get('q') || '').slice(0,160),sort:params.get('sort')==='era' ? 'era' : 'recent'};
+    return {filters,query:(params.get('q') || '').slice(0,160),sort:params.get('sort')==='era' ? 'era' : 'recent',
+      noPhotos:params.get('no_photos')==='1'};
   }
 
   function libraryHref(id='') {
-    const {query,sort,filters}=librarySearch;
+    const {query,sort,filters,noPhotos}=librarySearch;
     const params=new URLSearchParams({library:'1'});
     if (id) params.set('artifact',id);
     if (query.trim()) params.set('q',query.trim());
     if (sort==='era') params.set('sort',sort);
+    if (noPhotos) params.set('no_photos','1');
     for (const [key,values] of filters) for (const value of values) params.append(key,value);
     return '/visits?'+params;
   }
@@ -3524,6 +3529,7 @@
     const terms=librarySearch.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const active=[...filters].filter(([,values])=>values.size);
     return catalogData.items.filter(item=>{
+      if (librarySearch.noPhotos && item.photo_count) return false;
       if (!active.every(([key,values])=>values.has(item[key]))) return false;
       const words=[item.name,item.kind,item.site].filter(Boolean).join(' ').toLowerCase();
       return terms.every(term=>words.includes(term));
@@ -3628,6 +3634,10 @@
     librarySearch.sort=$('librarySort').value;
     updateLibraryResults();
   };
+  $('libraryNoPhotos').onclick=()=>{
+    librarySearch.noPhotos=!librarySearch.noPhotos;
+    updateLibraryResults();
+  };
 
   function libraryLink(label,href,action,className='') {
     const link=elem('a',label,className);
@@ -3687,7 +3697,8 @@
       },'library-chip')));
     const filterButton=$('openLibraryFilters');
     filterButton.textContent=chips.length ? '筛选（'+chips.length+'）' : '筛选';
-    const filtered=chips.length || librarySearch.query.trim();
+    $('libraryNoPhotos').setAttribute('aria-pressed',String(librarySearch.noPhotos));
+    const filtered=chips.length || librarySearch.query.trim() || librarySearch.noPhotos;
     if (filtered) chips.push(button('清空条件',()=>{
       librarySearch=readLibrarySearch(new URLSearchParams({sort:librarySearch.sort}));
       $('libraryQuery').value='';
@@ -3745,6 +3756,47 @@
     return context.records?.find(entry=>entry.visit.id===photo.visit)?.visit || context.visit;
   }
 
+  const deleteArtifactDialog=$('deleteArtifactDialog');
+  const confirmDeleteArtifact=$('confirmDeleteArtifact');
+  const cancelDeleteArtifact=$('cancelDeleteArtifact');
+  let artifactDeletion;
+
+  function openArtifactDeletion(artifact) {
+    artifactDeletion={artifact,saving:false};
+    $('deleteArtifactTarget').textContent='「'+artifact.name+'」';
+    $('deleteArtifactError').textContent='';
+    deleteArtifactDialog.showModal();
+  }
+
+  deleteArtifactDialog.addEventListener('cancel',event=>{
+    if (artifactDeletion?.saving) event.preventDefault();
+  });
+  $('deleteArtifactForm').onsubmit=async event=>{
+    event.preventDefault();
+    const deletion=artifactDeletion;
+    if (!deletion || deletion.saving) return;
+    const {artifact}=deletion, version=route;
+    deletion.saving=true;
+    confirmDeleteArtifact.disabled=cancelDeleteArtifact.disabled=true;
+    $('deleteArtifactError').textContent='';
+    try {
+      await api('delete-artifact',{id:artifact.id,updated_at:artifact.updated_at,confirm:true});
+      if (route!==version) return;
+      deleteArtifactDialog.close();
+      history.replaceState(null,'',libraryHref());
+      await openRoute();
+      if (route===version+1) {
+        $('libraryArchiveStatus').textContent='已删除档案「'+artifact.name+'」。';
+        $('libraryQuery').focus({preventScroll:true});
+      }
+    } catch (error) {
+      if (route===version) $('deleteArtifactError').textContent=error.message;
+    } finally {
+      deletion.saving=false;
+      confirmDeleteArtifact.disabled=cancelDeleteArtifact.disabled=false;
+    }
+  };
+
   function renderLibraryArchive(record,restore=false) {
     const {artifact,records}=record;
     if (activeLibraryArchive?.id!==artifact.id) activeLibraryArchive={id:artifact.id,visitId:'',photoId:''};
@@ -3757,6 +3809,11 @@
     $('libraryTitle').textContent=artifact.name;
     const actions=archiveActions(artifact,allPhotos);
     actions[1].disabled=!allPhotos.photos.length;
+    if (artifact.can_delete) {
+      const remove=button('删除档案',()=>openArtifactDeletion(artifact),'quiet danger');
+      remove.setAttribute('aria-haspopup','dialog');
+      actions.push(remove);
+    }
     $('libraryArchiveActions').replaceChildren(...actions);
     const content=$('libraryContent');
     const archive=archivePanel(artifact,allPhotos,{compact:true});
