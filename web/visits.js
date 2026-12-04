@@ -1301,7 +1301,7 @@
 
   function openAiTaskDeletion(job,label) {
     aiTaskDeletion={job,visit:current.visit.id,route};
-    $('deleteAiTaskTarget').textContent=label;
+    $('deleteAiTaskTarget').replaceChildren(label,elem('br'),'任务 ID ',elem('code',job.id));
     $('deleteAiTaskError').textContent='';
     deleteAiDialog.showModal();
   }
@@ -1348,7 +1348,9 @@
       const title=date+' · '+job.count+' 张';
       const label=elem('strong',title);
       if(job.update_available)label.append(elem('small','有新结果','status-chip doubao-new-result'));
-      summary.append(label,elem('p',doubaoStatus(job)));
+      const taskId=elem('p','任务 ID ');
+      taskId.append(elem('code',job.id));
+      summary.append(label,taskId,elem('p',doubaoStatus(job)));
       const actions=elem('div','','actions');
       const remove=button('删除任务',()=>openAiTaskDeletion(job,title),'quiet danger');
       remove.setAttribute('aria-haspopup','dialog');
