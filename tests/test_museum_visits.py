@@ -416,6 +416,11 @@ server.main()
             assert '详细考古背景、原用途、完整铭文及释读填对应字段' in job['prompt']
             assert '区分照片所见、展签记载与有出处的解释' in job['prompt']
             assert '同名或近名文物必须结合出土地、馆藏编号' in job['prompt']
+            assert '### 核对同框展签' in job['prompt']
+            assert '优先找器物旁编号与展签编号' in job['prompt']
+            assert '距离最近、文字最清楚或位置在正下方，均不足以单独确认' in job['prompt']
+            assert '包含展签的全景照仍按画面用途标记为全景' in job['prompt']
+            assert '档案字段只填有证据的共通信息' in job['prompt']
             assert '石峁遗址皇城台出土的陶鹰与中国国家博物馆的仰韶文化陶鹰鼎是不同文物' in job['prompt']
             assert '不能当作单件文物的精确起止年份' in job['prompt']
             assert '填写便于检索和筛选的通行地点名，例如「石峁遗址」' in job['prompt']
@@ -611,6 +616,7 @@ server.main()
             assert len(get('detail',id=doubao_visit)['doubao_jobs'])==job_count+1
             assert single['review_photo'] and [p['photo'] for p in single['photos']]==[photo3]
             assert '只复核清单中的这一张照片' in single['prompt']
+            assert '### 核对同框展签' in single['prompt']
             reference,=json.loads((Path(single['directory'])/'现有档案.json').read_text(encoding='utf-8'))
             assert reference=={'status':'待确认','photos':['P001'],'fields':{'name':'人工分组'}}
             reply(single,[{'fields':{'name':'识别候选'},'photos':[{'id':'P001','description':'单图复核说明'}]}],[])
