@@ -632,16 +632,26 @@ server.main()
             post('save-photo',id=photo3,description='')
 
             batch=post('create-doubao-job',visit=doubao_visit,photos=[photo3])
-            reply(batch,[{'fields':{'name':'候选组名','technique':'手制'},'photos':[{'id':'P001'}]}],[])
+            reply(batch,[{'fields':{'name':'候选组名','technique':'手制'},'photos':[{'id':'P001'}],
+                          'sources':[{'title':'AI 工艺来源','url':source_url,'fields':['technique']}]}],[])
             assert completed(batch,'done')['candidates']==1
             assert get('detail',id=doubao_visit)['draft']['groups']==saved['groups']
             arguments_batch={'visit':doubao_visit,'job':batch['id'],'group':0}
             batch_target,=get('doubao-candidate',**arguments_batch)['targets']
+            editable={change['id']:change for change in batch_target['changes']}
+            assert editable['artifact:catalog']['suggested'] is None
+            edits={'artifact:technique':'人工核对工艺','artifact:catalog':'馆藏编号 023',photo3+':notes':'人工照片备注'}
+            post('adopt-doubao-result',ok=False,**arguments_batch,target=batch_target['id'],
+                 version=batch_target['version'],changes=['artifact:technique'],edits=edits)
             assert post('adopt-doubao-result',**arguments_batch,target=batch_target['id'],
-                        version=batch_target['version'],changes=['artifact:technique'])['updated']==1
-            updated_draft=get('detail',id=doubao_visit)['draft']
+                        version=batch_target['version'],changes=list(edits),edits=edits)['updated']==3
+            updated=get('detail',id=doubao_visit)
+            updated_draft=updated['draft']
             updated_group,=updated_draft['groups']
-            assert updated_group['fields']['technique']=='手制'
+            assert updated_group['fields']['technique']=='人工核对工艺'
+            assert updated_group['fields']['catalog']=='馆藏编号 023'
+            assert not updated_group['fields'].get('sources')
+            assert next(item for item in updated['photos'] if item['id']==photo3)['meta']['notes']=='人工照片备注'
             assert updated_group['name']=='人工分组' and updated_group['photos']==[photo3]
             post('save-groups',visit=doubao_visit,revision=updated_draft['revision'],groups=[])
             scene_task=post('create-doubao-job',visit=doubao_visit,photos=[photo1,photo3])

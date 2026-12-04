@@ -4,12 +4,13 @@
   const sources=document.querySelectorAll('.gallery-sources [data-source]');
   const preview=$('galleryPreview');
   const image=$('galleryPhoto');
+  const stage=image.parentElement;
   const search=$('galleryQuery');
   const cards=$('galleryPhotos');
   const more=$('galleryMore');
   const loader=window.createGalleryLoader();
   let photos=[], displayed=[], position=0, selectedSource='all';
-  let rendered=0, renderedQuery='';
+  let rendered=0, renderedQuery='', angle=0;
 
   function imageURL(photo,{thumbnail=false,info=false}={}) {
     const params=new URLSearchParams(thumbnail ? {thumb:'1'} : {});
@@ -43,8 +44,18 @@
     $('galleryPhotoError').hidden=true;
     image.alt=photo.name;
     image.src=imageURL(photo);
+    angle=0;
     if (!preview.open) preview.showModal();
+    applyRotation();
   }
+
+  function applyRotation() {
+    window.fitPreviewRotation(image,stage,angle);
+    image.style.setProperty('--preview-angle',angle+'deg');
+  }
+  $('galleryRotateLeft').onclick=()=>{angle=(angle-90)%360;applyRotation();};
+  $('galleryRotateRight').onclick=()=>{angle=(angle+90)%360;applyRotation();};
+  new ResizeObserver(()=>{if(preview.open)applyRotation();}).observe(stage);
 
   function render(source) {
     selectedSource=source;

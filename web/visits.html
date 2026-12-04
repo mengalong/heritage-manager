@@ -220,8 +220,14 @@
       <div id="doubaoCompareControls" class="actions">
         <button id="doubaoSelectChanges" type="button">全选变化</button>
         <button id="doubaoClearChanges" type="button">清空选择</button>
+        <button id="doubaoToggleFields" type="button" aria-pressed="false">显示全部字段</button>
       </div>
       <div id="doubaoChanges"></div>
+      <details id="doubaoSourceChanges" hidden>
+        <summary>资料出处</summary>
+        <label class="checkbox"><input id="doubaoUseEditedSources" type="checkbox"> 保存下方的出处列表</label>
+        <div id="doubaoSourceEditor"></div>
+      </details>
       <div class="actions doubao-adoption-footer">
         <span id="doubaoAdoptionCount" class="muted" role="status"></span>
         <button id="doubaoAdoptionSave" type="submit" class="primary">确认更新所选字段</button>
@@ -356,7 +362,9 @@
             <button id="previousVisitPhotoSide" type="button" aria-label="大图上一张" title="上一张"><span aria-hidden="true">◀</span></button>
             <button id="nextVisitPhotoSide" type="button" aria-label="大图下一张" title="下一张"><span aria-hidden="true">▶</span></button>
           </div>
-          <div class="actions viewer-zoom" role="group" aria-label="缩放">
+          <div class="actions viewer-zoom" role="group" aria-label="旋转和缩放">
+            <button id="photoRotateLeft" type="button" aria-label="向左旋转" title="向左旋转 90°">↶</button>
+            <button id="photoRotateRight" type="button" aria-label="向右旋转" title="向右旋转 90°">↷</button>
             <button id="photoZoomOut" type="button" aria-label="缩小">−</button><button id="photoFit" type="button">适应窗口</button>
             <button id="photoZoomIn" type="button" aria-label="放大">＋</button><output id="photoPercent" aria-live="polite">100%</output>
           </div>

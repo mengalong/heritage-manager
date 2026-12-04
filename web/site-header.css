@@ -389,6 +389,9 @@ summary { cursor: pointer; }
   inset-block-end: 8px;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  max-width: calc(100% - 16px);
   gap: 5px;
   padding: 4px;
   color: var(--stage-ink);

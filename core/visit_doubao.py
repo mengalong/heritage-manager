@@ -333,18 +333,21 @@ def adoption_target(group, artifact, photos, recognition_text, result_version=No
     changes = []
     for key,label in ARTIFACT_FIELDS:
         before,after = current.get(key,''),proposed.get(key,'')
-        if key in proposed and (after or result_version is not None) and before!=after:
-            label = '备注（追加）' if key=='notes' and result_version is None else label
-            changes.append({'id':'artifact:'+key,'field':key,'label':label,'current':before,'suggested':after})
+        suggestion = after if key in proposed and (after or result_version is not None) and before!=after else None
+        if key=='notes' and result_version is None and suggestion is not None:
+            label = '备注（追加）'
+        changes.append({'id':'artifact:'+key,'field':key,'label':label,'current':before,'suggested':suggestion})
     changes.extend(source_changes(current,proposed,group['sources']))
     for photo,candidate in photos:
         name = photo['original']+(' · 同时关联其他文物' if len(photo['artifacts'])>1 else '')
-        for key,label in [('name','照片名称'),('role','照片角色'),('description','照片说明'),('label_text','展签文字')]:
-            before = recognition_text(photo) if key=='label_text' else photo[key]
+        for key,label in [('name','照片名称'),('role','照片角色'),('description','照片说明'),
+                          ('label_text','展签文字'),('notes','照片备注')]:
+            before = (recognition_text(photo) if key=='label_text' else
+                      photo['meta'].get('notes','') if key=='notes' else photo[key])
             after = candidate.get(key,'')
-            if after and before!=after:
-                changes.append({'id':photo['id']+':'+key,'photo':photo['id'],'photo_name':name,'field':key,
-                                'label':label,'current':before,'suggested':after})
-    target = {'id':artifact['id'],'name':current['name'],'changes':changes,'result_version':result_version}
+            changes.append({'id':photo['id']+':'+key,'photo':photo['id'],'photo_name':name,'field':key,
+                            'label':label,'current':before,'suggested':after if after and before!=after else None})
+    target = {'id':artifact['id'],'name':current['name'],'changes':changes,
+              'sources':current.get('sources',[]),'result_version':result_version}
     target['version'] = sha256(json.dumps(target,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
     return target

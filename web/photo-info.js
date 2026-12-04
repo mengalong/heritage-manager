@@ -1,4 +1,11 @@
 (() => {
+  window.fitPreviewRotation=function(image,stage,angle) {
+    const sideways=angle%180!==0;
+    image.style.setProperty('--preview-fit-width',sideways ? stage.clientHeight+'px' : '100%');
+    image.style.setProperty('--preview-fit-height',sideways ? stage.clientWidth+'px' : '100%');
+    return sideways;
+  };
+
   const dialog=document.createElement('dialog');
   dialog.className='original-photo-info';
   dialog.setAttribute('aria-labelledby','originalPhotoInfoTitle');

@@ -1565,8 +1565,14 @@ class VisitLibrary:
         vid,job = data.get('visit'),data.get('job')
         result_version = data.get('result_version')
         selected = data.get('changes')
-        if not isinstance(selected,list) or not selected or any(not isinstance(key,str) for key in selected):
+        edits = data.get('edits',{})
+        manual_sources = visit_doubao.clean_sources(data['sources'],text) if 'sources' in data else None
+        if not isinstance(selected,list) or any(not isinstance(key,str) for key in selected) or (
+            not selected and manual_sources is None
+        ):
             raise ValueError('请先勾选要更新的字段')
+        if not isinstance(edits,dict) or any(key not in selected or not isinstance(value,str) for key,value in edits.items()):
+            raise ValueError('请确认人工编辑的字段已勾选，且字段值为文本')
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             report,group,artifacts,photos,targets = self.doubao_adoption_context(db,vid,job,data.get('group'),result_version)
@@ -1578,26 +1584,47 @@ class VisitLibrary:
                 raise ValueError('当前资料已更新，请返回结果重新对照后确认')
             artifact_updates = {}
             photo_updates = {}
+            adopted_suggestions = set()
             source_updates = []
             for key in dict.fromkeys(selected):
                 change = proposed[key]
                 if change['field']=='sources':
-                    if change['requires'] and change['requires'] not in selected:
-                        raise ValueError('采纳此出处时，请同时选择它支持的候选字段')
-                    source_updates.extend(change['source_entries'])
+                    if key in edits:
+                        raise ValueError('请使用出处列表编辑资料出处')
                     continue
+                value = edits.get(key,change['suggested'])
+                if value is None:
+                    raise ValueError('请先填写所选字段的值')
+                value = value.strip()
                 pid = change.get('photo')
+                field = change['field']
+                if pid:
+                    value = text(value,{'name':500,'role':80,'description':12000,'label_text':120000,'notes':12000}[field])
+                    if field=='role' and value=='环境照' and value!=change['suggested'] and value!=change['current']:
+                        raise ValueError('请先将照片移出文物分组，再设为环境照')
+                if value == change['current']:
+                    continue
                 updates = photo_updates.setdefault(pid,{}) if pid else artifact_updates
-                updates[change['field']] = change['suggested']
+                updates[field] = value
+                if value==change['suggested']:
+                    adopted_suggestions.add(key)
             for change in target['changes']:
-                if change['field']=='sources' and change['requires'] in selected and change['id'] not in selected:
+                if change['field']!='sources':
+                    continue
+                required = change['requires']
+                explicit = change['id'] in selected
+                if explicit and required and required not in adopted_suggestions:
+                    raise ValueError('采纳此出处时，请同时选择它支持的 AI 建议值')
+                if explicit or required in adopted_suggestions:
                     source_updates.extend(change['source_entries'])
             aid = target['id']
             now = timestamp()
-            if artifact_updates or source_updates:
+            if artifact_updates or source_updates or manual_sources is not None:
                 original = artifacts[aid]['fields']
                 fields = self.clean_fields({**original,**artifact_updates},require_name=not aid.startswith('draft:'))
-                if 'sources' in original or source_updates:
+                if manual_sources is not None:
+                    fields['sources'] = manual_sources
+                elif 'sources' in original or source_updates:
                     retained = visit_doubao.without_source_fields(original.get('sources',[]),artifact_updates)
                     fields['sources'] = visit_doubao.merge_sources(retained,source_updates)
                 if aid.startswith('draft:'):
@@ -1614,6 +1641,8 @@ class VisitLibrary:
                 meta = photo['meta']
                 if 'label_text' in updates:
                     meta['ocr_correction'] = updates['label_text']
+                if 'notes' in updates:
+                    meta['notes'] = updates['notes']
                 fields = {**photo,**updates}
                 db.execute('UPDATE photos SET name=?,role=?,description=?,meta=? WHERE id=?',
                            (fields['name'],fields['role'],fields['description'],json.dumps(meta,ensure_ascii=False),pid))
@@ -1624,7 +1653,7 @@ class VisitLibrary:
                 group.setdefault('adoptions',{})[aid] = now
                 db.execute('UPDATE doubao_jobs SET result=? WHERE id=?',
                            (json.dumps(report,ensure_ascii=False),job))
-        return {'updated':len(set(selected))}
+        return {'updated':len(set(selected))+int(manual_sources is not None)}
 
     def watch_doubao_jobs(self,stop):
         while not stop.wait(2):

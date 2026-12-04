@@ -1775,7 +1775,8 @@
   }
 
   function syncDoubaoChanges() {
-    const count=$('doubaoChanges').querySelectorAll('input:checked').length;
+    const count=$('doubaoChanges').querySelectorAll('[data-adoption-field]:checked').length
+      + Number($('doubaoUseEditedSources').checked);
     $('doubaoAdoptionCount').textContent=count ? '已选 '+count+' 项' : '';
     $('doubaoAdoptionSave').disabled=!count || doubaoAdoption.saving;
   }
@@ -1798,42 +1799,97 @@
     regroup.onclick=()=>openReviewFromDoubao(available,target && (draftId ? target.id : 'artifact:'+target.id));
   }
 
+  const archiveLongFields=['description','notes','context','provenance','inscription','inscription_reading'];
+
+  function doubaoFieldInput(change) {
+    const choices=change.field==='object_status' ? catalogData.object_statuses
+      : change.photo && change.field==='role' ? catalogData.photo_roles.filter(role=>role!=='环境照') : null;
+    const multiline=archiveLongFields.includes(change.field) || change.field==='label_text';
+    const input=elem(choices?'select':multiline?'textarea':'input');
+    input.dataset.adoptionValue='';
+    input.setAttribute('aria-label','编辑'+change.label+(change.photo_name ? ' · '+change.photo_name : ''));
+    const value=change.suggested ?? change.current;
+    if (choices) input.append(new Option('未填写',''),...[...new Set([...choices,value].filter(Boolean))].map(item=>new Option(item)));
+    else input.placeholder='未填写';
+    if (multiline) input.rows=3;
+    input.value=value;
+    return input;
+  }
+
+  function showDoubaoFields(showAll) {
+    const toggle=$('doubaoToggleFields');
+    toggle.setAttribute('aria-pressed',String(showAll));
+    toggle.textContent=showAll ? '只看变化' : '显示全部字段';
+    for (const row of $('doubaoChanges').querySelectorAll('[data-no-suggestion]')) {
+      row.hidden=!showAll && !row.querySelector('[data-adoption-field]').checked;
+    }
+  }
+
   function renderDoubaoChanges() {
     const target=doubaoTarget();
     const historical=Boolean(doubaoAdoption.resultVersion);
-    const visibleChanges=target?.changes.filter(change=>change.field!=='sources') || [];
+    const fields=target?.changes.filter(change=>change.field!=='sources') || [];
     const changes=$('doubaoChanges');
     changes.replaceChildren();
+    const sources=$('doubaoSourceChanges'), sourceChoice=$('doubaoUseEditedSources');
+    sources.open=false;
+    sources.hidden=!target;
+    sourceChoice.checked=false;
+    $('doubaoSourceEditor').replaceChildren();
+    if (target) $('doubaoSourceEditor').append(archiveSourceEditor(target.sources,()=>{
+      sourceChoice.checked=true;
+      syncDoubaoChanges();
+    }));
     $('doubaoAdoptionTargetName').textContent=target ? (historical?'回退档案 · ':'更新档案 · ')+target.name : '';
     renderDoubaoAdoptionPhotos(target);
-    $('doubaoCompareControls').hidden=!visibleChanges.length;
-    if(visibleChanges.length){
+    $('doubaoCompareControls').hidden=!fields.length;
+    if(fields.length){
       const table=elem('table','','doubao-change-list'), head=elem('thead'), body=elem('tbody');
       const headings=elem('tr');
-      for(const name of ['选择字段','当前值',historical?'历史版本值':'AI 建议']){
+      for(const name of ['选择字段','当前值','拟保存值']){
         const column=elem('th',name);
         column.scope='col';
         headings.append(column);
       }
       head.append(headings);
-      for(const change of visibleChanges){
+      for(const change of fields){
         const row=elem('tr'), field=elem('td'), label=elem('label','','checkbox');
         const check=document.createElement('input');
+        check.dataset.adoptionField='';
         check.type='checkbox';
         check.value=change.id;
+        const editor=doubaoFieldInput(change);
+        const initial=editor.value;
+        const hasSuggestion=change.suggested!==null;
+        const reset=hasSuggestion ? button(historical?'恢复历史值':'恢复 AI 建议',()=>{
+          editor.value=initial;
+          editor.oninput();
+        },'quiet doubao-reset-value') : null;
+        if (reset) reset.hidden=true;
+        if (!hasSuggestion) row.dataset.noSuggestion='';
+        check.disabled=!hasSuggestion;
+        editor.oninput=()=>{
+          const differs=editor.value.trim()!==change.current;
+          check.disabled=!differs;
+          check.checked=differs;
+          if (!hasSuggestion) row.hidden=false;
+          if (reset) reset.hidden=editor.value===initial;
+          syncDoubaoChanges();
+        };
         const caption=elem('span',change.label);
         if(change.photo_name)caption.append(elem('small',change.photo_name));
         label.append(check,caption);
         field.append(label);
-        row.append(field,...[change.current,change.suggested].map(value=>{
-          const cell=elem('td');
-          cell.append(elem('p',value || '未填写',value ? 'notes' : 'muted'));
-          return cell;
-        }));
+        const currentCell=elem('td'), editorCell=elem('td');
+        currentCell.append(elem('p',change.current || '未填写',change.current ? 'notes' : 'muted'));
+        editorCell.append(editor);
+        if (reset) editorCell.append(reset);
+        row.append(field,currentCell,editorCell);
         body.append(row);
       }
       table.append(head,body);
-      changes.append(table);
+      changes.append(elem('p','编辑拟保存值会自动勾选对应字段。','muted doubao-edit-hint'),table);
+      showDoubaoFields(!fields.some(change=>change.suggested!==null));
     } else {
       const message=target?(historical?'当前档案与该版本已有字段一致。':'当前资料与候选值一致。')
         : doubaoAdoption.targets.length?'请选择要更新的档案。':'这组照片目前没有可更新的文物档案。';
@@ -1843,6 +1899,8 @@
   }
 
   $('doubaoAdoptionTarget').onchange=renderDoubaoChanges;
+  $('doubaoToggleFields').onclick=()=>showDoubaoFields($('doubaoToggleFields').getAttribute('aria-pressed')!=='true');
+  $('doubaoUseEditedSources').onchange=syncDoubaoChanges;
   $('doubaoChanges').onchange=syncDoubaoChanges;
   $('doubaoAdoptionBack').onclick=()=>{
     $('doubaoTask').hidden=false;
@@ -1852,7 +1910,8 @@
   };
   for(const [id,checked] of [['doubaoSelectChanges',true],['doubaoClearChanges',false]]){
     $(id).onclick=()=>{
-      $('doubaoChanges').querySelectorAll('input').forEach(input=>input.checked=checked);
+      $('doubaoChanges').querySelectorAll('[data-adoption-field]:enabled').forEach(input=>input.checked=checked);
+      if (!checked) $('doubaoUseEditedSources').checked=false;
       syncDoubaoChanges();
     };
   }
@@ -1860,15 +1919,19 @@
     event.preventDefault();
     const adoption=doubaoAdoption, target=doubaoTarget();
     if(!target || adoption.saving)return;
-    const changes=[...$('doubaoChanges').querySelectorAll('input:checked')].map(input=>input.value);
-    if(!changes.length)return;
+    const selected=[...$('doubaoChanges').querySelectorAll('[data-adoption-field]:checked')];
+    const changes=selected.map(input=>input.value);
+    const edits=Object.fromEntries(selected.map(input=>[input.value,input.closest('tr').querySelector('[data-adoption-value]').value]));
+    const sources=$('doubaoUseEditedSources').checked ? readArchiveSources($('doubaoSourceEditor')) : undefined;
+    if(!changes.length && !sources)return;
     const form=event.target;
     adoption.saving=true;
     form.inert=true;
     $('doubaoError').textContent='';
     try {
       const {visit,job,group,resultVersion,view}=adoption;
-      const saved=await api('adopt-doubao-result',{visit,job,group,result_version:resultVersion,target:target.id,version:target.version,changes});
+      const saved=await api('adopt-doubao-result',{visit,job,group,result_version:resultVersion,target:target.id,version:target.version,
+        changes,edits,sources});
       if(current?.visit.id!==visit)return;
       await reloadArchive();
       await openDoubaoJob(job,false);
@@ -2380,12 +2443,16 @@
     const form=$('artifactForm');
     const fields=Object.fromEntries(new FormData(form));
     delete fields.existing;
-    fields.sources=[...form.querySelectorAll('.archive-source-row')].map(row=>({
+    fields.sources=readArchiveSources(form);
+    return fields;
+  }
+
+  function readArchiveSources(container) {
+    return [...container.querySelectorAll('.archive-source-row')].map(row=>({
       title:row.querySelector('[data-source-value=title]').value.trim(),
       url:row.querySelector('[data-source-value=url]').value.trim(),
       fields:[...row.querySelectorAll('input:checked')].map(input=>input.value),
     })).filter(source=>source.title || source.url);
-    return fields;
   }
 
   function syncMergeApproval(editor) {
@@ -2526,8 +2593,9 @@
     container.replaceChildren(heading,elem('p',guidance,'muted'),difference);
   }
 
-  function archiveSourceEditor(sources=[]) {
+  function archiveSourceEditor(sources=[],onChange) {
     const section=elem('section','','archive-field-section archive-source-editor');
+    if (onChange) section.addEventListener('input',onChange);
     const rows=elem('div');
     function add(source={title:'',url:'',fields:[]}) {
       const row=elem('div','','archive-source-row');
@@ -2560,7 +2628,10 @@
       options.onchange=updateSummary;
       updateSummary();
       supported.append(summary,options);
-      row.append(grid,supported,button('移除此出处',()=>row.remove(),'quiet'));
+      row.append(grid,supported,button('移除此出处',()=>{
+        row.remove();
+        onChange?.();
+      },'quiet'));
       rows.append(row);
       return row;
     }
@@ -2588,7 +2659,7 @@
     const periodChoices=document.createElement('select');
     periodChoices.setAttribute('aria-label','选择历史时期');
     const editorFields=new Map(catalogData.fields.map(([key,label])=>{
-      const multiline=['description','notes','context','provenance','inscription','inscription_reading'].includes(key);
+      const multiline=archiveLongFields.includes(key);
       const field=elem('label',label,multiline?'full-row':'');
       field.dataset.archiveField=key;
       const input=document.createElement(multiline?'textarea':key==='object_status'?'select':'input');
@@ -3707,7 +3778,7 @@
     if (visible) window.scrollBy(0,visible.getBoundingClientRect().top-before);
   }
 
-  let zoom=1, panX=0, panY=0, dragging;
+  let zoom=1, panX=0, panY=0, dragging, photoAngle=0;
   const stage=$('photoStage');
   const viewerDialog=$('visitViewer');
   const zoomButtons=stage.parentElement.querySelectorAll('.viewer-zoom button');
@@ -3720,6 +3791,7 @@
     const status=$('photoLoadStatus');
     status.textContent='正在加载图片…';
     zoomButtons.forEach(control=>{control.disabled=true;});
+    photoAngle=0;
     fitPhoto();
     image.src=url('photo',{id});
     try {
@@ -3744,11 +3816,14 @@
   function applyZoom() {
     const extra=Math.max(0,zoom-1);
     const image=$('zoomPhoto');
-    const limitX=Math.max(0,(image.offsetWidth*zoom-stage.clientWidth)/2);
-    const limitY=Math.max(0,(image.offsetHeight*zoom-stage.clientHeight)/2);
+    const sideways=window.fitPreviewRotation(image,stage,photoAngle);
+    const width=sideways ? image.offsetHeight : image.offsetWidth;
+    const height=sideways ? image.offsetWidth : image.offsetHeight;
+    const limitX=Math.max(0,(width*zoom-stage.clientWidth)/2);
+    const limitY=Math.max(0,(height*zoom-stage.clientHeight)/2);
     panX=extra?Math.max(-limitX,Math.min(limitX,panX)):0;
     panY=extra?Math.max(-limitY,Math.min(limitY,panY)):0;
-    image.style.transform='translate(-50%, -50%) translate('+panX+'px, '+panY+'px) scale('+zoom+')';
+    image.style.transform=`translate(-50%, -50%) translate(${panX}px, ${panY}px) scale(${zoom}) rotate(${photoAngle}deg)`;
     stage.toggleAttribute('data-pannable',zoom>1);
     $('photoPercent').value=Math.round(zoom*100)+'%';
   }
@@ -3763,6 +3838,8 @@
     zoom=next;applyZoom();
   }
   $('photoFit').onclick=fitPhoto;
+  $('photoRotateLeft').onclick=()=>{photoAngle=(photoAngle-90)%360;panX=panY=0;applyZoom();};
+  $('photoRotateRight').onclick=()=>{photoAngle=(photoAngle+90)%360;panX=panY=0;applyZoom();};
   $('photoZoomIn').onclick=()=>scalePhoto(1.25);
   $('photoZoomOut').onclick=()=>scalePhoto(1/1.25);
   stage.addEventListener('wheel',event=>{
