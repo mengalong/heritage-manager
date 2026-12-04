@@ -3,14 +3,15 @@
   const sourceNames={visit:'文博足迹',workshop:'图鉴工坊'};
   const sources=document.querySelectorAll('.gallery-sources [data-source]');
   const preview=$('galleryPreview');
-  const image=$('galleryPhoto');
-  const stage=image.parentElement;
+  const stage=$('galleryPhotoStage');
+  const loadPreview=window.createPhotoPreviewLoader(preview,$('galleryPhoto'),$('galleryPhotoStatus'));
+  const photoInfo=window.createOriginalPhotoInfo(preview,$('galleryPhotoInfoPanel'),$('galleryOriginalInfo'));
   const search=$('galleryQuery');
   const cards=$('galleryPhotos');
   const more=$('galleryMore');
   const loader=window.createGalleryLoader();
   let photos=[], displayed=[], position=0, selectedSource='all';
-  let rendered=0, renderedQuery='', angle=0;
+  let rendered=0, renderedQuery='', angle=0, zoom=1, panX=0, panY=0, drag;
 
   function imageURL(photo,{thumbnail=false,info=false}={}) {
     const params=new URLSearchParams(thumbnail ? {thumb:'1'} : {});
@@ -41,21 +42,57 @@
     $('galleryPhotoIndex').textContent=(index+1)+' / '+displayed.length;
     $('previousGalleryPhoto').disabled=index===0;
     $('nextGalleryPhoto').disabled=index===displayed.length-1;
-    $('galleryPhotoError').hidden=true;
-    image.alt=photo.name;
-    image.src=imageURL(photo);
+    if (!preview.open) photoInfo.close();
+    photoInfo.setSource(imageURL(photo,{info:true}));
     angle=0;
+    zoom=1;
+    panX=panY=0;
+    loadPreview(imageURL(photo),photo.name).then(loaded=>{if(loaded)applyView();});
     if (!preview.open) preview.showModal();
-    applyRotation();
+    applyView();
   }
 
-  function applyRotation() {
-    window.fitPreviewRotation(image,stage,angle);
-    image.style.setProperty('--preview-angle',angle+'deg');
+  function applyView() {
+    const image=$('galleryPhoto');
+    const sideways=window.fitPreviewRotation(image,stage,angle);
+    const width=sideways ? image.naturalHeight : image.naturalWidth;
+    const height=sideways ? image.naturalWidth : image.naturalHeight;
+    const fit=width && height ? Math.min(stage.clientWidth/width,stage.clientHeight/height) : 0;
+    const xLimit=Math.max(0,(width*fit*zoom-stage.clientWidth)/2);
+    const yLimit=Math.max(0,(height*fit*zoom-stage.clientHeight)/2);
+    panX=Math.max(-xLimit,Math.min(xLimit,panX));
+    panY=Math.max(-yLimit,Math.min(yLimit,panY));
+    image.style.transform=`translate(-50%, -50%) translate(${panX}px, ${panY}px) scale(${zoom}) rotate(${angle}deg)`;
+    $('galleryZoomValue').value=Math.round(zoom*100)+'%';
+    stage.toggleAttribute('data-pannable',Boolean(xLimit || yLimit));
   }
-  $('galleryRotateLeft').onclick=()=>{angle=(angle-90)%360;applyRotation();};
-  $('galleryRotateRight').onclick=()=>{angle=(angle+90)%360;applyRotation();};
-  new ResizeObserver(()=>{if(preview.open)applyRotation();}).observe(stage);
+  function setZoom(value) {
+    zoom=Math.max(.4,Math.min(8,value));
+    applyView();
+  }
+  $('galleryRotateLeft').onclick=()=>{angle=(angle-90)%360;panX=panY=0;applyView();};
+  $('galleryRotateRight').onclick=()=>{angle=(angle+90)%360;panX=panY=0;applyView();};
+  $('galleryZoomOut').onclick=()=>setZoom(zoom/1.2);
+  $('galleryZoomIn').onclick=()=>setZoom(zoom*1.2);
+  $('galleryFit').onclick=()=>{panX=panY=0;setZoom(1);};
+  stage.addEventListener('wheel',event=>{
+    if (!event.deltaY || $('galleryPhoto').hidden) return;
+    event.preventDefault();
+    setZoom(event.deltaY<0 ? zoom*1.15 : zoom/1.15);
+  },{passive:false});
+  stage.onpointerdown=event=>{
+    if (event.button!==0 || drag || !stage.hasAttribute('data-pannable')) return;
+    drag={id:event.pointerId,x:event.clientX-panX,y:event.clientY-panY};
+    stage.setPointerCapture(event.pointerId);
+  };
+  stage.onpointermove=event=>{
+    if (event.pointerId!==drag?.id) return;
+    panX=event.clientX-drag.x;
+    panY=event.clientY-drag.y;
+    applyView();
+  };
+  stage.onlostpointercapture=()=>{drag=null;};
+  new ResizeObserver(()=>{if(preview.open)applyView();}).observe(stage);
 
   function render(source) {
     selectedSource=source;
@@ -119,7 +156,6 @@
     if (!event.detail) cards.children[firstNew]?.querySelector('button').focus();
   };
 
-  $('galleryOriginalInfo').onclick=()=>window.showOriginalPhotoInfo(imageURL(displayed[position],{info:true}));
   $('removeGalleryPreviewPhoto').onclick=()=>{
     const photo=displayed[position];
     const fromVisit=photo.source==='visit';
@@ -151,7 +187,6 @@
   };
   $('previousGalleryPhoto').onclick=()=>showPhoto(position-1);
   $('nextGalleryPhoto').onclick=()=>showPhoto(position+1);
-  image.onerror=()=>{ $('galleryPhotoError').hidden=false; };
   preview.addEventListener('keydown',event=>{
     if (event.key!=='ArrowLeft' && event.key!=='ArrowRight') return;
     event.preventDefault();

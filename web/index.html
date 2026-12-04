@@ -45,19 +45,27 @@ summary{color:var(--muted)}
 .image-facts dt{color:var(--muted)}
 .image-facts dd{margin:0;white-space:pre-wrap}
 #preview{width:min(1200px,98vw);height:min(850px,94vh);max-height:94vh;overflow:hidden}
-#previewLayout{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px}
+#previewLayout{gap:16px}
+#preview:not(.preview-expanded,[data-photo-info-open]) #previewLayout{
+  grid-template-columns:minmax(0,2fr) minmax(260px,1fr)
+}
 #viewer{overflow:hidden;position:relative;touch-action:none;cursor:grab}
 #viewer.dragging{cursor:grabbing}
 #full{position:absolute;left:50%;top:50%;transform-origin:center;user-select:none;-webkit-user-drag:none}
+#workshopPhotoStatus{position:absolute;inset:50% 12px auto;transform:translateY(-50%);
+  margin:0;color:var(--muted);text-align:center;pointer-events:none}
+#preview.preview-expanded #workshopPhotoStatus{color:var(--stage-muted)}
 #previewInfo{overflow:auto;padding:4px 6px 4px 0}
 #previewInfo dl{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);gap:10px 12px}
 #previewInfo dt{font-size:var(--text-small);color:var(--muted)}
 #previewInfo dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .viewerbar{justify-content:space-between;margin-bottom:12px}
+.viewerbar h2{color:inherit;margin:0;overflow-wrap:anywhere}
+#previewArtifact{margin:2px 0 0;overflow-wrap:anywhere}
 @media(max-width:760px){
   #preview{overflow:auto}
-  #previewLayout{grid-template-columns:1fr}
-  #previewLayout>.viewer-canvas{height:clamp(180px,55dvh,500px)}
+  #preview:not(.preview-expanded,[data-photo-info-open]) #previewLayout{grid-template-columns:minmax(0,1fr)}
+  #preview:not(.preview-expanded,[data-photo-info-open]) #previewLayout>.viewer-canvas{height:clamp(180px,55dvh,500px)}
   #previewInfo{overflow:visible}
 }
 @media(max-width:620px){
@@ -71,13 +79,12 @@ summary{color:var(--muted)}
 #previewLayout{flex:1;min-height:0;height:auto}
 #preview.preview-expanded{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;border-radius:0;padding:0;overflow:hidden}
 #preview.preview-expanded #previewSurface{height:100%;padding:12px;background:var(--stage-bg);color:var(--stage-ink)}
+#preview.preview-expanded #previewArtifact{color:var(--stage-muted)}
 #preview.preview-expanded .viewerbar button{border-color:var(--stage-line)}
 #preview.preview-expanded .viewerbar button.quiet{color:inherit;border-color:transparent}
 #preview.preview-expanded .viewerbar button:hover:not(:disabled),#preview.preview-expanded .viewerbar button[aria-pressed="true"]{background:var(--stage-controls);color:var(--stage-ink)}
 #preview.preview-expanded .viewerbar :is(button,input):focus-visible{outline-color:var(--stage-accent)}
-#preview.preview-expanded #previewLayout{display:block}
-#preview.preview-expanded #previewLayout>.viewer-canvas{height:100%}
-#preview.preview-expanded #previewInfo{display:none}
+#preview:is(.preview-expanded,[data-photo-info-open]) #previewInfo{display:none}
 .package-images{display:grid;gap:8px;list-style:none;padding:0;margin:8px 0;max-height:45vh;overflow:auto}
 .package-image{display:grid;grid-template-columns:minmax(76px,25%) minmax(0,1fr);align-items:start;gap:12px;padding:10px;background:var(--editable);border-radius:var(--radius);overflow-wrap:anywhere}
 .package-image img{width:100%;height:104px;object-fit:contain;background:var(--soft);border-radius:var(--radius)}
@@ -209,19 +216,29 @@ summary{color:var(--muted)}
 <dialog id="preview" data-dismiss-backdrop aria-labelledby="previewTitle">
   <div id="previewSurface" class="viewer-surface">
     <div class="viewerbar viewer-dialog-heading">
-      <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
-      <div class="actions"><button id="previewOriginalInfo" type="button" aria-haspopup="dialog" hidden>图片详情</button><button id="previewFullscreen" aria-pressed="false">全屏</button><button id="removeWorkshopPreviewPhoto" type="button" class="quiet danger preview-delete" aria-haspopup="dialog" hidden>删除照片…</button></div><button id="closePreview" type="button" class="quiet dialog-close">关闭</button>
+      <div><h2 id="previewTitle"></h2><p id="previewArtifact" class="tag"></p></div>
+      <div class="actions">
+        <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
+        <button id="previewOriginalInfo" type="button" hidden>图片详情</button>
+        <button id="previewFullscreen" aria-pressed="false">全屏</button>
+        <button id="removeWorkshopPreviewPhoto" type="button" class="quiet danger preview-delete" aria-haspopup="dialog" hidden>删除照片…</button>
+      </div>
+      <button id="closePreview" type="button" class="quiet dialog-close">关闭</button>
     </div>
-    <div id="previewLayout">
+    <div id="previewLayout" class="photo-preview-layout">
       <div class="viewer-canvas">
-        <div id="viewer"><img id="full" alt="文物照片" draggable="false"></div>
+        <div id="viewer">
+          <img id="full" alt="" draggable="false" hidden>
+          <p id="workshopPhotoStatus" role="status" hidden></p>
+        </div>
         <div class="viewer-zoom" role="group" aria-label="旋转和缩放">
           <button id="previewRotateLeft" type="button" aria-label="向左旋转" title="向左旋转 90°">↶</button>
           <button id="previewRotateRight" type="button" aria-label="向右旋转" title="向右旋转 90°">↷</button>
           <button id="zoomOut" aria-label="缩小">－</button><button id="zoomReset">适应窗口</button><button id="zoomIn" aria-label="放大">＋</button><span id="zoomValue" role="status">100%</span>
         </div>
       </div>
-      <aside id="previewInfo"><h2 id="previewTitle"></h2><p id="previewArtifact" class="tag"></p><dl id="previewFacts"></dl></aside>
+      <aside id="previewInfo" aria-label="图片档案"><dl id="previewFacts"></dl></aside>
+      <aside id="workshopPhotoInfoPanel" hidden></aside>
     </div>
   </div>
 </dialog>
@@ -320,6 +337,7 @@ summary{color:var(--muted)}
 </main>
 <dialog id="outputsDialog" aria-labelledby="outputsDialogTitle" data-dismiss-backdrop><header class="dialog-heading"><h2 id="outputsDialogTitle">生成成果</h2><button type="button" class="quiet dialog-close" data-close="outputsDialog">关闭</button></header><p>下载 Word、Excel、HTML、ZIP 及核对清单；静态 HTML 仍是只读图鉴。</p><div id="outputFiles"></div></dialog>
 <dialog id="trashDialog" aria-labelledby="trashDialogTitle" data-dismiss-backdrop><header class="dialog-heading"><h2 id="trashDialogTitle">回收图片</h2><button type="button" class="quiet dialog-close" data-close="trashDialog">关闭</button></header><div id="trashList"></div></dialog><div id="toast"></div>
+<script src="/static/photo-info.js"></script>
 <script>
 const $=id=>document.getElementById(id), token='__TOKEN__';let records=[], state={}, mode='upload', current=null, currentPhoto=null, chosen=[], infoItem=null, packageItem=null;let generation=0;
 let packageDraft=null, packageBusy=false;
@@ -436,6 +454,9 @@ function choose(files){chosen=mode==='replace'?[...files].slice(0,1):[...chosen,
 $('files').onchange=e=>choose(e.target.files);$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over')};$('drop').ondragleave=()=>$('drop').classList.remove('over');$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');choose(e.dataTransfer.files)};document.addEventListener('paste',e=>{if(!$('edit').open||mode==='meta')return;let fs=[...e.clipboardData.items].filter(i=>i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean);if(fs.length){e.preventDefault();choose(fs)}});
 function b64(f){return new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(f)})}
 let zoom=1,panX=0,panY=0,dragStart=null,previewAngle=0;
+const workshopPreview=$('preview');
+const loadWorkshopPreview=window.createPhotoPreviewLoader(workshopPreview,$('full'),$('workshopPhotoStatus'));
+const workshopPhotoInfo=window.createOriginalPhotoInfo(workshopPreview,$('workshopPhotoInfoPanel'),$('previewOriginalInfo'));
 function applyZoom(){
   zoom=Math.max(.2,Math.min(8,zoom));
   const image=$('full');
@@ -478,7 +499,7 @@ $('preview').addEventListener('cancel',event=>{
 function openPreview(x,p){
   const meta=p.meta||{};
   showPhotoPreview(meta,meta['图片名称']||x.name,`${x.id} · ${x.name} · ${p.name}`,photo(x,p,false),{
-    info:()=>window.showOriginalPhotoInfo(query('photo-info',{id:x.id,file:p.name})),
+    infoUrl:query('photo-info',{id:x.id,file:p.name}),
     remove:()=>window.confirmPreviewPhotoRemoval({
       message:'可以在该文物的「回收站」中恢复。',
       remove:()=>post('delete',{id:x.id,file:p.name}),
@@ -489,13 +510,15 @@ function openPreview(x,p){
 function showPhotoPreview(meta,imageName,subtitle,imageUrl,photoActions=null){
   $('previewTitle').textContent=imageName;
   $('previewArtifact').textContent=subtitle;
-  for(const [id,action] of [['previewOriginalInfo',photoActions?.info],['removeWorkshopPreviewPhoto',photoActions?.remove]]){
-    $(id).hidden=!action;
-    $(id).onclick=action ? async()=>{
-      if(document.fullscreenElement) await document.exitFullscreen().catch(()=>{});
-      action();
-    } : null;
-  }
+  if (!workshopPreview.open) workshopPhotoInfo.close();
+  $('previewOriginalInfo').hidden=!photoActions?.infoUrl;
+  workshopPhotoInfo.setSource(photoActions?.infoUrl || '');
+  const remove=$('removeWorkshopPreviewPhoto');
+  remove.hidden=!photoActions?.remove;
+  remove.onclick=photoActions?.remove ? async()=>{
+    if(document.fullscreenElement) await document.exitFullscreen().catch(()=>{});
+    photoActions.remove();
+  } : null;
   const facts=$('previewFacts');
   facts.replaceChildren();
   for(const field of state.image_fields||[])if(meta[field.key])facts.append(txt('dt',field.label),txt('dd',meta[field.key]));
@@ -506,7 +529,10 @@ function showPhotoPreview(meta,imageName,subtitle,imageUrl,photoActions=null){
     value.append(link);facts.append(txt('dt','文物详情页'),value);
   }
   if(!facts.children.length)facts.append(txt('dd','尚未填写图片档案'));
-  $('full').src=imageUrl;previewAngle=0;resetZoom();$('preview').showModal();
+  previewAngle=0;
+  loadWorkshopPreview(imageUrl,imageName).then(loaded=>{if(loaded)applyZoom();});
+  resetZoom();
+  if (!workshopPreview.open) workshopPreview.showModal();
 }
 $('previewRotateLeft').onclick=()=>{previewAngle=(previewAngle-90)%360;panX=panY=0;applyZoom();};
 $('previewRotateRight').onclick=()=>{previewAngle=(previewAngle+90)%360;panX=panY=0;applyZoom();};
@@ -516,7 +542,13 @@ $('viewer').onwheel=e=>{e.preventDefault();zoom*=e.deltaY<0?1.15:1/1.15;applyZoo
 $('viewer').onpointerdown=e=>{dragStart={x:e.clientX-panX,y:e.clientY-panY};$('viewer').setPointerCapture(e.pointerId);$('viewer').classList.add('dragging')};
 $('viewer').onpointermove=e=>{if(!dragStart)return;panX=e.clientX-dragStart.x;panY=e.clientY-dragStart.y;applyZoom()};
 $('viewer').onpointerup=$('viewer').onpointercancel=e=>{dragStart=null;$('viewer').classList.remove('dragging');try{$('viewer').releasePointerCapture(e.pointerId)}catch(_){}};
-$('preview').addEventListener('close',()=>{exitPreviewFullscreen();$('full').removeAttribute('src');resetZoom()});
+workshopPreview.addEventListener('close',()=>{
+  if (workshopPreview.open) return;
+  exitPreviewFullscreen();
+  dragStart=null;
+  $('viewer').classList.remove('dragging');
+  resetZoom();
+});
 $('saveEdit').onclick=async()=>{let b=$('saveEdit');b.disabled=true;$('editMsg').textContent='';try{let meta=collectMeta(),d={id:current.id,meta};if(mode==='meta'){await post('meta',{...d,file:currentPhoto.name});currentPhoto.meta=meta}else if(mode==='replace'){if(chosen.length!==1)throw Error('请选择一张替换图片');await post('replace',{...d,file:currentPhoto.name,data:await b64(chosen[0])})}else{if(chosen.length){if(chosen.length>20||chosen.some(f=>f.size>20*1024*1024)||chosen.reduce((n,f)=>n+f.size,0)>55*1024*1024)throw Error('普通批量上传每批最多20张、总大小55MB；更大批量请使用图片资料包');let results=await post('upload',{...d,files:await Promise.all(chosen.map(async f=>({name:f.name,title:chosen.length===1?meta['图片名称']||inferredName(f.name):inferredName(f.name),data:await b64(f)})))});let errors=results.filter(x=>x.error);if(errors.length){await load();throw Error(errors.map(x=>x.input+': '+x.error).join('\n'))}}if($('url').value.trim())await post('url',{...d,url:$('url').value.trim(),rights:$('rights').checked});else if(!chosen.length)throw Error('请选择图片或填写URL')}$('edit').close();render();await load();toast('已保存；重新构建即可更新手册')}catch(e){$('editMsg').textContent=e.message}finally{b.disabled=false}};
 async function openTrash(x){try{let rows=await api(query('trash',{id:x.id}));$('trashList').replaceChildren();for(let r of rows)for(let f of r.files){let line=txt('p',r.key+' / '+f+' ');line.append(btn('恢复',async()=>{try{await post('restore',{id:x.id,key:r.key,file:f});await load();toast('已恢复，原回收副本保留')}catch(e){toast(e.message)}}));$('trashList').append(line)}if(!rows.length)$('trashList').append(txt('p','暂无回收图片'));$('trashDialog').showModal()}catch(e){toast(e.message)}}
 async function poll(j,log,button){log.hidden=false;button.disabled=true;try{while(true){let x=await api('/api/job?id='+encodeURIComponent(j));log.textContent=x.log.join('\n')+'\n状态：'+x.state;log.scrollTop=log.scrollHeight;if(x.state!=='running')break;await new Promise(r=>setTimeout(r,800))}await load()}finally{button.disabled=false}}
@@ -688,4 +720,4 @@ function openInfo(x){infoItem=x;$('infoTitle').textContent=x.id+' · '+x.name;le
 $('infoSave').onclick=async()=>{let b=$('infoSave');b.disabled=true;try{await post('info',{id:infoItem.id,info:{civilization:$('infoGroup').value,period:$('infoPeriod').value,collection:$('infoCollection').value,introduction:$('infoIntroduction').value,urls:$('infoUrls').value.split(/\r?\n/).filter(x=>x.trim()),image_url:$('infoImage').value,met_ids:$('infoMet').value.split(/[,，\s]+/).filter(Boolean),notes:$('infoNotes').value}});$('infoDialog').close();await load();toast('基础信息已保存')}catch(e){$('infoMsg').textContent=e.message}finally{b.disabled=false}};
 $('outputsButton').onclick=async()=>{try{let files=await api(query('outputs'));$('outputFiles').replaceChildren();for(let f of files){let line=txt('p',''),a=txt('a',f.path,'link');a.href=query('download',{file:f.path});line.append(a,txt('small',`  · ${(f.size/1024).toFixed(0)} KB · ${f.time}`));$('outputFiles').append(line)}if(!files.length)$('outputFiles').append(txt('p','尚无输出，请先构建。'));$('outputsDialog').showModal()}catch(e){toast(e.message)}};
 $('check').onclick=async()=>{try{let j=await post('check',{});$('regDialog').showModal();await poll(j.job,$('regLog'),$('startReg'))}catch(e){toast(e.message)}};
-</script><script src="/static/dialogs.js"></script><script src="/static/photo-info.js"></script><script src="/static/image-search.js"></script></body></html>
+</script><script src="/static/dialogs.js"></script><script src="/static/image-search.js"></script></body></html>

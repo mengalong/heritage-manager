@@ -23,15 +23,15 @@
     </div>
   </header>
   <main>
-    <div class="heading">
-      <h1>文物图库</h1>
-      <a class="gallery-archive-link" href="/visits?library=1">查看文物档案</a>
-    </div>
+    <h1>文物图库</h1>
     <div class="heading gallery-toolbar control-row">
-      <div class="actions gallery-sources control-row" role="group" aria-label="照片来源">
-        <button type="button" data-source="all" aria-pressed="true">全部照片</button>
-        <button type="button" data-source="visit" aria-pressed="false">文博足迹</button>
-        <button type="button" data-source="workshop" aria-pressed="false">图鉴工坊</button>
+      <div class="actions gallery-browse">
+        <div class="actions gallery-sources control-row" role="group" aria-label="照片来源">
+          <button type="button" data-source="all" aria-pressed="true">全部照片</button>
+          <button type="button" data-source="visit" aria-pressed="false">文博足迹</button>
+          <button type="button" data-source="workshop" aria-pressed="false">图鉴工坊</button>
+        </div>
+        <a class="gallery-archive-link" href="/visits?library=1">文物档案<span aria-hidden="true">›</span></a>
       </div>
       <form id="gallerySearch" class="collection-search" role="search" aria-label="搜索文物图库">
         <label for="galleryQuery" class="visually-hidden">搜索文物或照片</label>
@@ -48,18 +48,25 @@
       <div><h2 id="galleryPhotoTitle"></h2><p id="galleryPhotoOrigin"></p></div>
       <div class="actions">
         <a id="galleryPhotoSource"></a>
-        <button type="button" id="galleryOriginalInfo" aria-haspopup="dialog">图片详情</button>
+        <button type="button" id="galleryOriginalInfo">图片详情</button>
         <button type="button" id="removeGalleryPreviewPhoto" class="quiet danger preview-delete" aria-haspopup="dialog">删除照片…</button>
       </div>
       <button type="button" id="closeGalleryPreview" class="quiet dialog-close" data-close="galleryPreview">关闭</button>
     </header>
-    <div class="gallery-preview-image">
-      <img id="galleryPhoto" alt="">
-      <p id="galleryPhotoError" role="status" hidden>无法打开这张照片。</p>
+    <div class="photo-preview-layout">
+      <div class="gallery-preview-image" id="galleryPhotoStage">
+        <img id="galleryPhoto" alt="" draggable="false" hidden>
+        <p id="galleryPhotoStatus" role="status" hidden></p>
+      </div>
+      <aside id="galleryPhotoInfoPanel" hidden></aside>
     </div>
     <div class="actions gallery-preview-controls">
       <button type="button" id="galleryRotateLeft" aria-label="向左旋转" title="向左旋转 90°">↶</button>
       <button type="button" id="galleryRotateRight" aria-label="向右旋转" title="向右旋转 90°">↷</button>
+      <button type="button" id="galleryZoomOut" aria-label="缩小">−</button>
+      <button type="button" id="galleryFit">适应窗口</button>
+      <button type="button" id="galleryZoomIn" aria-label="放大">＋</button>
+      <output id="galleryZoomValue" aria-live="polite">100%</output>
       <button type="button" id="previousGalleryPhoto">上一张</button>
       <span id="galleryPhotoIndex" role="status"></span>
       <button type="button" id="nextGalleryPhoto">下一张</button>

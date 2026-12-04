@@ -381,16 +381,33 @@ dialog > .dialog-heading, dialog > form > .dialog-heading {
   .viewer-dialog-heading > .actions { grid-area: 2 / 1 / auto / -1; }
   .viewer-dialog-heading > .dialog-close { grid-area: 1 / 2; }
 }
-.original-photo-info {
-  width: min(94vw, 460px);
-  max-height: 85dvh;
-  overflow: auto;
+.photo-preview-layout { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; }
+dialog[data-photo-info-open] .photo-preview-layout {
+  grid-template-columns: minmax(0, 1fr) clamp(230px, 30vw, 340px);
 }
+.original-photo-info {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--panel-padding);
+  color: var(--ink);
+  background: var(--panel);
+  border-inline-start: 1px solid var(--line);
+}
+.original-photo-info > .dialog-heading { position: sticky; top: 0; background: var(--panel); }
 .original-photo-info h2 { margin: 0; }
 .original-photo-info dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 12px; }
 .original-photo-info dt { color: var(--muted); }
 .original-photo-info dd { margin: 0; overflow-wrap: anywhere; }
 .original-photo-info p:empty, .original-photo-info dl:empty { display: none; }
+@media (max-width: 720px) {
+  dialog[data-photo-info-open] .photo-preview-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, .65fr);
+  }
+  .original-photo-info { border-inline-start: 0; border-top: 1px solid var(--line); }
+}
 .photo-remove-confirm { width: min(94vw, 430px); }
 .photo-remove-confirm h2 { margin: 0 0 6px; }
 .photo-remove-confirm p { margin: 6px 0; }

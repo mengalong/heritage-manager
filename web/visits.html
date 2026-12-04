@@ -448,18 +448,18 @@
         <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
         <button id="reviewPhotoWithDoubao" type="button" aria-haspopup="dialog" hidden>AI识图</button>
         <button id="editViewerArchive" type="button" hidden>编辑档案</button>
-        <button id="openVisitPhotoInfo" type="button" aria-haspopup="dialog">图片详情</button>
+        <button id="openVisitPhotoInfo" type="button">图片详情</button>
         <button id="togglePhotoDetails" type="button" aria-controls="photoDetails viewerArchiveEditor" aria-expanded="false">照片与档案</button>
         <button id="removeVisitPreviewPhoto" type="button" class="quiet danger preview-delete" aria-haspopup="dialog">删除照片…</button>
       </div>
       <button id="closeVisitViewer" type="button" class="quiet dialog-close" data-close="visitViewer">关闭</button>
     </header>
-    <div class="viewer-layout">
+    <div class="viewer-layout photo-preview-layout">
       <section class="viewer-media" aria-label="照片">
         <div class="viewer-canvas">
           <div id="photoStage" class="photo-stage">
             <img id="zoomPhoto" alt="" hidden>
-            <p id="photoLoadStatus" role="status"></p>
+            <p id="photoLoadStatus" role="status" hidden></p>
           </div>
           <div id="visitPhotoSideNav" class="viewer-side-nav" role="group" aria-label="大图切换" hidden>
             <button id="previousVisitPhotoSide" type="button" aria-label="大图上一张" title="上一张"><span aria-hidden="true">◀</span></button>
@@ -481,6 +481,7 @@
       </section>
       <section id="photoDetails" aria-label="照片和所属文物档案" hidden></section>
       <section id="viewerArchiveEditor" aria-labelledby="archiveEditTitle" hidden></section>
+      <aside id="visitPhotoInfoPanel" hidden></aside>
     </div>
   </dialog>
   <dialog id="photoEditor" aria-labelledby="photoEditTitle">

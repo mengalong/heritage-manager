@@ -3945,6 +3945,7 @@
   }
 
   let libraryViewerOrigin;
+  const visitPhotoInfo=window.createOriginalPhotoInfo($('visitViewer'),$('visitPhotoInfoPanel'),$('openVisitPhotoInfo'));
   function viewerScope(photo,context,artifact) {
     if (context.showAllVisitPhotos) return {capture:true};
     if (artifact) return {artifactId:artifact.id};
@@ -3969,6 +3970,7 @@
     $('viewerMeta').textContent=[...new Set([photo.name,photo.role,photo.captured?.slice(0,10)]
       .filter(value=>value && value!==title))].join(' · ');
     const name=photoDisplayName(photo,context,artifact?.name);
+    visitPhotoInfo.setSource(url('photo-info',{id:photo.id}));
     if (changed) loadViewerPhoto(photo.id,name);
     else $('zoomPhoto').alt=name;
     renderViewer();
@@ -3989,6 +3991,7 @@
   });
 
   function setViewerDetails(open) {
+    visitPhotoInfo.close();
     const editing=Boolean(archiveEdit?.inline);
     $('visitViewer').toggleAttribute('data-details-open',open);
     $('photoDetails').hidden=!open || editing;
@@ -4001,8 +4004,8 @@
   }
   $('editViewerArchive').onclick=()=>openArtifactEditor(viewer.artifact);
   $('reviewPhotoWithDoubao').onclick=()=>openSingleAiPhoto(viewer.photo,viewer.context);
-  $('togglePhotoDetails').onclick=()=>setViewerDetails(!$('visitViewer').hasAttribute('data-details-open'));
-  $('openVisitPhotoInfo').onclick=()=>window.showOriginalPhotoInfo(url('photo-info',{id:viewer.photo.id}));
+  $('togglePhotoDetails').onclick=()=>setViewerDetails(
+    $('visitViewer').hasAttribute('data-photo-info-open') || !$('visitViewer').hasAttribute('data-details-open'));
   $('removeVisitPreviewPhoto').onclick=()=>{
     const {photo}=viewer;
     const version=route;
@@ -4308,36 +4311,16 @@
   const stage=$('photoStage');
   const viewerDialog=$('visitViewer');
   const zoomButtons=stage.parentElement.querySelectorAll('.viewer-zoom button');
+  const loadVisitPreview=window.createPhotoPreviewLoader(viewerDialog,$('zoomPhoto'),$('photoLoadStatus'));
   async function loadViewerPhoto(id,name) {
-    const image=document.createElement('img');
-    image.id='zoomPhoto';
-    image.alt=name;
-    image.hidden=true;
-    $('zoomPhoto').replaceWith(image);
-    const status=$('photoLoadStatus');
-    status.textContent='正在加载图片…';
     zoomButtons.forEach(control=>{control.disabled=true;});
     photoAngle=0;
+    const loaded=loadVisitPreview(url('photo',{id}),name);
     fitPhoto();
-    image.src=url('photo',{id});
-    try {
-      await image.decode();
-    } catch {
-      if (viewerDialog.open && $('zoomPhoto')===image) status.textContent='图片加载失败，请重新打开重试。';
-      return;
-    }
-    if (!viewerDialog.open || $('zoomPhoto')!==image) return;
-    image.hidden=false;
-    status.textContent='';
+    if (!await loaded) return;
     zoomButtons.forEach(control=>{control.disabled=false;});
     applyZoom();
   }
-  viewerDialog.addEventListener('close',()=>{
-    if (viewerDialog.open) return;
-    const image=$('zoomPhoto');
-    image.hidden=true;
-    image.removeAttribute('src');
-  });
   new ResizeObserver(()=>{if ($('visitViewer').open) applyZoom();}).observe(stage);
   function applyZoom() {
     const extra=Math.max(0,zoom-1);
