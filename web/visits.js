@@ -76,7 +76,7 @@
     $('pageError').textContent = '';
     $('visitListStatus').textContent = '';
     $('galleryStatus').textContent = '';
-    for (const id of ['visitReview','doubaoDialog','deleteAiTaskDialog','visitTasks']) if ($(id).open) $(id).close();
+    for (const id of ['doubaoSceneReview','visitReview','doubaoDialog','deleteAiTaskDialog','visitTasks']) if ($(id).open) $(id).close();
     $('visitTasksError').textContent='';
     $('visitTasksStatus').hidden=true;
     $('openVisitTasks').disabled=true;
@@ -1359,25 +1359,40 @@
     updateVisitTaskNotice();
   }
 
-  function filteredDoubaoPhotos() {
+  const doubaoPhotoQuery=$('doubaoPhotoQuery');
+  let visibleDoubaoPhotos=[];
+
+  function filteredDoubaoPhotos(groups) {
     const filter=$('doubaoPhotoFilter').value;
-    return current.photos.filter(photo=>filter==='all' || doubaoPhotoState(photo)===filter);
+    const matches=window.gallerySearchMatcher(doubaoPhotoQuery.value);
+    return current.photos.filter(photo=>{
+      if (filter!=='all' && doubaoPhotoState(photo)!==filter) return false;
+      if (!matches) return true;
+      const group=groups.get(photo.id), scene=photo.meta.scene;
+      const fields=group?.fields || scene?.era || {};
+      return matches(photo.name,photo.original,photo.description,photo.meta.notes,recognitionText(photo),
+        group?.title,scene?.name,scene?.category,...catalogData.fields.map(([key])=>fields[key]));
+    });
   }
 
   function syncDoubaoSelection() {
     const pending=current.photos.filter(photo=>doubaoPhotoState(photo)==='todo').length;
     $('doubaoSelectionCount').textContent=doubaoCreating ? '正在准备 '+doubaoSelection.size+' 张照片…'
-      : '已选择 '+doubaoSelection.size+' / '+current.photos.length+' 张 · 待整理 '+pending+' 张';
+      : '已选择 '+doubaoSelection.size+' / '+current.photos.length+' 张'
+        +(doubaoPhotoQuery.value.trim() ? ' · 匹配 '+visibleDoubaoPhotos.length+' 张' : ' · 待整理 '+pending+' 张');
     $('createDoubaoJob').disabled=doubaoCreating || !doubaoSelection.size;
     $('selectPendingDoubao').disabled=doubaoCreating || !pending;
-    $('selectAllDoubao').disabled=doubaoCreating || !filteredDoubaoPhotos().length;
+    $('selectAllDoubao').disabled=doubaoCreating || !visibleDoubaoPhotos.length;
     $('clearDoubao').disabled=doubaoCreating;
     $('doubaoPhotoFilter').disabled=doubaoCreating;
+    doubaoPhotoQuery.disabled=doubaoCreating;
     $('doubaoPhotos').inert=doubaoCreating;
   }
 
   function renderDoubaoSelection() {
-    const rows=filteredDoubaoPhotos().map(photo=>{
+    const groups=new Map(visitGroups(current.draft).flatMap(group=>group.photos.map(photo=>[photo.id,group])));
+    visibleDoubaoPhotos=filteredDoubaoPhotos(groups);
+    const rows=visibleDoubaoPhotos.map(photo=>{
       const row=elem('li','','source-row');
       const image=document.createElement('img');
       image.alt='';
@@ -1392,17 +1407,20 @@
         else doubaoSelection.delete(photo.id);
         syncDoubaoSelection();
       };
-      const caption=elem('span',photo.original);
+      const groupName=groups.get(photo.id)?.title || photo.meta.scene?.name;
+      const caption=elem('span',photo.name || photo.original);
       const state=doubaoPhotoState(photo);
       const badge=elem('span',doubaoPhotoLabels[state],'status-chip doubao-photo-state');
       badge.dataset.state=state;
       caption.append(badge);
+      const identity=[groupName,photo.name && photo.original].filter(value=>value && value!==(photo.name || photo.original));
+      if (identity.length) caption.append(elem('small',identity.join(' · ')));
       caption.append(elem('small',[photo.captured?.replace('T',' '),photo.artifacts.length?'已归档':''].filter(Boolean).join(' · ')));
       label.append(selected,caption);
       row.append(image,label);
       return row;
     });
-    if(!rows.length)rows.push(elem('li','当前状态下没有照片。','empty'));
+    if(!rows.length)rows.push(elem('li',doubaoPhotoQuery.value.trim()?'没有找到匹配的照片。':'当前状态下没有照片。','empty'));
     $('doubaoPhotos').replaceChildren(...rows);
     syncDoubaoSelection();
   }
@@ -1411,6 +1429,7 @@
     if(!current?.photos.length || doubaoCreating)return;
     doubaoOpen=null;
     doubaoSelection.clear();
+    doubaoPhotoQuery.value='';
     $('doubaoPhotoFilter').value=current.photos.some(photo=>doubaoPhotoState(photo)==='todo')?'todo':'all';
     $('doubaoError').textContent='';
     $('doubaoTitle').textContent='AI 整理';
@@ -1423,15 +1442,20 @@
     $('doubaoDialog').showModal();
     refreshJobs();
   };
+  window.bindGallerySearch($('doubaoPhotoSearch'),doubaoPhotoQuery,()=>{
+    renderDoubaoSelection();
+    $('doubaoPhotos').scrollTop=0;
+  });
   $('doubaoPhotoFilter').onchange=renderDoubaoSelection;
   $('selectPendingDoubao').onclick=()=>{
     doubaoSelection.clear();
+    doubaoPhotoQuery.value='';
     $('doubaoPhotoFilter').value='todo';
-    filteredDoubaoPhotos().forEach(photo=>doubaoSelection.add(photo.id));
+    current.photos.filter(photo=>doubaoPhotoState(photo)==='todo').forEach(photo=>doubaoSelection.add(photo.id));
     renderDoubaoSelection();
   };
   $('selectAllDoubao').onclick=()=>{
-    filteredDoubaoPhotos().forEach(photo=>doubaoSelection.add(photo.id));
+    visibleDoubaoPhotos.forEach(photo=>doubaoSelection.add(photo.id));
     renderDoubaoSelection();
   };
   $('clearDoubao').onclick=()=>{doubaoSelection.clear();renderDoubaoSelection();};
@@ -1660,9 +1684,18 @@
       if (actions.childElementCount) row.append(actions);
       result.append(row);
     }
-    for(const scene of job.result.scenes || []){
+    for(const [index,scene] of (job.result.scenes || []).entries()){
       const details=elem('details');
-      details.append(elem('summary',[scene.name,scene.category===scene.name?'':scene.category].filter(Boolean).join(' · ')));
+      const entries=doubaoSceneEntries(scene,byKey,pending);
+      const editable=entries.filter(entry=>!entry.locked);
+      const confirmed=editable.filter(entry=>entry.confirmed).length;
+      const status=resultVersion ? '历史结果' : !editable.length ? '无可核对照片'
+        : confirmed===editable.length ? '已确认' : confirmed ? '部分已确认' : '待确认';
+      const names=new Set(editable.map(({photo})=>photo.meta.scene?.name));
+      const [destination]=names;
+      const placement=!resultVersion && names.size===1 && destination && destination!==scene.name
+        ? '照片现归入「'+destination+'」' : '';
+      details.append(elem('summary',[scene.name,scene.category===scene.name?'':scene.category,placement,status].filter(Boolean).join(' · ')));
       if(scene.era){
         const names=new Map(catalogData.fields);
         details.append(facts(Object.keys(scene.era).map(key=>[names.get(key),archiveValue(scene.era,key)]),'archive-facts'));
@@ -1682,6 +1715,13 @@
       details.append(photos);
       const row=elem('div','','doubao-result-row');
       row.append(details);
+      if (!resultVersion && editable.length) {
+        const actions=elem('div','','actions');
+        const reviewScene=button(confirmed===editable.length?'修正场景':'核对场景',()=>openDoubaoScene(index));
+        reviewScene.setAttribute('aria-haspopup','dialog');
+        actions.append(reviewScene);
+        row.append(actions);
+      }
       result.append(row);
     }
     if(job.result.unassigned.length){
@@ -1691,6 +1731,151 @@
       result.append(details);
     }
   }
+
+  function doubaoSceneEntries(scene,byKey,pending) {
+    const confirmed=new Set(scene.reviewed || []);
+    return scene.photos.map(suggested=>{
+      const {photo,original=suggested.id}=byKey.get(suggested.id) || {};
+      const locked=!photo || photo.artifacts.length>0 || pending.has(photo.id);
+      return {suggested,photo,original,locked,confirmed:!locked && !!photo.meta.scene && confirmed.has(suggested.id)};
+    });
+  }
+
+  const doubaoSceneDialog=$('doubaoSceneReview');
+  const doubaoSceneForm=$('doubaoSceneForm');
+  const doubaoSceneEraInputs=[...$('doubaoSceneEra').querySelectorAll('input')];
+  let doubaoSceneEdit;
+
+  function openDoubaoScene(index) {
+    const view=doubaoView, scene=view.job.result.scenes[index];
+    const pending=new Set(current.draft.groups.flatMap(group=>group.photos));
+    const entries=doubaoSceneEntries(scene,doubaoPhotoLookup(view.job),pending);
+    const editable=entries.filter(entry=>!entry.locked);
+    if (!editable.length) {
+      $('doubaoError').textContent='此场景已无可核对的照片。';
+      return;
+    }
+    const currentScenes=editable.map(entry=>entry.photo.meta.scene);
+    const first=currentScenes[0];
+    const shared=first && currentScenes.every(item=>item?.name===first.name && item.category===first.category);
+    const target=shared ? first : scene;
+    const fields=doubaoSceneForm.elements;
+    fields.category.replaceChildren(...catalogData.scene_categories.map(category=>new Option(category)));
+    fields.category.value=target.category;
+    fields.name.value=target.name;
+    const existing=sceneGroups(current.photos);
+    const setEra=era=>doubaoSceneEraInputs.forEach(input=>input.value=era?.[input.name] || '');
+    function showSceneNames() {
+      $('doubaoSceneNames').replaceChildren(...existing.filter(item=>item.category===fields.category.value)
+        .map(item=>new Option(item.name)));
+    }
+    function useExistingEra() {
+      const match=existing.find(item=>item.category===fields.category.value && item.name===fields.name.value.trim());
+      if (match) setEra(match.era);
+    }
+    fields.category.onchange=()=>{showSceneNames();useExistingEra();};
+    fields.name.onchange=useExistingEra;
+    showSceneNames();
+    setEra(target.era);
+    $('doubaoSceneEra').open=Boolean(target.era);
+    $('doubaoSceneSuggestion').textContent='AI 建议 · '+scene.name+' · '+scene.category;
+    $('doubaoSceneError').textContent='';
+    $('doubaoError').textContent='';
+    $('saveDoubaoScene').textContent=editable.every(entry=>entry.confirmed)?'保存修正':'确认场景';
+    doubaoSceneEdit={view,index,visit:current.visit.id,position:rememberDoubaoResultPosition(view.job.result.groups.length+index),
+      saving:false,photos:[]};
+    const list=$('doubaoScenePhotos');
+    list.replaceChildren();
+    for (const {suggested,photo,original,locked,confirmed} of entries) {
+      const row=elem('section','','doubao-scene-photo');
+      if (!photo) {
+        row.append(elem('p',original+' · 照片不可用','muted'));
+      } else {
+        const image=photoCard(photo,current,null,suggested.name || original);
+        row.append(image);
+        const body=elem('div','','doubao-scene-photo-body');
+        const saved=photo.meta.scene;
+        if (locked) {
+          body.append(elem('p','照片已有文物分组','muted'));
+        } else {
+          const label=elem('label','','checkbox');
+          const checkbox=elem('input');
+          checkbox.type='checkbox';
+          checkbox.checked=shared || (saved ? saved.name===target.name && saved.category===target.category : !photo.meta.scene_manual);
+          checkbox.onchange=syncDoubaoScene;
+          label.append(checkbox,document.createTextNode('选择照片 · '+(photo.name || original)));
+          body.append(label,elem('p',saved ? '当前场景 · '+saved.name+' · '+saved.category+(confirmed?' · 已确认':'') : '当前未归入场景','muted'));
+          const currentValues={scene:saved || null,name:photo.name,description:photo.description,label_text:recognitionText(photo)};
+          const edits=elem('details');
+          edits.append(elem('summary','修改照片名称、说明与展牌文字'));
+          const inputs=new Map();
+          for (const [key,title,limit] of [['name','照片名称',500],['description','照片说明',12000],['label_text','展牌文字',120000]]) {
+            const field=elem('label',title);
+            const input=elem(key==='name'?'input':'textarea');
+            input.maxLength=limit;
+            input.value=currentValues[key];
+            inputs.set(key,input);
+            field.append(input);
+            edits.append(field);
+            if (suggested[key] && suggested[key]!==currentValues[key]) edits.append(elem('p','AI 建议 · '+suggested[key],'muted notes'));
+          }
+          body.append(edits);
+          doubaoSceneEdit.photos.push({id:suggested.id,checkbox,current:currentValues,inputs});
+        }
+        row.append(body);
+      }
+      list.append(row);
+    }
+    syncDoubaoScene();
+    doubaoSceneDialog.showModal();
+  }
+
+  function syncDoubaoScene() {
+    const {photos,saving}=doubaoSceneEdit;
+    const count=photos.filter(item=>item.checkbox.checked).length;
+    $('doubaoSceneCount').textContent='已选 '+count+' 张照片';
+    $('saveDoubaoScene').disabled=saving || !count;
+    $('closeDoubaoScene').disabled=saving;
+  }
+
+  doubaoSceneDialog.addEventListener('cancel',event=>{
+    if (doubaoSceneEdit?.saving) event.preventDefault();
+  });
+  doubaoSceneForm.onsubmit=async event=>{
+    event.preventDefault();
+    const edit=doubaoSceneEdit;
+    if (!edit || edit.saving) return;
+    if (edit.view!==doubaoView) {
+      $('doubaoSceneError').textContent='AI 结果已更新，请返回结果后重新核对。';
+      return;
+    }
+    const fields=doubaoSceneForm.elements;
+    const photos=edit.photos.filter(item=>item.checkbox.checked).map(({id,current,inputs})=>({
+      id,current,changes:Object.fromEntries([...inputs].filter(([key,input])=>input.value!==current[key])
+        .map(([key,input])=>[key,input.value])),
+    }));
+    if (!photos.length) return;
+    edit.saving=true;
+    syncDoubaoScene();
+    $('doubaoSceneError').textContent='';
+    const {job}=edit.view;
+    try {
+      const saved=await api('review-doubao-scene',{visit:edit.visit,job:job.id,version:job.version,
+        scene:edit.index,photos,name:fields.name.value,category:fields.category.value,
+        era:Object.fromEntries(doubaoSceneEraInputs.map(input=>[input.name,input.value]))});
+      if (edit!==doubaoSceneEdit || current?.visit.id!==edit.visit || !doubaoSceneDialog.open || doubaoView!==edit.view) return;
+      showDetail(saved.detail);
+      doubaoOpen={...job,result:saved.result};
+      doubaoSceneDialog.close();
+      renderDoubaoResult(doubaoOpen);
+      restoreDoubaoResultPosition({group:job.result.groups.length+edit.index,position:edit.position});
+    } catch (error) {
+      if (edit===doubaoSceneEdit) $('doubaoSceneError').textContent=error.message;
+    } finally {
+      edit.saving=false;
+      if (edit===doubaoSceneEdit) syncDoubaoScene();
+    }
+  };
 
   $('doubaoVersion').onchange=async event=>{
     const picker=event.currentTarget, version=Number(picker.value), job=doubaoOpen, visit=current.visit.id;
@@ -2060,7 +2245,8 @@
     if (!current || galleryBusy) return;
     review = structuredClone(current.draft);
     reviewedSelection.clear();
-    $('groupDestination').value='';
+    reviewDestination='';
+    closeGroupDestination();
     $('reviewError').textContent = '';
     reviewQuery.value='';
     reviewSearchResults.hidden=true;
@@ -2136,29 +2322,89 @@
   });
   $('visitReview').addEventListener('pointerdown',event=>{
     if (!reviewSearch.contains(event.target)) reviewSearchResults.hidden=true;
+    if (!$('groupDestinationPicker').contains(event.target)) closeGroupDestination();
   });
 
-  function groupChoices(target){
-    const previous=target.value;
-    const placeholder = new Option('选择目标分组','');
-    placeholder.disabled = true;
-    target.replaceChildren(placeholder,new Option('移出所选分组','ungrouped'));
-    for (const [label,options] of [
-      ['待确认分组',review.groups.map((group,index)=>new Option(group.name || '未命名分组 '+(index+1),'draft:'+group.id))],
-      ['已归档文物',current.artifacts.map(artifact=>new Option(artifact.name,'artifact:'+artifact.id))],
-    ]) {
-      if (!options.length) continue;
-      const section=document.createElement('optgroup');
-      section.label=label;
-      section.append(...options);
-      target.append(section);
-    }
-    target.value='';
-    if ([...target.options].some(option=>option.value===previous)) target.value=previous;
+  const groupDestination=$('groupDestination');
+  const destinationPanel=$('groupDestinationPanel');
+  const destinationQuery=$('groupDestinationQuery');
+  const destinationMatches=$('groupDestinationMatches');
+  const pinyinOrder=new Intl.Collator('zh-u-co-pinyin',{numeric:true});
+  let reviewDestination='', reviewDestinations=[];
+
+  function groupChoices(){
+    reviewDestinations=[
+      ...review.groups.map((group,index)=>({id:'draft:'+group.id,name:group.name || '未命名分组 '+(index+1),kind:'待确认'})),
+      ...current.artifacts.map(artifact=>({id:'artifact:'+artifact.id,name:artifact.name,kind:'已归档'})),
+    ].sort((a,b)=>pinyinOrder.compare(a.name,b.name));
+    reviewDestinations.unshift({id:'ungrouped',name:'移出所选分组',kind:''});
+    const selected=reviewDestinations.find(option=>option.id===reviewDestination);
+    if (!selected) reviewDestination='';
+    $('groupDestinationLabel').textContent=selected?.name || '选择目标分组';
+    if (!destinationPanel.hidden) renderGroupDestination();
   }
 
+  function renderGroupDestination(){
+    const query=normalizeReviewName(destinationQuery.value);
+    const matches=reviewDestinations.filter(option=>normalizeReviewName(option.name).includes(query));
+    destinationMatches.replaceChildren(...matches.map(option=>{
+      const item=elem('li');
+      const choice=button('',()=>{
+        reviewDestination=option.id;
+        $('groupDestinationLabel').textContent=option.name;
+        closeGroupDestination(true);
+        updateReviewSelection();
+      });
+      if (option.id===reviewDestination) choice.setAttribute('aria-current','true');
+      choice.append(elem('span',option.name));
+      if (option.kind) choice.append(elem('small',option.kind));
+      item.append(choice);
+      return item;
+    }));
+    $('groupDestinationEmpty').hidden=Boolean(matches.length);
+  }
+
+  function closeGroupDestination(restoreFocus=false){
+    if (destinationPanel.hidden) return;
+    destinationPanel.hidden=true;
+    groupDestination.setAttribute('aria-expanded','false');
+    if (restoreFocus) groupDestination.focus();
+  }
+
+  groupDestination.onclick=()=>{
+    if (!destinationPanel.hidden) return closeGroupDestination();
+    destinationPanel.hidden=false;
+    groupDestination.setAttribute('aria-expanded','true');
+    destinationQuery.value='';
+    renderGroupDestination();
+    destinationQuery.focus();
+  };
+  destinationQuery.oninput=renderGroupDestination;
+  $('groupDestinationPicker').addEventListener('focusout',event=>{
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeGroupDestination();
+  });
+  destinationPanel.addEventListener('keydown',event=>{
+    if (event.isComposing) return;
+    if (event.key==='Escape') {
+      event.preventDefault();
+      closeGroupDestination(true);
+    } else if (event.target===destinationQuery && (event.key==='Enter' || event.key==='ArrowDown')) {
+      event.preventDefault();
+      const first=destinationMatches.querySelector('button');
+      if (event.key==='Enter') first?.click();
+      else first?.focus();
+    } else if (event.key==='ArrowDown' || event.key==='ArrowUp') {
+      const choices=[...destinationMatches.querySelectorAll('button')];
+      const index=choices.indexOf(event.target);
+      if (index<0) return;
+      event.preventDefault();
+      const next=index+(event.key==='ArrowDown'?1:-1);
+      (next<0 ? destinationQuery : choices[Math.min(next,choices.length-1)]).focus();
+    }
+  });
+
   function updateReviewSelection(message='') {
-    $('moveGroupPhotos').disabled = reviewBusy || !reviewedSelection.size || !$('groupDestination').value;
+    $('moveGroupPhotos').disabled = reviewBusy || !reviewedSelection.size || !reviewDestination;
     const selection=[...reviewedSelection.values()];
     const sources=new Set(selection.map(item=>item.source));
     for (const control of $('reviewGroups').querySelectorAll('[data-split-source]')) {
@@ -2168,14 +2414,13 @@
     $('reviewCount').textContent='已选 '+count+' 张照片';
     $('reviewStatus').textContent=message;
   }
-  $('groupDestination').onchange = () => updateReviewSelection();
   $('visitReview').oncancel = event => { if (reviewBusy) event.preventDefault(); };
 
   function renderReview(message='') {
     const container=$('reviewGroups');
     const sections=orderedVisitGroups(review,{includeEmpty:true});
     container.replaceChildren();
-    groupChoices($('groupDestination'));
+    groupChoices();
     for (const group of sections) {
       const {draft,photos}=group;
       const panel=elem('section','','box review-group');
@@ -2194,7 +2439,7 @@
         name.setAttribute('aria-label','文物或遗迹名称');
         name.oninput=()=>{
           panel.dataset.searchName=draft.name=name.value;
-          groupChoices($('groupDestination'));
+          groupChoices();
           updateReviewSelection();
         };
         head.append(name);
@@ -2271,14 +2516,13 @@
   $('newGroup').onclick = () => {
     const group=newDraftGroup();
     review.groups.push(group);
+    reviewDestination='draft:'+group.id;
     renderReview();
-    $('groupDestination').value='draft:'+group.id;
-    updateReviewSelection();
     focusReviewGroup('draft:'+group.id);
   };
 
   $('moveGroupPhotos').onclick = () => runReviewUpdate(async()=>{
-    const target=$('groupDestination').value;
+    const target=reviewDestination;
     const moves=[...reviewedSelection.values()];
     const count=new Set(moves.map(item=>item.photo)).size;
     const data=await api('move-photos',{visit:current.visit.id,...review,target,moves});
@@ -2397,7 +2641,7 @@
       $('reviewControls').inert=false;
       reviewSearch.inert=false;
       $('reviewGroups').inert=false;
-      $('moveGroupPhotos').disabled = !reviewedSelection.size || !$('groupDestination').value;
+      $('moveGroupPhotos').disabled = !reviewedSelection.size || !reviewDestination;
     }
   }
 

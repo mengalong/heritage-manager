@@ -179,6 +179,10 @@
             <option value="unassigned">未归组</option>
           </select>
         </label>
+        <form id="doubaoPhotoSearch" role="search" aria-label="搜索 AI 整理照片">
+          <label for="doubaoPhotoQuery" class="visually-hidden">搜索照片或分组</label>
+          <input id="doubaoPhotoQuery" type="search" placeholder="搜索照片、分组或关键词" autocomplete="off">
+        </form>
         <button id="selectPendingDoubao" type="button">全选待整理</button>
         <button id="selectAllDoubao" type="button">全选当前列表</button>
         <button id="clearDoubao" type="button">清空选择</button>
@@ -235,6 +239,38 @@
     </form>
     <p id="doubaoError" role="alert" class="error"></p>
   </dialog>
+  <dialog id="doubaoSceneReview" class="wide" aria-labelledby="doubaoSceneTitle">
+    <form id="doubaoSceneForm">
+      <header class="heading">
+        <h2 id="doubaoSceneTitle">核对场景</h2>
+        <button id="closeDoubaoScene" type="button" class="quiet" data-close="doubaoSceneReview">返回结果</button>
+      </header>
+      <p id="doubaoSceneSuggestion" class="muted"></p>
+      <div class="archive-field-grid">
+        <label>场景分组<input name="name" list="doubaoSceneNames" maxlength="160" required><datalist id="doubaoSceneNames"></datalist></label>
+        <label>场景分类<select name="category" required></select></label>
+      </div>
+      <details id="doubaoSceneEra">
+        <summary>场景年代</summary>
+        <div class="archive-field-grid">
+          <label>年代原文<input name="era_raw"></label>
+          <label>分期体系<input name="scheme"></label>
+          <label>历史时期<input name="period"></label>
+          <label>细分年代<input name="phase"></label>
+          <label>最早年份<input name="start" placeholder="公元前用负数"></label>
+          <label>最晚年份<input name="end" placeholder="公元前用负数"></label>
+        </div>
+        <p class="muted">场景年代会同步至目标场景的其他照片。</p>
+      </details>
+      <h3>选择要确认或移动的照片</h3>
+      <div id="doubaoScenePhotos"></div>
+      <p id="doubaoSceneError" class="error" role="alert"></p>
+      <div class="actions doubao-adoption-footer">
+        <span id="doubaoSceneCount" role="status" class="muted"></span>
+        <button id="saveDoubaoScene" type="submit" class="primary">确认场景</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="visitReview" class="wide" aria-labelledby="reviewTitle">
     <header class="review-header">
       <div class="review-heading">
@@ -250,16 +286,25 @@
         </form>
         <button id="closeReview" type="button" class="quiet" data-close="visitReview" autofocus>关闭</button>
       </div>
-      <div class="actions" id="reviewControls">
+      <div id="reviewControls">
         <div class="actions" role="group" aria-label="管理分组">
           <button id="newGroup">新增分组</button><button id="saveGroups">保存名称与展签</button>
         </div>
+        <p id="reviewCount" role="status" class="muted"></p>
         <div class="review-move" role="group" aria-label="移动已选照片">
-          <label for="groupDestination">移到</label>
-          <select id="groupDestination" aria-label="照片目标分组"></select>
+          <div id="groupDestinationPicker" class="review-search">
+            <button type="button" id="groupDestination" aria-expanded="false" aria-controls="groupDestinationPanel">
+              <span id="groupDestinationLabel">选择目标分组</span><span aria-hidden="true">▾</span>
+            </button>
+            <div id="groupDestinationPanel" class="review-search-results" hidden>
+              <label for="groupDestinationQuery" class="visually-hidden">搜索目标分组</label>
+              <input id="groupDestinationQuery" type="search" placeholder="搜索目标分组" autocomplete="off">
+              <p id="groupDestinationEmpty" class="muted" role="status" hidden>没有找到匹配的分组。</p>
+              <ul id="groupDestinationMatches" aria-label="目标分组"></ul>
+            </div>
+          </div>
           <button id="moveGroupPhotos">移动并保存</button>
         </div>
-        <p id="reviewCount" role="status" class="muted"></p>
       </div>
       <p id="reviewStatus" role="status" class="muted"></p>
       <p id="reviewError" role="alert" class="error"></p>

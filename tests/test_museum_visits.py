@@ -678,7 +678,21 @@ server.main()
             assert (scene_photo['name'],scene_photo['role'],scene_photo['description'])==('大厅入口','环境照','展厅指示牌')
             assert scene_detail['doubao_photo_states'][photo3]=='done' and not scene_photo['artifacts']
             assert next(row for row in get('list') if row['id']==doubao_visit)['pending_count']==0
-            post('save-photo',id=photo3,scene_name='博物馆大门',scene_category='场馆外观')
+            scene_review={'visit':doubao_visit,'job':scene_task['id'],'version':scene_job['version'],
+                          'scene':0,'name':'博物馆大门','category':'场馆外观'}
+            selection={'id':'P002','current':{'scene':scene_photo['meta']['scene'],'name':scene_photo['name'],
+                       'description':scene_photo['description'],'label_text':''},
+                       'changes':{'description':'馆前入口说明','label_text':'馆门正门'}}
+            post('review-doubao-scene',ok=False,**scene_review,
+                 photos=[selection,{'id':'P001','current':{},'changes':{}}])
+            assert get('doubao-job',visit=doubao_visit,id=scene_task['id'])['result']==scene_job['result']
+            reviewed=post('review-doubao-scene',**scene_review,photos=[selection])
+            assert reviewed['result']['scenes'][0]['reviewed']==['P002']
+            assert reviewed['result']['scenes'][0]['name']=='博物馆大厅'
+            scene_photo=next(photo for photo in reviewed['detail']['photos'] if photo['id']==photo3)
+            assert scene_photo['meta']['scene_manual'] and scene_photo['meta']['ocr_correction']=='馆门正门'
+            assert scene_photo['description']=='馆前入口说明'
+            post('review-doubao-scene',ok=False,**scene_review,photos=[selection])
             retry=post('create-doubao-job',visit=doubao_visit,photos=[photo3])
             reply(retry,[],[],scenes=[{**lobby,'photos':[{'id':'P001'}]}])
             assert completed(retry,'done')['scene_skipped']==1

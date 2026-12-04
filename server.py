@@ -936,6 +936,7 @@ class Handler(BaseHTTPRequestHandler):
             'delete-doubao-job':VISITS.delete_doubao_job,
             'reload-doubao-result':VISITS.reload_doubao_result,
             'adopt-doubao-result':VISITS.adopt_doubao_result,
+            'review-doubao-scene':VISITS.review_doubao_scene,
             'analyse':VISITS.analyse,'save-groups':VISITS.save_groups,'confirm':VISITS.confirm,'confirm-groups':VISITS.confirm_groups,
             'move-photos':VISITS.move_photos,'remove-archived-group':VISITS.remove_archived_group,
             'save-artifact':VISITS.save_artifact,'save-photo':VISITS.save_photo,

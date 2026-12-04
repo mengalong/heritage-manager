@@ -1655,6 +1655,74 @@ class VisitLibrary:
                            (json.dumps(report,ensure_ascii=False),job))
         return {'updated':len(set(selected))+int(manual_sources is not None)}
 
+    def review_doubao_scene(self,data):
+        vid,job = data.get('visit'),data.get('job')
+        index,selected = data.get('scene'),data.get('photos')
+        name = text(data.get('name',''),160)
+        category = data.get('category')
+        if not name or category not in visit_doubao.SCENE_CATEGORIES:
+            raise ValueError('请填写场景分组并选择分类')
+        if not isinstance(selected,list) or not selected:
+            raise ValueError('请选择要确认的照片')
+        scene = visit_doubao.scene_metadata({
+            'name':name,'category':category,'era':visit_doubao.scene_era(data.get('era',{}),self.clean_fields),
+        })
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute("""SELECT j.result,j.request,
+                (SELECT max(version) FROM doubao_result_versions WHERE job=j.id) AS version
+                FROM doubao_jobs j WHERE j.id=? AND j.visit=? AND j.state='done'""",(job,vid)).fetchone()
+            if not row or data.get('version')!=row['version']:
+                raise ValueError('AI 结果已更新，请重新打开任务后核对')
+            report = json.loads(row['result'])
+            scenes = report.get('scenes',[])
+            if type(index) is not int or not 0<=index<len(scenes):
+                raise ValueError('请选择有效的场景结果')
+            candidate = scenes[index]
+            allowed = {photo['id'] for photo in candidate['photos']}
+            ids = {photo['id']:photo['photo'] for photo in json.loads(row['request'])['photos']}
+            pending = {pid for group in self.draft(db,vid)['groups'] for pid in group['photos']}
+            available = {photo['id']:photo for photo in self.photo_rows(db,vid)
+                         if not photo['artifacts'] and photo['id'] not in pending}
+            reviewed = set(candidate.get('reviewed',[]))
+            limits = {'name':500,'description':12000,'label_text':120000}
+            seen = set()
+            for edit in selected:
+                key = edit.get('id') if isinstance(edit,dict) else None
+                if not isinstance(key,str) or key not in allowed or key in seen:
+                    raise ValueError('请选择此场景结果中的照片')
+                seen.add(key)
+                photo = available.get(ids[key])
+                if not photo:
+                    raise ValueError('照片已移入文物分组或不再可用，请重新打开任务后核对')
+                meta = photo['meta']
+                current = {'scene':meta.get('scene'),'name':photo['name'],
+                           'description':photo['description'],'label_text':recognition_text(photo)}
+                if edit.get('current')!=current:
+                    raise ValueError('照片资料已更新，请重新打开任务后核对')
+                changes = edit.get('changes')
+                if not isinstance(changes,dict) or any(
+                    field not in limits or not isinstance(value,str) for field,value in changes.items()
+                ):
+                    raise ValueError('照片资料格式无效')
+                values = {**current,**{field:text(value,limits[field]) for field,value in changes.items()}}
+                if 'label_text' in changes and values['label_text']!=current['label_text']:
+                    meta['ocr_correction'] = values['label_text']
+                meta.update(scene=scene,scene_manual=True)
+                db.execute("UPDATE photos SET name=?,role='环境照',description=?,meta=? WHERE id=?",
+                           (values['name'],values['description'],json.dumps(meta,ensure_ascii=False),photo['id']))
+                reviewed.add(key)
+            # A scene's era applies to the whole destination group, including photos from other tasks.
+            for photo in available.values():
+                meta = photo['meta']
+                old = meta.get('scene')
+                if old and old!=scene and old['name']==name and old['category']==category:
+                    meta.update(scene=scene,scene_manual=True)
+                    db.execute('UPDATE photos SET meta=? WHERE id=?',(json.dumps(meta,ensure_ascii=False),photo['id']))
+            candidate['reviewed'] = sorted(reviewed)
+            db.execute('UPDATE doubao_jobs SET result=? WHERE id=?',(json.dumps(report,ensure_ascii=False),job))
+        return {'result':report,'detail':self.detail(vid)}
+
     def watch_doubao_jobs(self,stop):
         while not stop.wait(2):
             try:
