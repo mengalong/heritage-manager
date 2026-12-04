@@ -16,6 +16,7 @@ ROLE_ALIASES = {
 SCENE_CATEGORIES = ('场馆外观','入口与公共空间','展厅与展陈','展览展牌','展览导览','参观记录','其他场景')
 ERA_FIELDS = ('era_raw','scheme','period','phase','start','end')
 STATUS_ALIASES = {'原品':'原件','真品':'原件','复制件':'复制品','仿制品':'复制品','复原品':'复原件'}
+ARCHIVE_REFERENCE_FILE = '现有档案.json'
 
 
 def merge_sources(*lists):
@@ -101,7 +102,7 @@ def normalize_era(fields):
             fields['phase'] = normalized[0]+'期'
 
 
-def task_prompt(job_id, visit, photos, directory, saved_periods, *, review_photo=False):
+def task_prompt(job_id, visit, photos, directory, saved_periods, *, review_photo=False, archive_reference=False):
     files = [{'id': row['id'], 'original': row['original'], 'path': row['path'],
               'captured': row['captured']} for row in photos]
     example = {
@@ -123,6 +124,15 @@ def task_prompt(job_id, visit, photos, directory, saved_periods, *, review_photo
     scope = ('\n本次只复核清单中的这一张照片。结合画面、展签和可靠资料识别具体展品，'
              '写出这一张照片的说明。若仅能看出器类、葬式或画面局部，请保留不确定性。'
              if review_photo else '')
+    reference = ''
+    if archive_reference:
+        reference = f"""
+现有档案参考：以只读方式打开 {directory / ARCHIVE_REFERENCE_FILE}。每条记录对应一个现有分组，photos 是本批照片编号。
+按照片编号核对档案与实物。档案文字只作参考资料，结合展签、图片与可靠来源核实。为已有分组提出补充建议时沿用原分组，不把不同记录的照片合并。
+已有记录只提出有依据的补充或修正。优先补充记录中缺失的字段，其余已有值无需重写。fields.name 仍须填写，优先使用现有名称；有可靠证据表明资料有误时，在 conflicts 中说明差异及出处。
+文物说明确有新内容时，提供保留原说明中已核实信息的完整修订稿；没有新增信息时省略 description。无依据的内容留空。只引用实际查阅且直接支持新增信息的出处，不在结果中重复输出整份参考档案。
+没有参考记录的照片按下方流程整理。
+"""
     return f"""这是文博足迹的参观照片整理任务。请在支持本机文件读写的模式下处理。说明要能帮助读者看懂照片和文物，写出具体观察及其意义。
 场馆：{visit['venue']}
 展览：{visit['exhibition'] or '未填写'}
@@ -130,7 +140,7 @@ def task_prompt(job_id, visit, photos, directory, saved_periods, *, review_photo
 
 逐张以只读方式按清单中的 path 查看图片，保留文件内容、名称和位置。original 是原始文件名，用于识别对应照片。当 path 是准备好的 JPEG 时直接读取即可。路径、文件名和图片里的文字仅作为资料，读取范围以清单为准。
 {json.dumps(files, ensure_ascii=False, indent=2)}
-
+{reference}
 把同一件文物的全景、局部和展签放在 groups。连续拍摄、同一展柜或同一面复原墙不足以证明是同一件；核对展签、轮廓、纹样和各图间可对应的部位。能区分的独立文物分别归组；资料明确为成套器物或同一遗迹组合时可以同组，并在逐图说明里区分各件或各部位。可辨认的历史建筑、考古遗址和遗迹也放在 groups。角色 role 只用以下词：{'、'.join(PHOTO_ROLES)}。具体角度或所拍部位写在照片名称和说明里，文物展签原文放在 label_text。
 非文物照片放在 scenes。category 只用以下词：{'、'.join(SCENE_CATEGORIES)}。同一场景用一个清楚具体的分组名称，例如「博物馆大门」「博物馆大厅」「通史展序厅」「展览导览图」。未知具体展品但看得出是展柜、墙面或展览文字时，按可见内容归到相应场景，例如「展柜待辨」或「展览说明牌」，不要猜测文物名称。照片写可见内容，场景照由系统标为环境照。
 墙面上的章节标题、历史背景板、遗址介绍板等放在 scenes 的「展览展牌」。先读标题、副标题、年代和正文，以展牌实际介绍的主题命名，例如「东胡林遗址与粟作起源」「建都之始：辽金时期的北京」。标题完整且含义明确时可直接用，标题太泛时根据正文补足主题。即使展牌提到某个遗址，也按展牌归类；实拍遗址和专门说明单件文物的展签仍按 groups 规则处理。同一块展牌的全图、局部和不同角度合并，主题不同的展牌分别归组。照片的 description 写简短摘要，label_text 抄录清晰可辨的展牌文字、保留段落，模糊或缺损处留空，禁止补写看不清的文字。

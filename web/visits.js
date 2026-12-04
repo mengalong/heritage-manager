@@ -1538,6 +1538,7 @@
     const filenames=new Map(job.photos.map(photo=>[photo.id,photo.original]));
     const visitPhotos=new Map(current.photos.map(photo=>[photo.id,photo]));
     const byKey=new Map(job.photos.map(photo=>[photo.id,visitPhotos.get(photo.photo)]));
+    const referencePhotos=new Set(job.reference_photos);
     const previews=photos=>{
       const grid=elem('div','','photo-grid doubao-result-photos');
       for (const {id,name} of photos) {
@@ -1553,7 +1554,10 @@
       const related=group.photos.map(photo=>byKey.get(photo.id)).filter(Boolean);
       const archived=new Set(related.flatMap(photo=>photo.artifacts));
       const targets=new Set(archived);
-      if (job.review_photo) for (const photo of related) if (pending.has(photo.id)) targets.add(pending.get(photo.id));
+      for (const {id} of group.photos) {
+        const draft=pending.get(byKey.get(id)?.id);
+        if (draft && (job.review_photo || referencePhotos.has(id))) targets.add(draft);
+      }
       const adopted=new Set(Object.keys(group.adoptions || {}));
       const remaining=[...targets].some(id=>!adopted.has(id));
       const label=resultVersion ? '历史结果' : adopted.size ? (remaining?'部分文物已采纳':'已采纳资料')

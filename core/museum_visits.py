@@ -1215,8 +1215,33 @@ class VisitLibrary:
             if not review_photo or not isinstance(selection,list) or len(selection)!=1:
                 raise ValueError('请选择一张已预览提示词的照片')
             return self.create_ai_photo_from_preview(vid,selection[0],data['preview_id'])
-        request,revision,jpegs = self.plan_doubao_job(vid,selection,review_photo)
-        return self.register_doubao_job(vid,uuid4().hex,request,revision,jpegs)
+        request,revision,jpegs,references = self.plan_doubao_job(vid,selection,review_photo)
+        return self.register_doubao_job(vid,uuid4().hex,request,revision,jpegs,references)
+
+    @staticmethod
+    def doubao_archive_references(db,vid,numbered_photos,draft):
+        labels = {photo['id']:key for key,photo in numbered_photos}
+        archived = {}
+        for key,photo in numbered_photos:
+            for aid in photo['artifacts']:
+                archived.setdefault(aid,[]).append(key)
+
+        def reference(status,photos,fields):
+            values = {key:fields[key] for key,_ in ARTIFACT_FIELDS if key!='notes' and fields.get(key)}
+            record = {'status':status,'photos':photos,'fields':values}
+            if fields.get('sources'):
+                record['sources'] = fields['sources']
+            return record
+
+        references = [reference('已归档',archived[row['id']],json.loads(row['fields']))
+                      for row in db.execute("""SELECT a.id,a.fields FROM visit_artifacts v
+                                               JOIN artifacts a ON a.id=v.artifact WHERE v.visit=? ORDER BY a.rowid""",(vid,))
+                      if row['id'] in archived]
+        for group in draft['groups']:
+            photos = [labels[pid] for pid in group['photos'] if pid in labels]
+            if photos and (group['name'] or any(group['fields'].values())):
+                references.append(reference('待确认',photos,{**group['fields'],'name':group['name']}))
+        return references
 
     def plan_doubao_job(self,vid,selection,review_photo):
         if not isinstance(selection,list) or not selection or any(not isinstance(pid,str) for pid in selection):
@@ -1231,31 +1256,35 @@ class VisitLibrary:
             selected = [photo for photo in chronology(self.photo_rows(db,vid)) if photo['id'] in wanted]
             if len(selected)!=len(wanted):
                 raise ValueError('照片选择包含其他参观的照片')
-            revision = self.draft(db,vid)['revision']
+            draft = self.draft(db,vid)
+            numbered = [(f'P{index:03d}',photo) for index,photo in enumerate(selected,1)]
+            references = self.doubao_archive_references(db,vid,numbered,draft)
         pictures = []
         jpegs = []
-        for index,photo in enumerate(selected,1):
+        for key,photo in numbered:
             source,ext = self.photo_path(photo['id'])
             if ext=='.heic':
                 jpegs.append((photo['asset'],source,photo['original']))
                 source = self.file(HEIC_JPEG_DIR / (photo['asset']+'.jpg'))
-            pictures.append({'id':f'P{index:03d}','library_path':str(source.relative_to(self.root)),
+            pictures.append({'id':key,'library_path':str(source.relative_to(self.root)),
                              'photo':photo['id'],'original':photo['original'],'captured':photo['captured']})
         request = {'visit':{key:visit[key] for key in ('venue','exhibition','date')},
                    'photos':pictures,'task_folder':'AI整理任务'}
+        if references:
+            request['reference_photos'] = sorted({key for reference in references for key in reference['photos']})
         if review_photo:
             request['review_photo'] = True
-        return request,revision,jpegs
+        return request,draft['revision'],jpegs,references
 
     def preview_ai_photo_prompt(self,vid,pid):
-        request,_,_ = self.plan_doubao_job(vid,[pid],True)
+        request,_,_,references = self.plan_doubao_job(vid,[pid],True)
         job = uuid4().hex
         with self.db() as db:
             self.require_visit(db,vid)
             preview = self.doubao_prompt_details(job,request,self.saved_periods(db))
             if len(self.ai_photo_previews)>=128:
                 self.ai_photo_previews.pop(next(iter(self.ai_photo_previews)))
-            self.ai_photo_previews[job] = (vid,pid,request,preview['prompt'])
+            self.ai_photo_previews[job] = (vid,pid,request,preview['prompt'],references)
         return {'id':job,**preview}
 
     def create_ai_photo_from_preview(self,vid,pid,job):
@@ -1271,17 +1300,15 @@ class VisitLibrary:
             preview = self.ai_photo_previews.get(job)
             if not preview or preview[:2]!=(vid,pid):
                 raise ValueError('提示词预览已失效，请关闭后重新打开 AI识图')
-            request,revision,jpegs = self.plan_doubao_job(vid,[pid],True)
-            _,_,planned,prompt = preview
+            request,revision,jpegs,_ = self.plan_doubao_job(vid,[pid],True)
+            _,_,planned,prompt,references = preview
             if request['photos']!=planned['photos']:
                 raise ValueError('照片信息已变更，请关闭后重新打开 AI识图')
-            request['visit'] = planned['visit']
-            request['review_prompt'] = prompt
-            task = self.register_doubao_job(vid,job,request,revision,jpegs)
+            task = self.register_doubao_job(vid,job,{**planned,'review_prompt':prompt},revision,jpegs,references)
             self.ai_photo_previews.pop(job,None)
             return task
 
-    def register_doubao_job(self,vid,job,request,revision,jpegs):
+    def register_doubao_job(self,vid,job,request,revision,jpegs,references):
         directory = None
         try:
             with self.db() as db:
@@ -1295,12 +1322,16 @@ class VisitLibrary:
                 target = self.file(self.doubao_task_relative(job,request))
                 target.mkdir(parents=True)
                 directory = target
+                if references:
+                    (directory / visit_doubao.ARCHIVE_REFERENCE_FILE).write_text(
+                        json.dumps(references,ensure_ascii=False,indent=2),encoding='utf-8')
                 db.execute("""INSERT INTO doubao_jobs (id,visit,created_at,request,revision,state)
                               VALUES (?,?,?,?,?,'waiting')""",
                            (job,vid,timestamp(),json.dumps(request,ensure_ascii=False),revision))
         except (OSError,ValueError,sqlite3.Error):
             if directory:
                 try:
+                    (directory / visit_doubao.ARCHIVE_REFERENCE_FILE).unlink(missing_ok=True)
                     directory.rmdir()
                 except OSError:
                     pass
@@ -1341,11 +1372,14 @@ class VisitLibrary:
                 input_directories.setdefault(str(directory),'照片')
             photos.append({**photo,'path':str(path)})
         review_photo = request.get('review_photo',False)
+        reference_photos = request.get('reference_photos',[])
         return {'directory':str(directory),'review_photo':review_photo,
+                'reference_photos':reference_photos,
                 'input_directory':next(iter(input_directories),str(directory)),
                 'input_directories':[{'path':path,'kind':kind} for path,kind in input_directories.items()],
                 'prompt':request.get('review_prompt') or visit_doubao.task_prompt(
-                    job,request['visit'],photos,directory,saved_periods,review_photo=review_photo),
+                    job,request['visit'],photos,directory,saved_periods,review_photo=review_photo,
+                    archive_reference=bool(reference_photos)),
                 'photos':photos}
 
     @staticmethod
@@ -1477,9 +1511,11 @@ class VisitLibrary:
             photos = [(photo,observations[pid]) for pid,photo in available.items()
                       if result_version is None and aid in photo['artifacts']]
             targets.append(visit_doubao.adoption_target(group,artifact,photos,recognition_text,result_version))
-        if result_version is not None or request.get('review_photo'):
+        draft_photos = (available.keys() if result_version is not None or request.get('review_photo') else
+                        available.keys() & {ids[key] for key in request.get('reference_photos',[])})
+        if draft_photos:
             for draft_group in self.draft(db,vid)['groups']:
-                if not available.keys() & set(draft_group['photos']):
+                if not draft_photos & set(draft_group['photos']):
                     continue
                 key = 'draft:'+draft_group['id']
                 if result_version is None and key in group.get('adoptions',{}):
@@ -1633,7 +1669,7 @@ class VisitLibrary:
 
     def apply_doubao_result(self,row,pictures,result,signature,digest,reload_version=None):
         vid = row['visit']
-        review_photo = json.loads(row['request']).get('review_photo',False)
+        request = json.loads(row['request'])
         ids = {photo['id']:photo['photo'] for photo in pictures}
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -1671,10 +1707,13 @@ class VisitLibrary:
                             pid = ids[photo['id']]
                             old_values[pid] = {**photo,'role':'环境照'}
                             old_scenes[pid] = visit_doubao.scene_metadata(scene)
-            if review_photo:
+            if request.get('review_photo'):
                 # Single-photo rechecks can propose edits to a draft without splitting it.
                 protected.update(draft_members)
                 replaceable.clear()
+            reference_members = {ids[key] for key in request.get('reference_photos',[])} & draft_members
+            protected.update(reference_members)
+            replaceable.difference_update(reference_members)
 
             def value(saved,pid,key,proposed):
                 if key in old_values.get(pid,{}) and old_values[pid][key] and saved==old_values[pid][key]:

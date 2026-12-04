@@ -476,6 +476,16 @@ server.main()
             assert [item['id'] for item in get('catalog',object_status='复制品')['items']]==[confirmed_record['id']]
 
             archived_task=post('create-doubao-job',visit=doubao_visit,photos=[photo1,photo2,photo3])
+            reference_path=Path(archived_task['directory'])/'现有档案.json'
+            references=json.loads(reference_path.read_text(encoding='utf-8'))
+            reference,=references
+            assert archived_task['reference_photos']==['P001','P002']
+            assert reference['photos']==['P001','P002'] and reference['status']=='已归档'
+            assert reference['fields']['description']==sample['fields']['description']
+            assert 'notes' not in reference['fields'] and reference['sources']==sample['sources']
+            assert str(reference_path) in archived_task['prompt']
+            assert reference['fields']['name'] not in archived_task['prompt']
+            assert reference['fields']['description'] not in archived_task['prompt']
             assert get('detail',id=doubao_visit)['doubao_photo_states']=={
                 photo1:'waiting',photo2:'waiting',photo3:'waiting'}
             legacy_folder=app/'文博足迹'/'豆包任务'/archived_task['id']
@@ -576,6 +586,8 @@ server.main()
             assert len(get('detail',id=doubao_visit)['doubao_jobs'])==job_count+1
             assert single['review_photo'] and [p['photo'] for p in single['photos']]==[photo3]
             assert '只复核清单中的这一张照片' in single['prompt']
+            reference,=json.loads((Path(single['directory'])/'现有档案.json').read_text(encoding='utf-8'))
+            assert reference=={'status':'待确认','photos':['P001'],'fields':{'name':'人工分组'}}
             reply(single,[{'fields':{'name':'识别候选'},'photos':[{'id':'P001','description':'单图复核说明'}]}],[])
             assert completed(single,'done')['candidates']==1
             before=get('detail',id=doubao_visit)
@@ -594,7 +606,19 @@ server.main()
             assert not get('doubao-candidate',**arguments_single)['targets']
             post('save-photo',id=photo3,description='')
 
-            post('save-groups',visit=doubao_visit,revision=saved['revision'],groups=[])
+            batch=post('create-doubao-job',visit=doubao_visit,photos=[photo3])
+            reply(batch,[{'fields':{'name':'候选组名','technique':'手制'},'photos':[{'id':'P001'}]}],[])
+            assert completed(batch,'done')['candidates']==1
+            assert get('detail',id=doubao_visit)['draft']['groups']==saved['groups']
+            arguments_batch={'visit':doubao_visit,'job':batch['id'],'group':0}
+            batch_target,=get('doubao-candidate',**arguments_batch)['targets']
+            assert post('adopt-doubao-result',**arguments_batch,target=batch_target['id'],
+                        version=batch_target['version'],changes=['artifact:technique'])['updated']==1
+            updated_draft=get('detail',id=doubao_visit)['draft']
+            updated_group,=updated_draft['groups']
+            assert updated_group['fields']['technique']=='手制'
+            assert updated_group['name']=='人工分组' and updated_group['photos']==[photo3]
+            post('save-groups',visit=doubao_visit,revision=updated_draft['revision'],groups=[])
             scene_task=post('create-doubao-job',visit=doubao_visit,photos=[photo1,photo3])
             lobby={'category':'入口与公共空间','name':'博物馆大厅',
                    'photos':[{'id':'P001'},{'id':'P002','name':'大厅入口','description':'展厅指示牌'}]}
