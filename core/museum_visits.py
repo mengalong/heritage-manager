@@ -457,13 +457,21 @@ class VisitLibrary:
                     db.executemany('DELETE FROM artifacts WHERE id=?',[(aid,) for aid in plan['archives']])
                     db.executemany('DELETE FROM assets WHERE hash=?',[(asset['hash'],) for asset in plan['assets']])
                     db.execute('DELETE FROM visits WHERE id=?',(vid,))
-                    if files:
-                        db.execute('INSERT INTO visit_removals VALUES (?,?)',(vid,json.dumps(files,ensure_ascii=False)))
+                    self.queue_removed_visit_files(db,vid,files)
             for key,preview in list(self.ai_photo_previews.items()):
                 if preview[0]==vid:
                     self.ai_photo_previews.pop(key)
             pending = self.clean_removed_visit_files(vid)
         return {'ok':True,'pending':pending}
+
+    @staticmethod
+    def queue_removed_visit_files(db,vid,files):
+        if not files:
+            return
+        row = db.execute('SELECT files FROM visit_removals WHERE visit=?',(vid,)).fetchone()
+        previous = json.loads(row['files']) if row else []
+        db.execute('INSERT OR REPLACE INTO visit_removals VALUES (?,?)',
+                   (vid,json.dumps(previous+files,ensure_ascii=False)))
 
     def clean_removed_visit_files(self,vid):
         # Commit the reference changes before unlinking, so failures can be retried
@@ -1180,6 +1188,30 @@ class VisitLibrary:
     def doubao_task_relative(job,request):
         folder = 'AI整理任务' if request.get('task_folder')=='AI整理任务' else '豆包任务'
         return Path(folder) / job
+
+    def delete_doubao_job(self,data):
+        vid,job = data.get('visit'),data.get('job')
+        if not isinstance(job,str) or not re.fullmatch(r'[0-9a-f]{32}',job) or data.get('confirm') is not True:
+            raise ValueError('请确认删除此 AI 整理任务')
+        with self.lock:
+            with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                self.require_visit(db,vid)
+                row = db.execute('SELECT visit,state,request FROM doubao_jobs WHERE id=?',(job,)).fetchone()
+                if row:
+                    if row['visit']!=vid:
+                        raise ValueError('请选择本次参观的 AI 整理任务')
+                    version, = db.execute('SELECT coalesce(max(version),0) FROM doubao_result_versions WHERE job=?',
+                                          (job,)).fetchone()
+                    if row['state']!=data.get('state') or version!=data.get('version'):
+                        raise ValueError('任务状态或结果版本已更新，请重新核对后删除')
+                    relative = self.doubao_task_relative(job,json.loads(row['request']))
+                    db.execute('DELETE FROM doubao_result_versions WHERE job=?',(job,))
+                    db.execute('DELETE FROM doubao_jobs WHERE id=?',(job,))
+                    self.queue_removed_visit_files(db,vid,[('task',str(relative),'')])
+            self.doubao_file_checks.pop(job,None)
+            pending = self.clean_removed_visit_files(vid)
+        return {'ok':True,'pending':pending}
 
     def doubao_summary(self,db,row,request,result):
         version = db.execute("""SELECT version,loaded_at,signature,digest FROM doubao_result_versions

@@ -764,6 +764,38 @@ server.main()
             baseline=get('doubao-job',visit=doubao_visit,id=scene_task['id'])
             assert baseline['versions']==[{'version':1,'loaded_at':''}] and not baseline['update_available']
 
+            abandoned=post('create-doubao-job',visit=doubao_visit,photos=[photo1])
+            abandoned_path=Path(abandoned['directory'])
+            assert (abandoned_path/'现有档案.json').is_file()
+            deletion={'visit':doubao_visit,'job':abandoned['id'],'state':'waiting','version':0,'confirm':True}
+            post('delete-doubao-job',ok=False,**{**deletion,'confirm':False})
+            post('delete-doubao-job',ok=False,**{**deletion,'visit':revisit})
+            post('delete-doubao-job',ok=False,**{**deletion,'state':'done'})
+            assert abandoned_path.is_dir()
+            assert get('detail',id=doubao_visit)['doubao_photo_states'][photo1]=='waiting'
+            parked_task=abandoned_path.with_suffix('.fixture')
+            abandoned_path.rename(parked_task)
+            abandoned_path.symlink_to(source,target_is_directory=True)
+            assert post('delete-doubao-job',**deletion)=={'ok':True,'pending':1}
+            assert abandoned_path.is_symlink() and (source/'01 展签.png').is_file()
+            abandoned_path.unlink()
+            parked_task.rename(abandoned_path)
+            assert post('delete-doubao-job',**deletion)=={'ok':True,'pending':0}
+            assert not abandoned_path.exists()
+            prior=get('detail',id=doubao_visit)
+            assert abandoned['id'] not in {job['id'] for job in prior['doubao_jobs']}
+            assert prior['doubao_photo_states'][photo1]=='done'
+
+            completed_deletion={**deletion,'job':archived_task['id'],'state':'done','version':2}
+            assert post('delete-doubao-job',**completed_deletion)=={'ok':True,'pending':0}
+            assert not Path(archived_task['directory']).exists()
+            after_deletion=get('detail',id=doubao_visit)
+            for key in ('photos','artifacts','draft'):
+                assert after_deletion[key]==prior[key]
+            assert [path.read_bytes() for path in paths]==original_bytes
+            with sqlite3.connect(database) as db:
+                assert not db.execute('SELECT 1 FROM doubao_result_versions WHERE job=?',(archived_task['id'],)).fetchone()
+
             remove_id=post('save-visit',venue='待清理参观',date='2026-11-07',notes='测试备注')['id']
             keep_id=post('save-visit',venue='保留参观',date='2026-11-08')['id']
             names=('专属原图.png','专属回收图.png','共用原图.png','共用回收图.png')

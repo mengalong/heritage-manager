@@ -98,10 +98,23 @@
     </div>
     <div class="visit-task-panels">
       <p class="error" id="visitTasksError" role="alert"></p>
+      <p class="muted" id="visitTasksStatus" role="status" hidden></p>
       <section id="importJobs" aria-label="导入记录" hidden></section>
       <section id="doubaoJobs" aria-label="AI 整理记录" hidden></section>
       <section id="deletedPhotos" aria-label="已删除照片" hidden></section>
     </div>
+  </dialog>
+  <dialog id="deleteAiTaskDialog" class="photo-remove-confirm" aria-labelledby="deleteAiTaskTitle" aria-describedby="deleteAiTaskEffects">
+    <form id="deleteAiTaskForm">
+      <h2 id="deleteAiTaskTitle">删除 AI 整理任务</h2>
+      <p id="deleteAiTaskTarget"></p>
+      <p id="deleteAiTaskEffects">此任务的记录、结果和本机任务文件将永久删除。照片、分组和已写入的文物资料会保留。</p>
+      <p id="deleteAiTaskError" class="error" role="alert"></p>
+      <div class="photo-remove-actions">
+        <button id="cancelDeleteAiTask" type="button" data-close="deleteAiTaskDialog" autofocus>取消</button>
+        <button id="confirmDeleteAiTask" class="danger" type="submit">确认删除</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="libraryFilterDialog" aria-labelledby="libraryFilterTitle">
     <div class="heading"><h2 id="libraryFilterTitle">筛选文物</h2><button class="quiet" type="button" data-close="libraryFilterDialog">关闭</button></div>

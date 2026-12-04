@@ -933,6 +933,7 @@ class Handler(BaseHTTPRequestHandler):
         operations={
             'delete-visit':VISITS.delete_visit,
             'create-doubao-job':VISITS.create_doubao_job,
+            'delete-doubao-job':VISITS.delete_doubao_job,
             'reload-doubao-result':VISITS.reload_doubao_result,
             'adopt-doubao-result':VISITS.adopt_doubao_result,
             'analyse':VISITS.analyse,'save-groups':VISITS.save_groups,'confirm':VISITS.confirm,'confirm-groups':VISITS.confirm_groups,

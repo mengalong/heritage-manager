@@ -45,7 +45,7 @@
   const checkedGroups = new Set();
   const visitGalleryQuery=$('visitGalleryQuery');
   let confirmableGroups=[], displayedConfirmableGroups=[], visitGalleryLoader, renderedVisitQuery='';
-  let route = 0, importTimer;
+  let route = 0, importTimer, taskRefresh = 0;
   let visitImportJobs=[], visitTaskTab;
   const visitName = visit => [visit.venue,visit.exhibition].filter(Boolean).join(' · ');
   const today = () => new Date().toLocaleDateString('sv-SE');
@@ -76,8 +76,9 @@
     $('pageError').textContent = '';
     $('visitListStatus').textContent = '';
     $('galleryStatus').textContent = '';
-    for (const id of ['doubaoDialog','visitTasks']) if ($(id).open) $(id).close();
+    for (const id of ['doubaoDialog','deleteAiTaskDialog','visitTasks']) if ($(id).open) $(id).close();
     $('visitTasksError').textContent='';
+    $('visitTasksStatus').hidden=true;
     $('openVisitTasks').disabled=true;
     $('visitTaskNotice').hidden=true;
     visitImportJobs=[];
@@ -1244,6 +1245,7 @@
     }
     $('visitTasks').querySelector('.visit-task-panels').scrollTop=0;
     $('visitTasksError').textContent='';
+    $('visitTasksStatus').hidden=true;
     if (tab==='deleted') renderDeletedPhotos();
   }
 
@@ -1293,6 +1295,48 @@
     }
   }
 
+  const deleteAiDialog=$('deleteAiTaskDialog');
+  const confirmDeleteAiTask=$('confirmDeleteAiTask'), cancelDeleteAiTask=$('cancelDeleteAiTask');
+  let aiTaskDeletion;
+
+  function openAiTaskDeletion(job,label) {
+    aiTaskDeletion={job,visit:current.visit.id,route};
+    $('deleteAiTaskTarget').textContent=label;
+    $('deleteAiTaskError').textContent='';
+    deleteAiDialog.showModal();
+  }
+
+  deleteAiDialog.addEventListener('cancel',event=>{
+    if (confirmDeleteAiTask.disabled) event.preventDefault();
+  });
+  $('deleteAiTaskForm').onsubmit=async event=>{
+    event.preventDefault();
+    const deletion=aiTaskDeletion;
+    if (!deletion || confirmDeleteAiTask.disabled) return;
+    const {job,visit}=deletion;
+    confirmDeleteAiTask.disabled=cancelDeleteAiTask.disabled=true;
+    $('deleteAiTaskError').textContent='';
+    try {
+      const {pending}=await api('delete-doubao-job',{visit,job:job.id,state:job.state,version:job.version,confirm:true});
+      if (deletion.route!==route) return;
+      if (doubaoOpen?.id===job.id) {
+        doubaoOpen=null;
+        if ($('doubaoDialog').open) $('doubaoDialog').close();
+      }
+      await refreshJobs();
+      if (deletion.route!==route) return;
+      deleteAiDialog.close();
+      const status=$('visitTasksStatus');
+      status.textContent=pending ? '任务记录已删除。待清理的文件会自动重试。' : 'AI 整理任务已删除。';
+      status.hidden=false;
+      $('showAiRecords').focus({preventScroll:true});
+    } catch (error) {
+      if (deletion.route===route && deleteAiDialog.open) $('deleteAiTaskError').textContent=error.message;
+    } finally {
+      confirmDeleteAiTask.disabled=cancelDeleteAiTask.disabled=false;
+    }
+  };
+
   function renderDoubaoJobs() {
     const list=$('doubaoJobs');
     const jobs=current.doubao_jobs || [];
@@ -1301,11 +1345,15 @@
       const row=elem('div','','heading doubao-job');
       const date=new Date(job.created_at).toLocaleString('sv-SE').slice(0,16);
       const summary=elem('div','','doubao-job-summary');
-      const label=elem('strong',date+' · '+job.count+' 张');
+      const title=date+' · '+job.count+' 张';
+      const label=elem('strong',title);
       if(job.update_available)label.append(elem('small','有新结果','status-chip doubao-new-result'));
       summary.append(label,elem('p',doubaoStatus(job)));
-      row.append(summary,
-        button(job.state==='done'?'查看结果':'查看提示词',()=>openDoubaoJob(job.id)));
+      const actions=elem('div','','actions');
+      const remove=button('删除任务',()=>openAiTaskDeletion(job,title),'quiet danger');
+      remove.setAttribute('aria-haspopup','dialog');
+      actions.append(button(job.state==='done'?'查看结果':'查看提示词',()=>openDoubaoJob(job.id)),remove);
+      row.append(summary,actions);
       return row;
     });
     list.replaceChildren(...(rows.length ? rows : [elem('p','暂无 AI 整理记录。','empty')]));
@@ -3757,16 +3805,18 @@
     clearTimeout(importTimer);
     if (!current) return;
     const id = current.visit.id;
+    const request = ++taskRefresh;
+    const activeRequest=()=>request===taskRefresh && id===current?.visit.id;
     try {
       const jobs = await api('imports',undefined,{id});
-      if (id !== current?.visit.id) return;
+      if (!activeRequest()) return;
       const active = jobs.some(importInProgress);
       if (JSON.stringify(jobs)!==JSON.stringify(visitImportJobs)) {
         visitImportJobs=jobs;
         renderImportJobs();
       }
       const data = await api('detail',undefined,{id});
-      if (id !== current?.visit.id) return;
+      if (!activeRequest()) return;
       const analysisChanged=data.analysis?.state!=='running' && (data.analysis?.state!==current.analysis?.state
         || data.analysis?.done!==current.analysis?.done);
       const researchChanged=JSON.stringify(data.research)!==JSON.stringify(current.research) ||
@@ -3803,7 +3853,7 @@
           }
         }
       }
-      if (id !== current?.visit.id) return;
+      if (!activeRequest()) return;
       const lookup=descriptionLookup;
       if (researchChanged && $('descriptionResearch').open && lookup && !lookup.manual) {
         const research=lookup.groupId ? current.research?.[lookup.groupId]
@@ -3818,7 +3868,7 @@
       else if(waitingDoubao)importTimer=setTimeout(refreshJobs,2500);
       else if(current.doubao_jobs?.length)importTimer=setTimeout(refreshJobs,5000);
     } catch (error) {
-      if(id!==current?.visit.id)return;
+      if (!activeRequest()) return;
       pageError(error);
       if(current.doubao_jobs?.length)importTimer=setTimeout(refreshJobs,5000);
     }
