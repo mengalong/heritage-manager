@@ -1600,20 +1600,32 @@
     const byKey=doubaoPhotoLookup(job);
     const referencePhotos=new Set(job.reference_photos);
     const pending=new Map(current.draft.groups.flatMap(group=>group.photos.map(id=>[id,'draft:'+group.id])));
+    const savedNames=new Map([
+      ...current.draft.groups.map(group=>['draft:'+group.id,group.name || '未命名分组']),
+      ...current.artifacts.map(artifact=>[artifact.id,artifact.name]),
+    ]);
     for(const [index,group] of job.result.groups.entries()){
       const details=elem('details');
       const related=group.photos.map(({id})=>byKey.get(id)?.photo).filter(Boolean);
       const archived=new Set(related.flatMap(photo=>photo.artifacts));
+      const liveGroups=new Set(archived);
       const targets=new Set(archived);
       for (const {id} of group.photos) {
         const draft=pending.get(byKey.get(id)?.photo?.id);
-        if (draft && (job.review_photo || referencePhotos.has(id))) targets.add(draft);
+        if (draft) {
+          liveGroups.add(draft);
+          if (job.review_photo || referencePhotos.has(id)) targets.add(draft);
+        }
       }
       const adopted=new Set(Object.keys(group.adoptions || {}));
       const remaining=[...targets].some(id=>!adopted.has(id));
       const label=resultVersion ? '历史结果' : adopted.size ? (remaining?'部分文物已采纳':'已采纳资料')
         : group.candidate_reason?'补充资料候选':'已加入待确认';
-      details.append(elem('summary',group.fields.name+' · '+label));
+      const linked=group.candidate_reason ? [...liveGroups].filter(id=>adopted.has(id)) : [...liveGroups];
+      const originalName=group.fields.name;
+      const shownName=!resultVersion && linked.length===1 ? savedNames.get(linked[0]) || originalName : originalName;
+      details.append(elem('summary',shownName+' · '+label));
+      if (shownName!==originalName) details.append(elem('p','AI 建议名称 · '+originalName,'muted'));
       if(group.candidate_reason)details.append(elem('p',group.candidate_reason,'muted'));
       details.append(doubaoPhotoPreviews(group.photos,byKey));
       details.append(facts(catalogData.fields.filter(([key])=>key!=='name').map(([key,title])=>[title,group.fields[key]]),'archive-facts'));
@@ -1927,10 +1939,15 @@
     $('doubaoError').textContent='';
     try {
       const {visit,job,group,resultVersion,view}=adoption;
+      const previousDraft=current.draft;
       const saved=await api('adopt-doubao-result',{visit,job,group,result_version:resultVersion,target:target.id,version:target.version,
         changes,edits,sources});
       if(current?.visit.id!==visit)return;
       await reloadArchive();
+      if (current?.visit.id===visit && $('visitReview').open) {
+        if (JSON.stringify(review)===JSON.stringify(previousDraft)) review=structuredClone(current.draft);
+        renderReview();
+      }
       await openDoubaoJob(job,false);
       if(doubaoOpen?.id===job && $('doubaoDialog').open){
         if(resultVersion){
