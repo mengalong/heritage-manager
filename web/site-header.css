@@ -329,12 +329,41 @@ dialog {
   background: var(--panel);
 }
 dialog::backdrop { background: var(--scrim); }
+.dialog-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+.dialog-heading > h2 { margin: 0; overflow-wrap: anywhere; }
+.dialog-heading > .dialog-close { margin-inline-start: auto; flex: none; white-space: nowrap; }
+.dialog-heading .dialog-close, .viewer-dialog-heading > .dialog-close {
+  min-height: 36px;
+  padding: 4px 8px;
+}
+dialog > .dialog-heading, dialog > form > .dialog-heading {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--panel);
+}
+.viewer-dialog-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: 8px 12px;
+}
+@media (max-width: 720px) {
+  .viewer-dialog-heading { grid-template-columns: minmax(0, 1fr) auto; }
+  .viewer-dialog-heading > .actions { grid-area: 2 / 1 / auto / -1; }
+  .viewer-dialog-heading > .dialog-close { grid-area: 1 / 2; }
+}
 .original-photo-info {
   width: min(94vw, 460px);
   max-height: 85dvh;
   overflow: auto;
 }
-.original-photo-info header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .original-photo-info h2 { margin: 0; }
 .original-photo-info dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 12px; }
 .original-photo-info dt { color: var(--muted); }

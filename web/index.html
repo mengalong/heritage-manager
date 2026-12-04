@@ -205,12 +205,12 @@ summary{color:var(--muted)}
   </div>
 </section>
 <main id="artifactHome" aria-label="图鉴工坊文物列表"><div id="globalmsg" class="msg"></div><div class="bar"><input id="search" placeholder="搜索文物名称、ID、章节…"><select id="group"><option value="">全部文明</option></select><select id="filter"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select><button id="batchSearch">批量搜图</button></div><p id="batchSearchStatus" class="tag" role="status" hidden></p><div class="stats" id="stats"></div><div id="items"></div><p class="foot">仅在本机运行。图片保存到项目资源库；Word 与离线索引需重新构建。照片身份及使用许可由资料提供者核实。</p></main>
-<dialog id="edit" class="wide"><h2 id="editTitle"></h2><p id="editSub" class="tag"></p><div id="uploadArea"><div class="drop" id="drop">拖拽图片到这里，或选择本地文件 / 粘贴剪贴板图片（支持 HEIC/HEIF）<input type="file" id="files" multiple accept="image/*,.tif,.tiff,.heic,.heif,.HEIC,.HEIF"></div><p id="selected"></p><label>直接图片 URL（可信官方域名）<input id="url" placeholder="https://…"></label><label><input type="checkbox" id="rights"> 已确认有权使用 URL 图片</label></div><div id="fields" class="meta-fields"></div><div class="msg" id="editMsg"></div><div class="actions"><button id="closeEdit">取消</button><button class="primary" id="saveEdit">保存</button></div></dialog>
-<dialog id="preview" aria-labelledby="previewTitle">
+<dialog id="edit" aria-labelledby="editTitle" class="wide"><header class="dialog-heading"><h2 id="editTitle"></h2><button type="button" class="quiet dialog-close" data-close="edit">关闭</button></header><p id="editSub" class="tag"></p><div id="uploadArea"><div class="drop" id="drop">拖拽图片到这里，或选择本地文件 / 粘贴剪贴板图片（支持 HEIC/HEIF）<input type="file" id="files" multiple accept="image/*,.tif,.tiff,.heic,.heif,.HEIC,.HEIF"></div><p id="selected"></p><label>直接图片 URL（可信官方域名）<input id="url" placeholder="https://…"></label><label><input type="checkbox" id="rights"> 已确认有权使用 URL 图片</label></div><div id="fields" class="meta-fields"></div><div class="msg" id="editMsg"></div><div class="actions"><button id="closeEdit" type="button" data-close="edit">取消</button><button class="primary" id="saveEdit">保存</button></div></dialog>
+<dialog id="preview" data-dismiss-backdrop aria-labelledby="previewTitle">
   <div id="previewSurface" class="viewer-surface">
-    <div class="actions viewerbar">
+    <div class="viewerbar viewer-dialog-heading">
       <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
-      <div class="actions"><button id="previewOriginalInfo" type="button" aria-haspopup="dialog" hidden>图片详情</button><button id="previewFullscreen" aria-pressed="false">全屏</button><button id="removeWorkshopPreviewPhoto" type="button" class="quiet danger preview-delete" aria-haspopup="dialog" hidden>删除照片…</button><button id="closePreview" class="quiet">关闭</button></div>
+      <div class="actions"><button id="previewOriginalInfo" type="button" aria-haspopup="dialog" hidden>图片详情</button><button id="previewFullscreen" aria-pressed="false">全屏</button><button id="removeWorkshopPreviewPhoto" type="button" class="quiet danger preview-delete" aria-haspopup="dialog" hidden>删除照片…</button></div><button id="closePreview" type="button" class="quiet dialog-close">关闭</button>
     </div>
     <div id="previewLayout">
       <div class="viewer-canvas">
@@ -225,12 +225,12 @@ summary{color:var(--muted)}
     </div>
   </div>
 </dialog>
-<dialog id="buildDialog"><h2>生成学习手册</h2><p id="inputDoc" class="tag"></p><label>输出目录（项目 output 下，可留空）<input id="outdir"></label><label>文件前缀（选填）<input id="prefix"></label><label>Word 文件名（选填，.docx）<input id="word"></label><label><input type="checkbox" id="offline" checked> 离线构建</label><label><input type="checkbox" id="buildRights"> 确认有权使用非开放授权官方图片</label><label><input type="checkbox" id="indexOnly"> 仅更新 Excel、HTML 索引</label><pre id="log" hidden></pre><div class="actions"><button onclick="document.getElementById('buildDialog').close()">关闭</button><button id="startBuild" class="primary">开始构建</button></div></dialog>
-<dialog id="regDialog"><h2>注册 / 修复文物书签</h2><p>先在原始 Word 中建立或修改三级标题，保存并关闭 Word。然后输入完整标题。</p><label>完整三级标题<input id="heading"></label><label>修复时填写已有永久 ID（留空为新增）<input id="repairId"></label><label><input type="checkbox" id="acceptName"> 确认仍为同一件文物，接受名称变化</label><label>新增文物参考链接（选填）<input id="regSource"></label><pre id="regLog" hidden></pre><div class="actions"><button onclick="document.getElementById('regDialog').close()">关闭</button><button class="primary" id="startReg">执行</button></div></dialog>
-<dialog id="createDialog"><h2>新建项目</h2><label>项目 ID（英文字母开头）<input id="newId"></label><label>项目名称<input id="newName"></label><label>文物永久 ID 前缀<input id="newPrefix" value="AR"></label><div class="msg" id="createMsg"></div><div class="actions"><button onclick="document.getElementById('createDialog').close()">取消</button><button class="primary" id="createSave">创建</button></div></dialog>
-<dialog id="infoDialog"><h2>文物基础信息</h2><p id="infoTitle" class="tag"></p><p>这里只保存整组图片共用的文物信息；每张图片的年代、类型、材质、出土地等请在“编辑图片信息”中填写。</p><div class="two"><label>所属文明<input id="infoGroup"></label><label>年代<input id="infoPeriod"></label><label>收藏机构<input id="infoCollection"></label><label>官方原图地址（选填）<input id="infoImage"></label></div><label>文物介绍（生成手册时插入标题之后、图片之前）<textarea id="infoIntroduction"></textarea></label><label>参考链接（每行一个）<textarea id="infoUrls"></textarea></label><label>Met 对象编号（逗号分隔）<input id="infoMet"></label><label>内部资料备注（不写入手册）<textarea id="infoNotes"></textarea></label><div id="infoMsg" class="msg"></div><div class="actions"><button onclick="document.getElementById('infoDialog').close()">取消</button><button id="infoSave" class="primary">保存信息</button></div></dialog>
-<dialog id="packageDialog" class="wide">
-  <h2>AI 图片资料包</h2>
+<dialog id="buildDialog" aria-labelledby="buildDialogTitle"><header class="dialog-heading"><h2 id="buildDialogTitle">生成学习手册</h2><button type="button" class="quiet dialog-close" data-close="buildDialog">关闭</button></header><p id="inputDoc" class="tag"></p><label>输出目录（项目 output 下，可留空）<input id="outdir"></label><label>文件前缀（选填）<input id="prefix"></label><label>Word 文件名（选填，.docx）<input id="word"></label><label><input type="checkbox" id="offline" checked> 离线构建</label><label><input type="checkbox" id="buildRights"> 确认有权使用非开放授权官方图片</label><label><input type="checkbox" id="indexOnly"> 仅更新 Excel、HTML 索引</label><pre id="log" hidden></pre><div class="actions"><button id="startBuild" class="primary">开始构建</button></div></dialog>
+<dialog id="regDialog" aria-labelledby="regDialogTitle"><header class="dialog-heading"><h2 id="regDialogTitle">注册 / 修复文物书签</h2><button type="button" class="quiet dialog-close" data-close="regDialog">关闭</button></header><p>先在原始 Word 中建立或修改三级标题，保存并关闭 Word。然后输入完整标题。</p><label>完整三级标题<input id="heading"></label><label>修复时填写已有永久 ID（留空为新增）<input id="repairId"></label><label><input type="checkbox" id="acceptName"> 确认仍为同一件文物，接受名称变化</label><label>新增文物参考链接（选填）<input id="regSource"></label><pre id="regLog" hidden></pre><div class="actions"><button class="primary" id="startReg">执行</button></div></dialog>
+<dialog id="createDialog" aria-labelledby="createDialogTitle"><header class="dialog-heading"><h2 id="createDialogTitle">新建项目</h2><button type="button" class="quiet dialog-close" data-close="createDialog">关闭</button></header><label>项目 ID（英文字母开头）<input id="newId"></label><label>项目名称<input id="newName"></label><label>文物永久 ID 前缀<input id="newPrefix" value="AR"></label><div class="msg" id="createMsg"></div><div class="actions"><button type="button" data-close="createDialog">取消</button><button class="primary" id="createSave">创建</button></div></dialog>
+<dialog id="infoDialog" aria-labelledby="infoDialogTitle"><header class="dialog-heading"><h2 id="infoDialogTitle">文物基础信息</h2><button type="button" class="quiet dialog-close" data-close="infoDialog">关闭</button></header><p id="infoTitle" class="tag"></p><p>这里只保存整组图片共用的文物信息；每张图片的年代、类型、材质、出土地等请在“编辑图片信息”中填写。</p><div class="two"><label>所属文明<input id="infoGroup"></label><label>年代<input id="infoPeriod"></label><label>收藏机构<input id="infoCollection"></label><label>官方原图地址（选填）<input id="infoImage"></label></div><label>文物介绍（生成手册时插入标题之后、图片之前）<textarea id="infoIntroduction"></textarea></label><label>参考链接（每行一个）<textarea id="infoUrls"></textarea></label><label>Met 对象编号（逗号分隔）<input id="infoMet"></label><label>内部资料备注（不写入手册）<textarea id="infoNotes"></textarea></label><div id="infoMsg" class="msg"></div><div class="actions"><button type="button" data-close="infoDialog">取消</button><button id="infoSave" class="primary">保存信息</button></div></dialog>
+<dialog id="packageDialog" aria-labelledby="packageDialogTitle" class="wide">
+  <header class="dialog-heading"><h2 id="packageDialogTitle">AI 图片资料包</h2><button id="closePackage" type="button" class="quiet dialog-close" data-close="packageDialog">关闭</button></header>
   <p id="packageTitle" class="tag"></p>
   <p>把提示词直接发送给能联网搜索、下载图片并生成文件的工具。工具会自行检索这件文物的图片。收到 ZIP 后，在这里预览并导入。</p>
   <div class="actions">
@@ -251,7 +251,7 @@ summary{color:var(--muted)}
     <ol id="packageImages" class="package-images" aria-label="待导入图片"></ol>
   </div>
   <div id="packageMsg" class="msg"></div>
-  <div class="actions"><button id="closePackage">关闭</button><button id="importPackage" class="primary" disabled>确认导入</button></div>
+  <div class="actions"><button id="importPackage" class="primary" disabled>确认导入</button></div>
 </dialog>
 <main id="imageSearchPage" class="search-workspace" aria-labelledby="imageSearchTitle" hidden>
   <div class="search-workspace-top"><h2 id="imageSearchTitle" tabindex="-1">搜图任务</h2><div class="actions"><button id="imageSearchConfigure" aria-controls="imageSearchSettings" aria-expanded="false">新建批量搜图</button><button id="imageSearchClose">返回文物列表</button></div></div>
@@ -318,8 +318,8 @@ summary{color:var(--muted)}
   </div>
   </div>
 </main>
-<dialog id="outputsDialog"><h2>生成成果</h2><p>下载 Word、Excel、HTML、ZIP 及核对清单；静态 HTML 仍是只读图鉴。</p><div id="outputFiles"></div><button onclick="document.getElementById('outputsDialog').close()">关闭</button></dialog>
-<dialog id="trashDialog"><h2>回收图片</h2><div id="trashList"></div><button onclick="document.getElementById('trashDialog').close()">关闭</button></dialog><div id="toast"></div>
+<dialog id="outputsDialog" aria-labelledby="outputsDialogTitle" data-dismiss-backdrop><header class="dialog-heading"><h2 id="outputsDialogTitle">生成成果</h2><button type="button" class="quiet dialog-close" data-close="outputsDialog">关闭</button></header><p>下载 Word、Excel、HTML、ZIP 及核对清单；静态 HTML 仍是只读图鉴。</p><div id="outputFiles"></div></dialog>
+<dialog id="trashDialog" aria-labelledby="trashDialogTitle" data-dismiss-backdrop><header class="dialog-heading"><h2 id="trashDialogTitle">回收图片</h2><button type="button" class="quiet dialog-close" data-close="trashDialog">关闭</button></header><div id="trashList"></div></dialog><div id="toast"></div>
 <script>
 const $=id=>document.getElementById(id), token='__TOKEN__';let records=[], state={}, mode='upload', current=null, currentPhoto=null, chosen=[], infoItem=null, packageItem=null;let generation=0;
 let packageDraft=null, packageBusy=false;
@@ -433,7 +433,7 @@ async function mutate(r,x,p,extra={}){try{await post(r,{id:x.id,file:p.name,...e
 function openEdit(x,p=null,m='upload'){current=x;currentPhoto=p;mode=m;chosen=[];$('editTitle').textContent=m==='meta'?'编辑图片信息':m==='replace'?'替换图片':'补充文物图片';$('editSub').textContent=x.id+' · '+x.name;$('uploadArea').hidden=m==='meta';$('files').value='';$('files').multiple=m==='upload';$('url').value='';$('url').disabled=m!=='upload';$('rights').checked=false;$('selected').textContent='';$('editMsg').textContent='';let meta=p?.meta||{};for(let field of state.image_fields||[])metaControl(field.key).value=meta[field.key]||'';$('edit').showModal()}
 function inferredName(filename,fallback=current?.name){let stem=filename.replace(/\.[^.]+$/,'').trim().replace(/^[\s._-]*(?:\(?\d+(?:[._-]\d+)*\)?)[\s._-]+/,'').replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();if(/^(?:\d+|(?:img|dscn?|pxl|photo|image|wechat|mmexport)\s*\d+)$/i.test(stem))stem='';return stem||fallback||''}
 function choose(files){chosen=mode==='replace'?[...files].slice(0,1):[...chosen,...files];if(mode==='upload'&&metaControl('图片名称'))metaControl('图片名称').value=chosen.length===1?inferredName(chosen[0].name):'';$('selected').textContent=mode==='upload'?chosen.map(f=>`${f.name} → ${inferredName(f.name)}`).join('\n'):chosen.map(f=>f.name).join('、')}
-$('files').onchange=e=>choose(e.target.files);$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over')};$('drop').ondragleave=()=>$('drop').classList.remove('over');$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');choose(e.dataTransfer.files)};document.addEventListener('paste',e=>{if(!$('edit').open||mode==='meta')return;let fs=[...e.clipboardData.items].filter(i=>i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean);if(fs.length){e.preventDefault();choose(fs)}});$('closeEdit').onclick=()=>$('edit').close();
+$('files').onchange=e=>choose(e.target.files);$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over')};$('drop').ondragleave=()=>$('drop').classList.remove('over');$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');choose(e.dataTransfer.files)};document.addEventListener('paste',e=>{if(!$('edit').open||mode==='meta')return;let fs=[...e.clipboardData.items].filter(i=>i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean);if(fs.length){e.preventDefault();choose(fs)}});
 function b64(f){return new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(f)})}
 let zoom=1,panX=0,panY=0,dragStart=null,previewAngle=0;
 function applyZoom(){
@@ -644,7 +644,6 @@ $('resetPackageImages').onclick=()=>{
   renderPackageImages();
 };
 $('packageFile').onchange=resetPackagePreview;
-$('closePackage').onclick=()=>$('packageDialog').close();
 $('packageDialog').addEventListener('cancel',event=>{if(packageBusy)event.preventDefault()});
 $('packageDialog').addEventListener('close',resetPackagePreview);
 $('previewPackage').onclick=async()=>{
@@ -689,4 +688,4 @@ function openInfo(x){infoItem=x;$('infoTitle').textContent=x.id+' · '+x.name;le
 $('infoSave').onclick=async()=>{let b=$('infoSave');b.disabled=true;try{await post('info',{id:infoItem.id,info:{civilization:$('infoGroup').value,period:$('infoPeriod').value,collection:$('infoCollection').value,introduction:$('infoIntroduction').value,urls:$('infoUrls').value.split(/\r?\n/).filter(x=>x.trim()),image_url:$('infoImage').value,met_ids:$('infoMet').value.split(/[,，\s]+/).filter(Boolean),notes:$('infoNotes').value}});$('infoDialog').close();await load();toast('基础信息已保存')}catch(e){$('infoMsg').textContent=e.message}finally{b.disabled=false}};
 $('outputsButton').onclick=async()=>{try{let files=await api(query('outputs'));$('outputFiles').replaceChildren();for(let f of files){let line=txt('p',''),a=txt('a',f.path,'link');a.href=query('download',{file:f.path});line.append(a,txt('small',`  · ${(f.size/1024).toFixed(0)} KB · ${f.time}`));$('outputFiles').append(line)}if(!files.length)$('outputFiles').append(txt('p','尚无输出，请先构建。'));$('outputsDialog').showModal()}catch(e){toast(e.message)}};
 $('check').onclick=async()=>{try{let j=await post('check',{});$('regDialog').showModal();await poll(j.job,$('regLog'),$('startReg'))}catch(e){toast(e.message)}};
-</script><script src="/static/photo-info.js"></script><script src="/static/image-search.js"></script></body></html>
+</script><script src="/static/dialogs.js"></script><script src="/static/photo-info.js"></script><script src="/static/image-search.js"></script></body></html>

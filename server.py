@@ -637,7 +637,7 @@ class Handler(BaseHTTPRequestHandler):
                 page=(APP/'web'/template).read_text(encoding='utf-8')
                 return self.reply(page.replace('__TOKEN__',TOKEN).replace('__VERSION__',E.VERSION),ctype='text/html; charset=utf-8')
             if u.path in ('/static/visits.js','/static/visits.css','/static/site-header.css','/static/gallery.js','/static/photo-info.js',
-                          '/static/appearance.js',
+                          '/static/appearance.js','/static/dialogs.js',
                           '/static/progressive-gallery.js'):
                 path=APP/'web'/u.path.rsplit('/',1)[1]
                 kind='text/css' if path.suffix=='.css' else 'text/javascript'

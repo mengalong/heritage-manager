@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/site-header.css">
   <link rel="stylesheet" href="/static/visits.css">
   <script>window.heritageToken='__TOKEN__';</script>
+  <script src="/static/dialogs.js" defer></script>
   <script src="/static/photo-info.js" defer></script>
   <script src="/static/progressive-gallery.js" defer></script>
   <script src="/static/gallery.js" defer></script>
@@ -42,15 +43,15 @@
     <div id="galleryPhotos" class="photo-grid collection-photos"></div>
     <div id="galleryMore" class="gallery-more" hidden><button type="button" id="loadGalleryPhotos">加载更多照片</button></div>
   </main>
-  <dialog id="galleryPreview" class="gallery-preview viewer-surface" aria-labelledby="galleryPhotoTitle">
-    <header class="heading gallery-preview-header">
+  <dialog id="galleryPreview" class="gallery-preview viewer-surface" aria-labelledby="galleryPhotoTitle" data-dismiss-backdrop>
+    <header class="gallery-preview-header viewer-dialog-heading">
       <div><h2 id="galleryPhotoTitle"></h2><p id="galleryPhotoOrigin"></p></div>
       <div class="actions">
         <a id="galleryPhotoSource"></a>
         <button type="button" id="galleryOriginalInfo" aria-haspopup="dialog">图片详情</button>
         <button type="button" id="removeGalleryPreviewPhoto" class="quiet danger preview-delete" aria-haspopup="dialog">删除照片…</button>
-        <button type="button" id="closeGalleryPreview">关闭</button>
       </div>
+      <button type="button" id="closeGalleryPreview" class="quiet dialog-close" data-close="galleryPreview">关闭</button>
     </header>
     <div class="gallery-preview-image">
       <img id="galleryPhoto" alt="">

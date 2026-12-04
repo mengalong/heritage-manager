@@ -119,7 +119,6 @@
     if (!event.detail) cards.children[firstNew]?.querySelector('button').focus();
   };
 
-  $('closeGalleryPreview').onclick=()=>preview.close();
   $('galleryOriginalInfo').onclick=()=>window.showOriginalPhotoInfo(imageURL(displayed[position],{info:true}));
   $('removeGalleryPreviewPhoto').onclick=()=>{
     const photo=displayed[position];

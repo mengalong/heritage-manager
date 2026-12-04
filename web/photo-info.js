@@ -8,21 +8,20 @@
 
   const dialog=document.createElement('dialog');
   dialog.className='original-photo-info';
+  dialog.setAttribute('data-dismiss-backdrop','');
   dialog.setAttribute('aria-labelledby','originalPhotoInfoTitle');
   dialog.innerHTML=`
-    <header>
+    <header class="dialog-heading">
       <h2 id="originalPhotoInfoTitle">图片详情</h2>
-      <button type="button" class="quiet" data-close-photo-info>关闭</button>
+      <button type="button" class="quiet dialog-close" data-close>关闭</button>
     </header>
     <p data-photo-info-status role="status"></p>
     <dl></dl>
   `;
   document.body.append(dialog);
-  const close=dialog.querySelector('[data-close-photo-info]');
   const status=dialog.querySelector('[data-photo-info-status]');
   const fields=dialog.querySelector('dl');
   let request=0;
-  close.onclick=()=>dialog.close();
 
   const bytes=new Intl.NumberFormat('zh-CN');
   const sizeFormat=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
@@ -67,11 +66,14 @@
   removal.className='photo-remove-confirm';
   removal.setAttribute('aria-labelledby','photoRemoveTitle');
   removal.innerHTML=`
-    <h2 id="photoRemoveTitle">删除这张照片？</h2>
+    <header class="dialog-heading">
+      <h2 id="photoRemoveTitle">删除这张照片？</h2>
+      <button type="button" class="quiet dialog-close" data-close>关闭</button>
+    </header>
     <p data-removal-message></p>
     <p data-removal-status role="status"></p>
     <div class="photo-remove-actions">
-      <button type="button" data-cancel-removal autofocus>取消</button>
+      <button type="button" data-cancel-removal data-close autofocus>取消</button>
       <button type="button" class="danger" data-confirm-removal>删除照片</button>
     </div>
   `;
@@ -79,7 +81,6 @@
   const cancel=removal.querySelector('[data-cancel-removal]');
   const confirm=removal.querySelector('[data-confirm-removal]');
   const removalStatus=removal.querySelector('[data-removal-status]');
-  cancel.onclick=()=>removal.close();
   removal.addEventListener('cancel',event=>{ if (confirm.disabled) event.preventDefault(); });
   window.confirmPreviewPhotoRemoval=function({message,remove,onRemoved}) {
     if (removal.open) return;

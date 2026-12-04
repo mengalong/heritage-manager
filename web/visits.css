@@ -81,8 +81,9 @@ summary{cursor:pointer;color:var(--brand)}
 #doubaoPhotoSearch input{width:100%}
 .doubao-photo-state{margin-inline-start:6px}
 .doubao-photo-state[data-state=done]{color:var(--brand)}
+#doubaoDialog{--doubao-heading-height:max(36px,calc(var(--title-section) * var(--heading-leading,1.35)))}
 #doubaoResult{margin-block:8px}
-.doubao-scene-toolbar{position:sticky;top:0;z-index:1;margin-top:12px;padding:8px 6px;
+.doubao-scene-toolbar{position:sticky;top:var(--doubao-heading-height);z-index:1;margin-top:12px;padding:8px 6px;
   background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--text-small)}
 .doubao-scene-toolbar h3{font-size:var(--text-control)}
 .doubao-scene-toolbar button{min-height:28px;padding:3px 7px;font-size:var(--text-small);white-space:nowrap}
@@ -411,9 +412,9 @@ body:has(#libraryFilterDialog[open]){overflow:hidden}
 #visitReview[open]{display:flex;flex-direction:column;overflow:hidden}
 .review-header{--review-field-width:clamp(10rem,21vw,13rem);--review-action-width:7rem;--review-gap:8px;--review-control-height:36px;
   flex:none;padding-bottom:10px;border-bottom:1px solid var(--line)}
-.review-heading{display:flex;align-items:center;gap:12px}
+.review-heading{margin-bottom:0}
+.review-heading-main{min-width:0;gap:4px 12px;min-height:36px}
 .review-heading h2{margin:0}
-.review-heading #closeReview{margin-inline-start:auto;white-space:nowrap}
 .review-search{position:relative;min-width:0}
 .review-header :is(#reviewQuery,#groupDestination,#groupDestinationQuery,#closeReview,#reviewControls button:not(.review-search-results button)){
   height:var(--review-control-height);min-height:var(--review-control-height);
@@ -446,9 +447,12 @@ body:has(#libraryFilterDialog[open]){overflow:hidden}
 #groupDestinationMatches button[aria-current]{background:var(--editable)}
 #reviewCount,#reviewStatus{font-size:var(--text-small)}
 #reviewCount{white-space:nowrap}
+#reviewSelectionJump{min-height:28px;padding:3px 6px;font-size:var(--text-small)}
+#reviewSelectedGroups{z-index:4;inset-inline-end:auto;width:min(17rem,84vw)}
 #reviewStatus:not(:empty){margin-top:5px}
 @media(max-width:500px){
   #reviewSearch{flex-basis:100%}
+  #reviewSelectionNav{flex-basis:100%}
   .review-move{width:100%;grid-template-columns:minmax(0,1fr) var(--review-action-width)}
 }
 .review-delete-effects{margin:8px 0 0;padding-inline-start:1.35em}

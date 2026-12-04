@@ -1113,9 +1113,6 @@
     }
   };
 
-  for (const control of document.querySelectorAll('[data-close]')) {
-    control.onclick = () => $(control.dataset.close).close();
-  }
   $('pickFolder').onclick = async () => {
     if (!current) return;
     const id = current.visit.id;
@@ -2197,7 +2194,7 @@
       if(current?.visit.id!==visit)return;
       await reloadArchive();
       if (current?.visit.id===visit && $('visitReview').open) {
-        if (JSON.stringify(review)===JSON.stringify(previousDraft)) review=structuredClone(current.draft);
+        if (JSON.stringify(review)===JSON.stringify(previousDraft)) setSavedReview();
         renderReview();
       }
       await openDoubaoJob(job,false);
@@ -2257,7 +2254,21 @@
   const reviewSearchResults=$('reviewSearchResults');
   const reviewSearchMatches=$('reviewSearchMatches');
   const reviewSearchStatus=$('reviewSearchStatus');
+  const reviewSelectionNav=$('reviewSelectionNav');
+  const reviewSelectionJump=$('reviewSelectionJump');
+  const reviewSelectedGroups=$('reviewSelectedGroups');
+  const reviewSelectedLinks=$('reviewSelectedLinks');
   let reviewAiOrigin;
+  let reviewSavedGroups='';
+
+  function setSavedReview(draft=current.draft) {
+    review=structuredClone(draft);
+    reviewSavedGroups=JSON.stringify(review.groups);
+  }
+
+  function reviewHasChanges() {
+    return JSON.stringify(review.groups)!==reviewSavedGroups;
+  }
 
   function openReviewFromDoubao(photos,preferred) {
     if (!current || galleryBusy || $('visitReview').open) return;
@@ -2272,7 +2283,9 @@
   }
 
   $('visitReview').addEventListener('cancel',event=>{
-    if (reviewBusy) event.preventDefault();
+    if (reviewBusy || (reviewHasChanges() && !confirm('分组草稿还有未保存的改动。要放弃这些改动并关闭吗？'))) {
+      event.preventDefault();
+    }
   });
   $('visitReview').addEventListener('close',()=>{
     const origin=reviewAiOrigin;
@@ -2289,10 +2302,11 @@
 
   function openReview(ref='') {
     if (!current || galleryBusy) return;
-    review = structuredClone(current.draft);
+    setSavedReview();
     reviewedSelection.clear();
     reviewDestination='';
     closeGroupDestination();
+    closeSelectedGroups();
     $('reviewError').textContent = '';
     reviewQuery.value='';
     reviewSearchResults.hidden=true;
@@ -2369,6 +2383,47 @@
   $('visitReview').addEventListener('pointerdown',event=>{
     if (!reviewSearch.contains(event.target)) reviewSearchResults.hidden=true;
     if (!$('groupDestinationPicker').contains(event.target)) closeGroupDestination();
+    if (!reviewSelectionNav.contains(event.target)) closeSelectedGroups();
+  });
+
+  function closeSelectedGroups(restoreFocus=false) {
+    reviewSelectedGroups.hidden=true;
+    reviewSelectionJump.setAttribute('aria-expanded','false');
+    if (restoreFocus) reviewSelectionJump.focus();
+  }
+
+  function renderSelectedGroups(counts) {
+    const links=[];
+    for (const panel of $('reviewGroups').children) {
+      const {groupId,searchKind,searchName,selectionName}=panel.dataset;
+      if (!counts.has(groupId)) continue;
+      const name=searchName || (searchKind==='待确认' ? '未命名分组' : selectionName);
+      const row=elem('li');
+      const link=button('',()=>{
+        closeSelectedGroups();
+        focusReviewGroup(groupId,{edit:false});
+      });
+      link.append(elem('span',name),elem('small',counts.get(groupId)+' 张'));
+      row.append(link);
+      links.push(row);
+    }
+    reviewSelectedLinks.replaceChildren(...links);
+  }
+
+  reviewSelectionJump.onclick=()=>{
+    if (!reviewSelectedGroups.hidden) return closeSelectedGroups();
+    reviewSelectedGroups.hidden=false;
+    reviewSelectionJump.setAttribute('aria-expanded','true');
+    updateReviewSelection();
+    reviewSelectedLinks.querySelector('button')?.focus();
+  };
+  reviewSelectionNav.addEventListener('keydown',event=>{
+    if (event.key!=='Escape' || reviewSelectedGroups.hidden) return;
+    event.preventDefault();
+    closeSelectedGroups(true);
+  });
+  reviewSelectionNav.addEventListener('focusout',event=>{
+    if (event.relatedTarget && !reviewSelectionNav.contains(event.relatedTarget)) closeSelectedGroups();
   });
 
   const groupDestination=$('groupDestination');
@@ -2451,16 +2506,21 @@
 
   function updateReviewSelection(message='') {
     $('moveGroupPhotos').disabled = reviewBusy || !reviewedSelection.size || !reviewDestination;
+    $('saveGroups').disabled=reviewBusy || !reviewHasChanges();
     const selection=[...reviewedSelection.values()];
     const sources=new Set(selection.map(item=>item.source));
     for (const control of $('reviewGroups').querySelectorAll('[data-split-source]')) {
       control.disabled=!sources.has(control.dataset.splitSource);
     }
     const count=new Set(selection.map(item=>item.photo)).size;
-    $('reviewCount').textContent='已选 '+count+' 张照片';
+    const groups=new Map();
+    for (const item of selection) groups.set(item.groupRef,(groups.get(item.groupRef) || 0)+1);
+    $('reviewCount').textContent='已选 '+count+' 张照片 · '+groups.size+' 个分组';
+    reviewSelectionJump.hidden=!groups.size;
+    if (!groups.size) closeSelectedGroups();
+    else if (!reviewSelectedGroups.hidden) renderSelectedGroups(groups);
     $('reviewStatus').textContent=message;
   }
-  $('visitReview').oncancel = event => { if (reviewBusy) event.preventDefault(); };
 
   function renderReview(message='') {
     const container=$('reviewGroups');
@@ -2476,6 +2536,7 @@
       const actions=elem('div','','actions review-group-actions');
       panel.dataset.searchName=draft ? draft.name : group.loose ? '' : group.title;
       panel.dataset.searchKind=draft ? '待确认' : group.artifact ? '已归档' : '场景';
+      panel.dataset.selectionName=group.title;
       const split=button('拆分所选',()=>splitReviewGroup(group.ref),'quiet');
       split.dataset.splitSource=group.ref;
       if (draft) {
@@ -2507,7 +2568,7 @@
       }
       const selectionKey=photo=>JSON.stringify([group.ref,photo.id]);
       const source=group.scene ? 'scene' : group.loose ? 'ungrouped' : group.ref;
-      const selectPhoto=photo=>reviewedSelection.set(selectionKey(photo),{photo:photo.id,source});
+      const selectPhoto=photo=>reviewedSelection.set(selectionKey(photo),{photo:photo.id,source,groupRef:group.ref});
       const toggle=button('选择整组',()=>{
         photos.forEach(selectPhoto);
         for (const check of panel.querySelectorAll('.review-photo-actions input[type=checkbox]')) check.checked=true;
@@ -2570,14 +2631,14 @@
 
   $('moveGroupPhotos').onclick = () => runReviewUpdate(async()=>{
     const target=reviewDestination;
-    const moves=[...reviewedSelection.values()];
+    const moves=[...reviewedSelection.values()].map(({photo,source})=>({photo,source}));
     const count=new Set(moves.map(item=>item.photo)).size;
     const data=await api('move-photos',{visit:current.visit.id,...review,target,moves});
     showReviewResult(data,'已调整 '+count+' 张照片的归属并保存。');
   });
 
   async function splitReviewGroup(source) {
-    const moves=[...reviewedSelection.values()].filter(move=>move.source===source);
+    const moves=[...reviewedSelection.values()].filter(move=>move.source===source).map(({photo,source})=>({photo,source}));
     if (!moves.length) return;
     const group=newDraftGroup();
     const target='draft:'+group.id;
@@ -2649,7 +2710,7 @@
           const data=await api('remove-archived-group',{visit:current.visit.id,...review,artifact:group.artifact.id});
           showReviewResult(data,message);
         } else {
-          review=await saveDraft({...review,groups:review.groups.filter(item=>item.id!==group.draft.id)});
+          setSavedReview(await saveDraft({...review,groups:review.groups.filter(item=>item.id!==group.draft.id)}));
           reviewedSelection.clear();
           renderReview(message);
         }
@@ -2667,7 +2728,7 @@
 
   function showReviewResult(data,message) {
     showDetail(data);
-    review=structuredClone(current.draft);
+    setSavedReview();
     reviewedSelection.clear();
     renderReview(message);
   }
@@ -2687,6 +2748,7 @@
       $('reviewControls').inert=false;
       $('reviewGroups').inert=false;
       $('moveGroupPhotos').disabled = !reviewedSelection.size || !reviewDestination;
+      $('saveGroups').disabled=!reviewHasChanges();
     }
   }
 
@@ -2698,12 +2760,12 @@
     return structuredClone(saved);
   }
   $('saveGroups').onclick = () => runReviewUpdate(async()=>{
-    review=await saveDraft();
+    setSavedReview(await saveDraft());
     renderReview('分组草稿已保存。');
   });
   function confirmGroup(group) {
     return runReviewUpdate(async()=>{
-      review=await saveDraft();
+      setSavedReview(await saveDraft());
       renderReview();
       openDraftEditor(review.groups.find(item=>item.id===group.id),'confirm');
     });
@@ -3181,7 +3243,7 @@
         const groups=group.draft.groups.map(item=>item.id===group.id ? {...item,name:fields.name,fields} : item);
         const saved=await saveDraft({...group.draft,groups});
         if ($('visitReview').open) {
-          review=saved;
+          setSavedReview(saved);
           renderReview('档案草稿已保存。');
         }
       } else {
@@ -3194,7 +3256,7 @@
         await reloadArchive();
         if ($('visitReview').open) {
           if (group) {
-            review=structuredClone(current.draft);
+            setSavedReview();
             reviewedSelection.clear();
           }
           const targetName=edit.selectedFields.has('name') ? fields.name : mergeTarget?.name;
@@ -3815,7 +3877,7 @@
           await reloadArchive();
           if (version!==route) return;
           if (previousReview && $('visitReview').open) {
-            review=structuredClone(current.draft);
+            setSavedReview();
             if (review.revision===previousReview.revision+1) {
               review.groups=previousReview.groups.map(group=>({...group,
                 photos:group.photos.filter(id=>id!==photo.id),anchor:group.anchor===photo.id ? '' : group.anchor,
@@ -3986,7 +4048,7 @@
       viewer.artifact=null;
       await reloadArchive();
       if($('visitReview').open) {
-        review=structuredClone(current.draft);
+        setSavedReview();
         reviewedSelection.clear();
         renderReview();
       }
