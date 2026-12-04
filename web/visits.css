@@ -82,6 +82,10 @@ summary{cursor:pointer;color:var(--brand)}
 .doubao-photo-state{margin-inline-start:6px}
 .doubao-photo-state[data-state=done]{color:var(--brand)}
 #doubaoResult{margin-block:8px}
+.doubao-scene-toolbar{position:sticky;top:0;z-index:1;margin-top:12px;padding:8px 6px;
+  background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--text-small)}
+.doubao-scene-toolbar h3{font-size:var(--text-control)}
+.doubao-scene-toolbar button{min-height:28px;padding:3px 7px;font-size:var(--text-small);white-space:nowrap}
 .doubao-result-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;
   gap:4px 10px;padding:4px 0;border-bottom:1px solid var(--line)}
 #doubaoResult details{padding:8px 10px;background:var(--editable);border-radius:var(--radius);overflow-wrap:anywhere}

@@ -1684,11 +1684,19 @@
       if (actions.childElementCount) row.append(actions);
       result.append(row);
     }
-    for(const [index,scene] of (job.result.scenes || []).entries()){
+    const scenes=job.result.scenes || [];
+    const sceneToolbar=elem('div','','heading doubao-scene-toolbar');
+    let pendingGroups=0,pendingPhotos=0,ungroupedPhotos=0;
+    if (scenes.length && !resultVersion) result.append(sceneToolbar);
+    for(const [index,scene] of scenes.entries()){
       const details=elem('details');
       const entries=doubaoSceneEntries(scene,byKey,pending);
       const editable=entries.filter(entry=>!entry.locked);
       const confirmed=editable.filter(entry=>entry.confirmed).length;
+      const batchable=editable.filter(entry=>!entry.confirmed && entry.photo.meta.scene).length;
+      if (batchable) pendingGroups++;
+      pendingPhotos+=batchable;
+      ungroupedPhotos+=editable.length-confirmed-batchable;
       const status=resultVersion ? '历史结果' : !editable.length ? '无可核对照片'
         : confirmed===editable.length ? '已确认' : confirmed ? '部分已确认' : '待确认';
       const names=new Set(editable.map(({photo})=>photo.meta.scene?.name));
@@ -1724,6 +1732,19 @@
       }
       result.append(row);
     }
+    if (scenes.length && !resultVersion) {
+      const title=elem('div','','actions');
+      const scope=elem('span',pendingPhotos?'待确认 '+pendingGroups+' 组 · '+pendingPhotos+' 张':'没有待批量确认的照片','muted');
+      if (ungroupedPhotos) scope.textContent+=' · '+ungroupedPhotos+' 张未归入场景，请单独核对';
+      title.append(elem('h3','场景照片'),scope);
+      const status=elem('p');
+      status.setAttribute('role','status');
+      const confirmAll=button('批量确认场景',()=>confirmDoubaoScenes(confirmAll,status));
+      confirmAll.disabled=!pendingPhotos;
+      const actions=elem('div','','actions');
+      actions.append(status,confirmAll);
+      sceneToolbar.append(title,actions);
+    }
     if(job.result.unassigned.length){
       const details=elem('details');
       details.append(elem('summary','未归组（'+job.result.unassigned.length+'）'),
@@ -1739,6 +1760,31 @@
       const locked=!photo || photo.artifacts.length>0 || pending.has(photo.id);
       return {suggested,photo,original,locked,confirmed:!locked && !!photo.meta.scene && confirmed.has(suggested.id)};
     });
+  }
+
+  async function confirmDoubaoScenes(control,status) {
+    const view=doubaoView, visit=current.visit.id;
+    const {job}=view;
+    const group=job.result.groups.length;
+    const position=rememberDoubaoResultPosition(group);
+    const stillOpen=()=>current?.visit.id===visit && doubaoView===view && $('doubaoDialog').open;
+    control.disabled=true;
+    status.textContent='正在确认…';
+    try {
+      const saved=await api('confirm-doubao-scenes',{visit,job:job.id,version:job.version});
+      if (!stillOpen()) return;
+      showDetail(saved.detail);
+      doubaoOpen={...job,result:saved.result};
+      renderDoubaoResult(doubaoOpen);
+      $('doubaoResult').querySelector('.doubao-scene-toolbar [role=status]').textContent=saved.confirmed_photos
+        ? '已确认 '+saved.confirmed_groups+' 组 · '+saved.confirmed_photos+' 张' : '没有新增确认的照片';
+      restoreDoubaoResultPosition({group,position});
+    } catch (error) {
+      if (stillOpen()){
+        status.textContent=error.message;
+        control.disabled=false;
+      }
+    }
   }
 
   const doubaoSceneDialog=$('doubaoSceneReview');
@@ -2464,7 +2510,8 @@
       const selectPhoto=photo=>reviewedSelection.set(selectionKey(photo),{photo:photo.id,source});
       const toggle=button('选择整组',()=>{
         photos.forEach(selectPhoto);
-        renderReview();
+        for (const check of panel.querySelectorAll('.review-photo-actions input[type=checkbox]')) check.checked=true;
+        updateReviewSelection();
       },'quiet');
       toggle.disabled=!photos.length;
       actions.append(toggle);

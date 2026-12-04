@@ -1655,6 +1655,45 @@ class VisitLibrary:
                            (json.dumps(report,ensure_ascii=False),job))
         return {'updated':len(set(selected))+int(manual_sources is not None)}
 
+    def doubao_scene_review_context(self,db,vid,job,version):
+        row = db.execute("""SELECT j.result,j.request,
+            (SELECT max(version) FROM doubao_result_versions WHERE job=j.id) AS version
+            FROM doubao_jobs j WHERE j.id=? AND j.visit=? AND j.state='done'""",(job,vid)).fetchone()
+        if not row or version!=row['version']:
+            raise ValueError('AI 结果已更新，请重新打开任务后核对')
+        report = json.loads(row['result'])
+        ids = {photo['id']:photo['photo'] for photo in json.loads(row['request'])['photos']}
+        pending = {pid for group in self.draft(db,vid)['groups'] for pid in group['photos']}
+        available = {photo['id']:photo for photo in self.photo_rows(db,vid)
+                     if not photo['artifacts'] and photo['id'] not in pending}
+        return report,ids,available
+
+    def confirm_doubao_scenes(self,data):
+        vid,job = data.get('visit'),data.get('job')
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            report,ids,available = self.doubao_scene_review_context(db,vid,job,data.get('version'))
+            confirmed_groups = 0
+            updates = []
+            for scene in report.get('scenes',[]):
+                reviewed = set(scene.get('reviewed',[]))
+                confirmed = set()
+                for item in scene['photos']:
+                    key = item['id']
+                    photo = available.get(ids[key])
+                    if key in reviewed or not photo or not photo['meta'].get('scene'):
+                        continue
+                    meta = {**photo['meta'],'scene_manual':True}
+                    updates.append((json.dumps(meta,ensure_ascii=False),photo['id']))
+                    confirmed.add(key)
+                if confirmed:
+                    scene['reviewed'] = sorted(reviewed | confirmed)
+                    confirmed_groups += 1
+            if updates:
+                db.executemany('UPDATE photos SET meta=? WHERE id=?',updates)
+                db.execute('UPDATE doubao_jobs SET result=? WHERE id=?',(json.dumps(report,ensure_ascii=False),job))
+        return {'result':report,'detail':self.detail(vid),'confirmed_groups':confirmed_groups,'confirmed_photos':len(updates)}
+
     def review_doubao_scene(self,data):
         vid,job = data.get('visit'),data.get('job')
         index,selected = data.get('scene'),data.get('photos')
@@ -1669,21 +1708,12 @@ class VisitLibrary:
         })
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute("""SELECT j.result,j.request,
-                (SELECT max(version) FROM doubao_result_versions WHERE job=j.id) AS version
-                FROM doubao_jobs j WHERE j.id=? AND j.visit=? AND j.state='done'""",(job,vid)).fetchone()
-            if not row or data.get('version')!=row['version']:
-                raise ValueError('AI 结果已更新，请重新打开任务后核对')
-            report = json.loads(row['result'])
+            report,ids,available = self.doubao_scene_review_context(db,vid,job,data.get('version'))
             scenes = report.get('scenes',[])
             if type(index) is not int or not 0<=index<len(scenes):
                 raise ValueError('请选择有效的场景结果')
             candidate = scenes[index]
             allowed = {photo['id'] for photo in candidate['photos']}
-            ids = {photo['id']:photo['photo'] for photo in json.loads(row['request'])['photos']}
-            pending = {pid for group in self.draft(db,vid)['groups'] for pid in group['photos']}
-            available = {photo['id']:photo for photo in self.photo_rows(db,vid)
-                         if not photo['artifacts'] and photo['id'] not in pending}
             reviewed = set(candidate.get('reviewed',[]))
             limits = {'name':500,'description':12000,'label_text':120000}
             seen = set()

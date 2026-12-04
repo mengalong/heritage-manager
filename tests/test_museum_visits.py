@@ -686,6 +686,14 @@ server.main()
             post('review-doubao-scene',ok=False,**scene_review,
                  photos=[selection,{'id':'P001','current':{},'changes':{}}])
             assert get('doubao-job',visit=doubao_visit,id=scene_task['id'])['result']==scene_job['result']
+            batch_scene={'visit':doubao_visit,'job':scene_task['id'],'version':scene_job['version']}
+            post('confirm-doubao-scenes',ok=False,**{**batch_scene,'version':0})
+            confirmed=post('confirm-doubao-scenes',**batch_scene)
+            assert (confirmed['confirmed_groups'],confirmed['confirmed_photos'])==(1,1)
+            assert confirmed['result']['scenes'][0]['reviewed']==['P002']
+            confirmed_photo=next(photo for photo in confirmed['detail']['photos'] if photo['id']==photo3)
+            assert confirmed_photo=={**scene_photo,'meta':{**scene_photo['meta'],'scene_manual':True}}
+            assert post('confirm-doubao-scenes',**batch_scene)['confirmed_photos']==0
             reviewed=post('review-doubao-scene',**scene_review,photos=[selection])
             assert reviewed['result']['scenes'][0]['reviewed']==['P002']
             assert reviewed['result']['scenes'][0]['name']=='博物馆大厅'
@@ -695,12 +703,15 @@ server.main()
             post('review-doubao-scene',ok=False,**scene_review,photos=[selection])
             retry=post('create-doubao-job',visit=doubao_visit,photos=[photo3])
             reply(retry,[],[],scenes=[{**lobby,'photos':[{'id':'P001'}]}])
-            assert completed(retry,'done')['scene_skipped']==1
+            retry_job=completed(retry,'done')
+            assert retry_job['scene_skipped']==1
             scene_detail=get('detail',id=doubao_visit)
             assert scene_detail['photos'][2]['meta']['scene']['name']=='博物馆大门'
             moved=post('move-photos',visit=doubao_visit,**scene_detail['draft'],target='ungrouped',
                        moves=[{'photo':photo3,'source':'scene'}])
             assert not moved['photos'][2]['meta'].get('scene') and not moved['photos'][2]['role']
+            assert post('confirm-doubao-scenes',visit=doubao_visit,job=retry['id'],
+                        version=retry_job['version'])['confirmed_photos']==0
 
             revisit=post('save-visit',venue='测试馆',date='2026-11-07',exhibition='历史结果验收')['id']
             post('import',visit=revisit,token=files['token'],auto_analysis=False,
