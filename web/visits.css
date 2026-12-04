@@ -447,7 +447,7 @@ body:has(#libraryFilterDialog[open]){overflow:hidden}
 #groupDestinationMatches button[aria-current]{background:var(--editable)}
 #reviewCount,#reviewStatus{font-size:var(--text-small)}
 #reviewCount{white-space:nowrap}
-#reviewSelectionJump{min-height:28px;padding:3px 6px;font-size:var(--text-small)}
+#reviewSelectionNav>button{min-height:28px;padding:3px 6px;font-size:var(--text-small)}
 #reviewSelectedGroups{z-index:4;inset-inline-end:auto;width:min(17rem,84vw)}
 #reviewStatus:not(:empty){margin-top:5px}
 @media(max-width:500px){

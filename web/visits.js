@@ -2256,6 +2256,8 @@
   const reviewSearchStatus=$('reviewSearchStatus');
   const reviewSelectionNav=$('reviewSelectionNav');
   const reviewSelectionJump=$('reviewSelectionJump');
+  const clearReviewSelection=$('clearReviewSelection');
+  const reviewCount=$('reviewCount');
   const reviewSelectedGroups=$('reviewSelectedGroups');
   const reviewSelectedLinks=$('reviewSelectedLinks');
   let reviewAiOrigin;
@@ -2515,12 +2517,28 @@
     const count=new Set(selection.map(item=>item.photo)).size;
     const groups=new Map();
     for (const item of selection) groups.set(item.groupRef,(groups.get(item.groupRef) || 0)+1);
-    $('reviewCount').textContent='已选 '+count+' 张照片 · '+groups.size+' 个分组';
-    reviewSelectionJump.hidden=!groups.size;
+    for (const panel of $('reviewGroups').children) {
+      const selected=groups.get(panel.dataset.groupId) || 0;
+      const toggle=panel.querySelector('[data-review-group-size]');
+      const allSelected=selected>0 && selected===Number(toggle.dataset.reviewGroupSize);
+      toggle.textContent=allSelected ? '取消本组选择' : '选择整组';
+      panel.querySelector('[data-clear-review-group]').hidden=!selected || allSelected;
+    }
+    reviewCount.textContent='已选 '+count+' 张照片 · '+groups.size+' 个分组';
+    reviewSelectionJump.hidden=clearReviewSelection.hidden=!groups.size;
     if (!groups.size) closeSelectedGroups();
     else if (!reviewSelectedGroups.hidden) renderSelectedGroups(groups);
     $('reviewStatus').textContent=message;
   }
+
+  clearReviewSelection.onclick=()=>{
+    reviewedSelection.clear();
+    for (const check of $('reviewGroups').querySelectorAll('.review-photo-actions input[type=checkbox]:checked')) {
+      check.checked=false;
+    }
+    updateReviewSelection();
+    reviewCount.focus({preventScroll:true});
+  };
 
   function renderReview(message='') {
     const container=$('reviewGroups');
@@ -2569,13 +2587,23 @@
       const selectionKey=photo=>JSON.stringify([group.ref,photo.id]);
       const source=group.scene ? 'scene' : group.loose ? 'ungrouped' : group.ref;
       const selectPhoto=photo=>reviewedSelection.set(selectionKey(photo),{photo:photo.id,source,groupRef:group.ref});
-      const toggle=button('选择整组',()=>{
-        photos.forEach(selectPhoto);
-        for (const check of panel.querySelectorAll('.review-photo-actions input[type=checkbox]')) check.checked=true;
+      const setGroupSelection=checked=>{
+        if (checked) photos.forEach(selectPhoto);
+        else photos.forEach(photo=>reviewedSelection.delete(selectionKey(photo)));
+        for (const check of panel.querySelectorAll('.review-photo-actions input[type=checkbox]')) check.checked=checked;
         updateReviewSelection();
-      },'quiet');
+      };
+      const toggle=button('选择整组',()=>setGroupSelection(
+        photos.some(photo=>!reviewedSelection.has(selectionKey(photo)))),'quiet');
       toggle.disabled=!photos.length;
-      actions.append(toggle);
+      toggle.dataset.reviewGroupSize=photos.length;
+      const clear=button('取消本组选择',()=>{
+        setGroupSelection(false);
+        toggle.focus({preventScroll:true});
+      },'quiet');
+      clear.dataset.clearReviewGroup='';
+      clear.hidden=true;
+      actions.append(toggle,clear);
       head.append(actions);
       panel.append(head);
       const grid=elem('div','','photo-grid');
@@ -2610,7 +2638,8 @@
         grid.append(card);
       }
       if(photos.length) panel.append(grid);
-      else panel.append(elem('p','可将选中的照片移到此分组。','muted'));
+      else panel.append(elem('p',group.artifact ? '本次参观暂无照片。可将照片移入此组，沿用已归档的文物档案。'
+        : '此分组暂无照片。可将照片移入此组。','muted'));
       container.append(panel);
     }
     updateReviewSelection(message);

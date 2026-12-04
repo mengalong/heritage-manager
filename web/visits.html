@@ -289,8 +289,9 @@
         <div class="actions review-heading-main">
           <h2 id="reviewTitle">分组管理</h2>
           <div id="reviewSelectionNav" class="actions review-search">
-            <p id="reviewCount" role="status" class="muted"></p>
+            <p id="reviewCount" role="status" class="muted" tabindex="-1"></p>
             <button type="button" class="quiet" id="reviewSelectionJump" aria-expanded="false" aria-controls="reviewSelectedGroups" hidden>定位已选</button>
+            <button type="button" class="quiet" id="clearReviewSelection" hidden>清空选择</button>
             <div class="review-search-results" id="reviewSelectedGroups" hidden>
               <ul id="reviewSelectedLinks" aria-label="已选照片所在分组"></ul>
             </div>
