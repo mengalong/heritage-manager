@@ -397,8 +397,13 @@ server.main()
             assert Path(job['input_directory'])==originals
             assert [Path(photo['path']) for photo in job['photos']]==paths
             assert all(str(path) in job['prompt'] for path in (*paths,directory/'result.json'))
-            opening=job['prompt'].splitlines()[0]
-            assert '支持本机文件读写' in opening and '豆包' not in opening
+            prompt=job['prompt']
+            assert re.findall(r'^## (.+)$',prompt,re.MULTILINE)==[
+                '1. 任务目标','2. 输入资料','3. 识别与分组','4. 档案字段与证据','5. 照片与文物说明','6. 结果格式与写回']
+            assert '支持本机文件读写' in prompt.split('## 2. 输入资料',1)[0]
+            inputs,example=(json.loads(block) for block in re.findall(r'```json\n(.*?)\n```',prompt,re.DOTALL))
+            assert [item['id'] for item in inputs]==['P001','P002']
+            assert example['job_id']==job['id'] and example['version']==1
             assert '豆包整理验收' in job['prompt'] and 'collection（馆藏机构）' in job['prompt']
             assert 'object_status（原件或复制品）' in job['prompt'] and 'address（' not in job['prompt']
             fields = re.search(r'^fields 使用以下字段：(.+?)。',job['prompt'],re.MULTILINE)[1]
@@ -438,6 +443,7 @@ server.main()
             assert '场馆外观' in job['prompt'] and '前古典期' in job['prompt']
             assert '全景、局部、展签、环境照、其他' in job['prompt']
             sample={'fields':{'name':'三羊铜罍','period':'商代中期','era_raw':'商代中期','description':'文物说明\n\n第二段',
+                              'discovered':'1973',
                               'object_status':'复制品','original_ref':'原件馆藏编号 A01','original_function':'盛酒',
                               'inscription':'第一行\n第二行','inscription_reading':'铭文释读'},
                     'photos':[{'id':'P001','role':'展签','label_text':'三羊铜罍\n商代'},
@@ -484,6 +490,9 @@ server.main()
             assert reference['fields']['description']==sample['fields']['description']
             assert 'notes' not in reference['fields'] and reference['sources']==sample['sources']
             assert str(reference_path) in archived_task['prompt']
+            assert '同时核对已填写和未填写的字段' in archived_task['prompt']
+            assert '必须把有证据的新值填到 fields 的对应字段' in archived_task['prompt']
+            assert '将各件分别放进 groups' in archived_task['prompt']
             assert reference['fields']['name'] not in archived_task['prompt']
             assert reference['fields']['description'] not in archived_task['prompt']
             assert get('detail',id=doubao_visit)['doubao_photo_states']=={
@@ -505,9 +514,10 @@ server.main()
             legacy_job=get('doubao-job',visit=doubao_visit,id=archived_task['id'])
             assert legacy_job['input_directory']==legacy_job['directory']
             assert str(legacy_folder/'P001.jpg') in legacy_job['prompt']
-            suggestion={**sample,'fields':{**sample['fields'],'name':'三羊罍候选名','collection':'候选馆藏',
+            suggestion={**sample,'fields':{**sample['fields'],'name':'三羊罍候选名','collection':'候选馆藏','discovered':'1975',
                                            'description':'候选说明'},
-                        'sources':[{'title':'馆藏机构档案','url':source_url+'-collection','fields':['collection']}],
+                        'sources':[{'title':'馆藏机构档案','url':source_url+'-collection','fields':['collection']},
+                                   {'title':'发掘报告','url':source_url+'-excavation','fields':['discovered']}],
                         'photos':[{'id':'P001','role':'展签','label_text':'新展签文字'},
                                   {'id':'P002','name':'候选全景名称','description':'候选照片说明'}]}
             reply(archived_task,[suggestion],['P003'])
@@ -530,10 +540,12 @@ server.main()
             candidates={change['id']:change for change in target['changes']}
             assert candidates['artifact:name']['current']=='三羊铜罍'
             assert candidates['artifact:name']['suggested']=='三羊罍候选名'
+            assert candidates['artifact:discovered']['current']=='1973'
+            assert candidates['artifact:discovered']['suggested']=='1975'
             assert candidates['sources:collection']['requires']=='artifact:collection'
             assert candidates[photo2+':name']['current']=='器物全景'
             assert get('detail',id=doubao_visit)['doubao_jobs'][0]['adopted']==0
-            selection=['artifact:collection','sources:collection',photo2+':name',photo1+':label_text']
+            selection=['artifact:collection','sources:collection','artifact:discovered',photo2+':name',photo1+':label_text']
             submit={**arguments,'target':target['id'],'version':target['version'],'changes':selection}
             post('adopt-doubao-result',ok=False,**{**submit,'target':aid})
             post('adopt-doubao-result',ok=False,**{**submit,'changes':['sources:collection']})
@@ -541,11 +553,12 @@ server.main()
             post('adopt-doubao-result',ok=False,**submit)
             assert get('detail',id=doubao_visit)['artifacts'][0]['collection']=='手工补过的馆藏'
             updated_target,=get('doubao-candidate',**arguments)['targets']
-            assert post('adopt-doubao-result',**{**submit,'version':updated_target['version']})['updated']==4
+            assert post('adopt-doubao-result',**{**submit,'version':updated_target['version']})['updated']==5
             after=get('detail',id=doubao_visit)
             saved_artifact,=after['artifacts']
             assert (saved_artifact['name'],saved_artifact['description'],saved_artifact['collection'])==(
                 '三羊铜罍','文物说明\n\n第二段','候选馆藏')
+            assert saved_artifact['discovered']=='1975'
             assert saved_artifact['sources']==sample['sources']+suggestion['sources']
             post('save-artifact',ok=False,id=target['id'],fields={
                 'sources':[{'title':'无效链接','url':'javascript:alert(1)','fields':['period']}]})
@@ -562,6 +575,18 @@ server.main()
             assert after['doubao_jobs'][0]['adopted']==1
             post('adopt-doubao-result',ok=False,**{**submit,'version':updated_target['version']})
             assert not get('doubao-candidate',**arguments)['targets']
+
+            split_task=post('create-doubao-job',visit=doubao_visit,photos=[photo1,photo2])
+            reply(split_task,[
+                {'fields':{'name':'三羊铜罍'},'photos':[{'id':'P001'}]},
+                {'fields':{'name':'另一件器物'},'photos':[{'id':'P002'}],
+                 'conflicts':'原分组为三羊铜罍，P002 的器型与 P001 所见不同，建议分开。'},
+            ],[])
+            split_result=completed(split_task,'done')
+            assert split_result['candidates']==2 and split_result['applied']==0
+            assert split_result['result']['groups'][1]['conflicts'].endswith('建议分开。')
+            still_archived=get('detail',id=doubao_visit)['photos'][:2]
+            assert all(photo['artifacts']==[target['id']] for photo in still_archived)
 
             changing=post('create-doubao-job',visit=doubao_visit,photos=[photo3])
             current_draft=get('detail',id=doubao_visit)['draft']

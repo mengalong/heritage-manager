@@ -14,6 +14,8 @@ Heritage Manager — 交付测试记录
   任务记录和文件清理、共享原图与档案保留、回收照片引用保护及清理失败后重试。
   AI 复核覆盖现有档案按组导出、照片编号映射、档案正文与提示词分开存放，
   以及待确认分组在批量复核后逐字段采纳并保留照片归属。
+  提示词验证章节与 JSON 结构。复核结果覆盖已填写出土时间的更正采纳，
+  以及同一已归档分组产生两个文物候选时保留原照片归属。
 - python tests/test_heic.py
   覆盖 HEIC 原图与拍摄时间保留、JPEG 处理图创建、复用和缺失恢复。
 - python -m unittest discover -s tests -p test_doubao_bridge.py
