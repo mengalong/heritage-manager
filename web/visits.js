@@ -364,54 +364,7 @@
     container.append(layout);
     jumps.scrollTop=directoryScroll;
     syncBatchControls();
-    stopDirectoryTracking=destinations.length ? trackVisitDirectory(jumps,content,destinations) : null;
-  }
-
-  function trackVisitDirectory(jumps,content,destinations) {
-    let active, clickedAt, frame=0;
-    function highlight(jump) {
-      if (jump===active) return;
-      active?.removeAttribute('aria-current');
-      active=jump;
-      jump.setAttribute('aria-current','location');
-      const item=jump.getBoundingClientRect();
-      const list=jumps.getBoundingClientRect();
-      if (item.top<list.top) jumps.scrollTop+=item.top-list.top;
-      else if (item.bottom>list.bottom) jumps.scrollTop+=item.bottom-list.bottom;
-    }
-    function update() {
-      frame=0;
-      if (clickedAt===window.scrollY) return;
-      clickedAt=undefined;
-      const gutter=parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-      let first=0, last=destinations.length-1;
-      const atEnd=window.scrollY>0 && window.scrollY+innerHeight>=document.documentElement.scrollHeight-1;
-      if (atEnd) first=last;
-      while (first<last) {
-        const middle=Math.ceil((first+last)/2);
-        if (destinations[middle].target().getBoundingClientRect().top<=gutter+24) first=middle;
-        else last=middle-1;
-      }
-      highlight(destinations[first].jump);
-    }
-    for (const {jump,reveal} of destinations) jump.onclick=()=>{
-      reveal().scrollIntoView({block:'start'});
-      clickedAt=window.scrollY;
-      highlight(jump);
-    };
-    function schedule() {
-      if (!frame) frame=requestAnimationFrame(update);
-    }
-    window.addEventListener('scroll',schedule,{passive:true});
-    const resize=new ResizeObserver(schedule);
-    resize.observe(content);
-    resize.observe(visitHeading);
-    schedule();
-    return ()=>{
-      cancelAnimationFrame(frame);
-      resize.disconnect();
-      window.removeEventListener('scroll',schedule);
-    };
+    stopDirectoryTracking=destinations.length ? window.trackGalleryDirectory(jumps,content,destinations,visitHeading) : null;
   }
 
   window.bindGallerySearch($('visitGallerySearch'),visitGalleryQuery,submitted=>{

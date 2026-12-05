@@ -25,6 +25,26 @@ figcaption{padding:10px;font-size:var(--text-small);overflow-wrap:anywhere}
 figcaption b{font-weight:500}
 .photo-caption-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
 #items .cardhead :is(.tag,.status){font-variant-numeric:tabular-nums}
+html:has(#artifactHome:not([hidden])){scroll-padding-top:calc(var(--workshop-tools-height,60px) + 10px)}
+.workshop-catalog{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:12px 18px;margin-block-start:16px}
+.workshop-catalog:has(.workshop-directory:not([hidden])){grid-template-columns:clamp(176px,20%,248px) minmax(0,1fr)}
+.workshop-directory{position:sticky;top:calc(var(--workshop-tools-height,60px) + 10px);min-width:0;margin:0;
+  border:var(--card-border);border-radius:var(--panel-radius);background:var(--panel);padding:10px}
+.workshop-directory>summary{padding:3px 6px 6px;font-weight:var(--heading-weight);font-size:var(--text-control);color:var(--title)}
+.workshop-directory nav{display:grid;gap:3px;overflow:auto;overscroll-behavior:contain;
+  max-height:max(8rem,calc(100dvh - var(--workshop-tools-height,60px) - 74px));padding:6px 3px 3px;border-top:1px solid var(--line)}
+.workshop-directory button{display:grid;grid-template-columns:minmax(5ch,max-content) minmax(0,1fr);align-items:baseline;
+  gap:7px;min-width:0;padding:6px;border:0;border-inline-start:2px solid transparent;text-align:start;overflow-wrap:anywhere}
+.workshop-directory button[aria-current]{background:var(--accent-surface);border-inline-start-color:var(--brand);color:var(--brand)}
+.workshop-directory button:focus-visible{outline-offset:-2px}
+.workshop-directory small{color:var(--muted);font-size:var(--text-dense);font-variant-numeric:tabular-nums}
+#items>.card:first-child,#items>.empty:first-child{margin-top:0}
+#items>.card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:760px){
+  .workshop-catalog:has(.workshop-directory:not([hidden])){grid-template-columns:minmax(0,1fr)}
+  .workshop-directory{position:static}
+  .workshop-directory nav{max-height:34dvh}
+}
 figcaption .actions{gap:4px;margin-top:5px}
 figcaption button{font-size:var(--text-small);padding-inline:7px}
 .empty{padding:14px;color:var(--muted);background:var(--soft);border-radius:var(--radius);margin-top:12px}
@@ -215,7 +235,25 @@ summary{color:var(--muted)}
     </div>
   </div>
 </section>
-<main id="artifactHome" aria-label="图鉴工坊文物列表"><div id="globalmsg" class="msg"></div><div class="bar control-row"><input id="search" placeholder="搜索文物名称、ID、章节…"><select id="group"><option value="">全部文明</option></select><select id="filter"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select><button id="batchSearch">批量搜图</button></div><p id="batchSearchStatus" class="tag" role="status" hidden></p><div class="stats" id="stats"></div><div id="items"></div><p class="foot">仅在本机运行。图片保存到项目资源库；Word 与离线索引需重新构建。照片身份及使用许可由资料提供者核实。</p></main>
+<main id="artifactHome" aria-label="图鉴工坊文物列表">
+  <div id="globalmsg" class="msg"></div>
+  <div class="bar control-row" id="workshopTools">
+    <input id="search" placeholder="搜索文物名称、ID、章节…" aria-label="搜索文物名称、ID、章节">
+    <select id="group" aria-label="文明"><option value="">全部文明</option></select>
+    <select id="filter" aria-label="文物状态"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select>
+    <button id="batchSearch" type="button">批量搜图</button>
+  </div>
+  <p id="batchSearchStatus" class="tag" role="status" hidden></p>
+  <div class="stats" id="stats"></div>
+  <div class="workshop-catalog">
+    <details class="workshop-directory" id="workshopDirectory" hidden>
+      <summary>文物目录</summary>
+      <nav id="workshopDirectoryLinks" aria-label="项目文物目录"></nav>
+    </details>
+    <div id="items"></div>
+  </div>
+  <p class="foot">仅在本机运行。图片保存到项目资源库；Word 与离线索引需重新构建。照片身份及使用许可由资料提供者核实。</p>
+</main>
 <dialog id="edit" aria-labelledby="editTitle" class="wide"><header class="dialog-heading"><h2 id="editTitle"></h2><button type="button" class="quiet dialog-close" data-close="edit">关闭</button></header><p id="editSub" class="tag"></p><div id="uploadArea"><div class="drop" id="drop">拖拽图片到这里，或选择本地文件 / 粘贴剪贴板图片（支持 HEIC/HEIF）<input type="file" id="files" multiple accept="image/*,.tif,.tiff,.heic,.heif,.HEIC,.HEIF"></div><p id="selected"></p><label>直接图片 URL（可信官方域名）<input id="url" placeholder="https://…"></label><label><input type="checkbox" id="rights"> 已确认有权使用 URL 图片</label></div><div id="fields" class="meta-fields"></div><div class="msg" id="editMsg"></div><div class="actions"><button id="closeEdit" type="button" data-close="edit">取消</button><button class="primary" id="saveEdit">保存</button></div></dialog>
 <dialog id="preview" data-dismiss-backdrop aria-labelledby="previewTitle">
   <div id="previewSurface" class="viewer-surface">
@@ -342,6 +380,7 @@ summary{color:var(--muted)}
 <dialog id="outputsDialog" aria-labelledby="outputsDialogTitle" data-dismiss-backdrop><header class="dialog-heading"><h2 id="outputsDialogTitle">生成成果</h2><button type="button" class="quiet dialog-close" data-close="outputsDialog">关闭</button></header><p>下载 Word、Excel、HTML、ZIP 及核对清单；静态 HTML 仍是只读图鉴。</p><div id="outputFiles"></div></dialog>
 <dialog id="trashDialog" aria-labelledby="trashDialogTitle" data-dismiss-backdrop><header class="dialog-heading"><h2 id="trashDialogTitle">回收图片</h2><button type="button" class="quiet dialog-close" data-close="trashDialog">关闭</button></header><div id="trashList"></div></dialog><div id="toast"></div>
 <script src="/static/photo-info.js"></script>
+<script src="/static/progressive-gallery.js"></script>
 <script>
 const $=id=>document.getElementById(id), token='__TOKEN__';let records=[], state={}, mode='upload', current=null, currentPhoto=null, chosen=[], infoItem=null, packageItem=null;let generation=0;
 let packageDraft=null, packageBusy=false;
@@ -410,10 +449,15 @@ function renderImageFields(){
 }
 const metaControl=key=>[...document.querySelectorAll('#fields [data-meta-key]')].find(x=>x.dataset.metaKey===key);
 const collectMeta=()=>Object.fromEntries((state.image_fields||[]).map(x=>[x.key,metaControl(x.key)?.value||'']));
+let loadedProject;
 async function load(){
   const gen=++generation;
   $('globalmsg').textContent='';
   renderProjectHeading();
+  if (records.length && (loadedProject!==pid() || state.input!==$('sourceDoc').value)) {
+    records=[];
+    render();
+  }
   if(!pid()){
     records=[];
     render();
@@ -425,6 +469,7 @@ async function load(){
     const data=await api(query('items',{input:$('sourceDoc').value}));
     if(gen!==generation)return;
     state=data;
+    loadedProject=pid();
     records=data.items;
     renderImageFields();
     const documents=$('sourceDoc');
@@ -500,7 +545,102 @@ function workshopPhotoCard(item, entry) {
   return fig;
 }
 function visibleItems(){let q=$('search').value.toLowerCase(),g=$('group').value,f=$('filter').value;return records.filter(x=>`${x.name} ${x.id} ${x.chapter} ${x.group}`.toLowerCase().includes(q)&&(!g||x.group===g)&&(f==='all'||f==='yes'&&x.photos.length||f==='no'&&!x.photos.length||f==='issue'&&x.status!=='正常'))}
-function render(){const rows=visibleItems();$('stats').replaceChildren();for(let [n,v] of [['全部文物',records.length],['已配图',records.filter(x=>x.photos.length).length],['待补图',records.filter(x=>!x.photos.length).length],['当前显示',rows.length]]){let d=txt('div','');d.append(txt('b',v),txt('span',n));$('stats').append(d)}$('items').replaceChildren();for(let x of rows){let a=txt('article','','card'),head=txt('div','','cardhead'),left=txt('div',''),act=txt('div','','actions');left.append(txt('div',`${x.id} · ${x.chapter||'未定位'} · ${x.group}`,'tag'),txt('h2',x.name),txt('p',`${x.photos.length} 张 · ${x.status}`,'status'));act.append(btn('＋ 补充图片',()=>openEdit(x),'primary'),btn('AI资料包',()=>openPackage(x)),btn('基础信息',()=>openInfo(x)),btn('回收站',()=>openTrash(x)));head.append(left,act);a.append(head);let detail=txt('details','');detail.append(txt('summary','本地目录 / 参考资料'),txt('p',x.directory));let paths=txt('div','','actions');paths.append(btn('打开Finder目录',async()=>{try{await post('open-dir',{id:x.id})}catch(e){toast(e.message)}}),btn('复制路径',async()=>{try{await navigator.clipboard.writeText(x.directory);toast('已复制路径')}catch(e){toast('请手动复制路径')}}));detail.append(paths);for(let u of x.urls){if(/^https?:\/\//.test(u)){let l=txt('a',u,'link');l.href=u;l.target='_blank';l.rel='noopener noreferrer';detail.append(l,document.createElement('br'))}}a.append(detail);let gallery=txt('div','','photos');for(const entry of x.photos) gallery.append(workshopPhotoCard(x,entry));a.append(x.photos.length?gallery:txt('div','暂无图片，可补充本地照片或官方图片链接。','empty'));$('items').append(a)}}
+function workshopArtifactCard(item) {
+  const card=txt('article','','card');
+  card.tabIndex=-1;
+  const head=txt('div','','cardhead');
+  const identity=txt('div','');
+  identity.append(txt('div',`${item.id} · ${item.chapter || '未定位'} · ${item.group}`,'tag'),
+    txt('h2',item.name),txt('p',`${item.photos.length} 张 · ${item.status}`,'status'));
+  const actions=txt('div','','actions');
+  actions.append(btn('＋ 补充图片',()=>openEdit(item),'primary'),btn('AI资料包',()=>openPackage(item)),
+    btn('基础信息',()=>openInfo(item)),btn('回收站',()=>openTrash(item)));
+  head.append(identity,actions);
+
+  const detail=txt('details','');
+  detail.append(txt('summary','本地目录 / 参考资料'),txt('p',item.directory));
+  const paths=txt('div','','actions');
+  paths.append(btn('打开Finder目录',async()=>{
+    try { await post('open-dir',{id:item.id}); } catch (error) { toast(error.message); }
+  }),btn('复制路径',async()=>{
+    try { await navigator.clipboard.writeText(item.directory);toast('已复制路径'); }
+    catch { toast('请手动复制路径'); }
+  }));
+  detail.append(paths);
+  for (const url of item.urls) {
+    if (!/^https?:\/\//.test(url)) continue;
+    const link=txt('a',url,'link');
+    link.href=url;
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+    detail.append(link,document.createElement('br'));
+  }
+  card.append(head,detail);
+  if (item.photos.length) {
+    const gallery=txt('div','','photos');
+    for (const entry of item.photos) gallery.append(workshopPhotoCard(item,entry));
+    card.append(gallery);
+  } else {
+    card.append(txt('div','暂无图片，可补充本地照片或官方图片链接。','empty'));
+  }
+  return card;
+}
+
+const workshopTools=$('workshopTools');
+const workshopDirectory=$('workshopDirectory');
+const workshopDirectoryLinks=$('workshopDirectoryLinks');
+const narrowWorkshop=matchMedia('(max-width:760px)');
+let stopWorkshopDirectory;
+function syncWorkshopDirectoryLayout() {
+  workshopDirectory.open=!narrowWorkshop.matches;
+}
+narrowWorkshop.addEventListener('change',syncWorkshopDirectoryLayout);
+syncWorkshopDirectoryLayout();
+new ResizeObserver(()=>{
+  document.documentElement.style.setProperty('--workshop-tools-height',workshopTools.offsetHeight+'px');
+}).observe(workshopTools);
+
+function render() {
+  const rows=visibleItems();
+  const stats=$('stats');
+  stats.replaceChildren();
+  const withPhotos=records.filter(item=>item.photos.length).length;
+  for (const [label,value] of [['全部文物',records.length],['已配图',withPhotos],
+    ['待补图',records.length-withPhotos],['当前显示',rows.length]]) {
+    const stat=txt('div','');
+    stat.append(txt('b',value),txt('span',label));
+    stats.append(stat);
+  }
+
+  stopWorkshopDirectory?.();
+  stopWorkshopDirectory=null;
+  const items=$('items');
+  items.replaceChildren();
+  workshopDirectoryLinks.replaceChildren();
+  workshopDirectory.hidden=!rows.length;
+  if (!rows.length) {
+    if (records.length) items.append(txt('p','没有符合当前条件的文物。','empty'));
+    return;
+  }
+  const cards=document.createDocumentFragment(), links=document.createDocumentFragment();
+  const destinations=rows.map(item=>{
+    const card=workshopArtifactCard(item);
+    const jump=txt('button','');
+    jump.type='button';
+    jump.append(txt('small',item.chapter || item.id),txt('span',item.name));
+    cards.append(card);
+    links.append(jump);
+    const target=()=>card;
+    return {jump,target,reveal:event=>{
+      if (narrowWorkshop.matches) workshopDirectory.open=false;
+      if (narrowWorkshop.matches || event.detail===0) card.focus({preventScroll:true});
+      return card;
+    }};
+  });
+  items.append(cards);
+  workshopDirectoryLinks.append(links);
+  stopWorkshopDirectory=window.trackGalleryDirectory(workshopDirectoryLinks,items,destinations,workshopTools);
+}
 async function mutate(r,x,p,extra={}){try{await post(r,{id:x.id,file:p.name,...extra});await load()}catch(e){toast(e.message)}}
 function openEdit(x,p=null,m='upload'){current=x;currentPhoto=p;mode=m;chosen=[];$('editTitle').textContent=m==='meta'?'编辑图片信息':m==='replace'?'替换图片':'补充文物图片';$('editSub').textContent=x.id+' · '+x.name;$('uploadArea').hidden=m==='meta';$('files').value='';$('files').multiple=m==='upload';$('url').value='';$('url').disabled=m!=='upload';$('rights').checked=false;$('selected').textContent='';$('editMsg').textContent='';let meta=p?.meta||{};for(let field of state.image_fields||[])metaControl(field.key).value=meta[field.key]||'';$('edit').showModal()}
 function inferredName(filename,fallback=current?.name){let stem=filename.replace(/\.[^.]+$/,'').trim().replace(/^[\s._-]*(?:\(?\d+(?:[._-]\d+)*\)?)[\s._-]+/,'').replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();if(/^(?:\d+|(?:img|dscn?|pxl|photo|image|wechat|mmexport)\s*\d+)$/i.test(stem))stem='';return stem||fallback||''}

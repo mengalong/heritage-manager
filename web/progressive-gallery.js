@@ -25,6 +25,59 @@ window.createGalleryLoader=function() {
   };
 };
 
+window.trackGalleryDirectory=function(jumps,content,destinations,toolbar) {
+  let active, clickedAt, frame=0;
+  function highlight(jump) {
+    if (jump!==active) {
+      active?.removeAttribute('aria-current');
+      active=jump;
+      jump.setAttribute('aria-current','location');
+    }
+    const item=jump.getBoundingClientRect();
+    const list=jumps.getBoundingClientRect();
+    if (item.top<list.top) jumps.scrollTop+=item.top-list.top;
+    else if (item.bottom>list.bottom) jumps.scrollTop+=item.bottom-list.bottom;
+  }
+  function update() {
+    frame=0;
+    if (!content.getClientRects().length) return;
+    if (clickedAt===window.scrollY) {
+      highlight(active);
+      return;
+    }
+    clickedAt=undefined;
+    const gutter=parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    let first=0, last=destinations.length-1;
+    const atEnd=window.scrollY>0 && window.scrollY+innerHeight>=document.documentElement.scrollHeight-1;
+    if (atEnd) first=last;
+    while (first<last) {
+      const middle=Math.ceil((first+last)/2);
+      if (destinations[middle].target().getBoundingClientRect().top<=gutter+24) first=middle;
+      else last=middle-1;
+    }
+    highlight(destinations[first].jump);
+  }
+  for (const {jump,reveal} of destinations) jump.onclick=event=>{
+    reveal(event).scrollIntoView({block:'start'});
+    clickedAt=window.scrollY;
+    highlight(jump);
+  };
+  function schedule() {
+    if (!frame) frame=requestAnimationFrame(update);
+  }
+  window.addEventListener('scroll',schedule,{passive:true});
+  const resize=new ResizeObserver(schedule);
+  resize.observe(content);
+  resize.observe(toolbar);
+  resize.observe(jumps);
+  schedule();
+  return ()=>{
+    cancelAnimationFrame(frame);
+    resize.disconnect();
+    window.removeEventListener('scroll',schedule);
+  };
+};
+
 window.gallerySearchMatcher=function(query) {
   const normalize=value=>String(value ?? '').normalize('NFKC').toLowerCase();
   const terms=normalize(query).trim().split(/\s+/).filter(Boolean);
