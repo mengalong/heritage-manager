@@ -1,5 +1,6 @@
 """Run after installing requirements: python tests/test_heic.py."""
 import hashlib
+import io
 import sys
 import tempfile
 import time
@@ -9,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.image_helpers import HEIF_AVAILABLE, valid, checked_image
 from core.museum_visits import HEIC_JPEG_DIR, VisitLibrary
-from server import validate_bytes
+from server import validate_bytes, workshop_jpeg, workshop_photo_valid
 from PIL import Image
 if not HEIF_AVAILABLE:
     raise SystemExit('未安装 pillow-heif；无法执行真实 HEIC 测试')
@@ -83,4 +84,36 @@ with tempfile.TemporaryDirectory() as t:
     with patch.object(library,'write_jpeg_cache',side_effect=OSError('测试缓存只读')):
         assert library.heic_preview(preview_id,original)==expected and not cache.exists()
     assert library.heic_preview(preview_id,original)==expected and cache.read_bytes()==expected
+    with patch.object(library,'jpeg',wraps=library.jpeg) as convert:
+        for large, size in [(False,(420,210)),(True,(840,420))]:
+            thumbnail=library.thumbnail(preview_id,original,large=large)
+            assert convert.call_args.args==(cache,)
+            with Image.open(io.BytesIO(thumbnail)) as image:
+                assert image.format=='JPEG' and image.size==size
+            convert.reset_mock()
+            assert library.thumbnail(preview_id,original,large=large)==thumbnail
+            convert.assert_not_called()
+    (library.root/'缩略图缓存'/(cache.stem+'.jpg')).unlink()
+    cache.write_bytes(b'broken JPEG')
+    with patch.object(library,'jpeg',wraps=library.jpeg) as convert:
+        library.thumbnail(preview_id,original)
+        assert [call.args[0] for call in convert.call_args_list]==[cache,original]
+
+    assert workshop_photo_valid(heic)
+    with patch('server.valid',side_effect=AssertionError('原图未变时应复用校验结果')):
+        assert workshop_photo_valid(heic)
+    large=workshop_jpeg(heic,False)
+    with patch.object(Image,'open',wraps=Image.open) as open_image:
+        thumbnail=workshop_jpeg(heic,True)
+        assert open_image.call_count==1 and open_image.call_args.args[0].getvalue()==large
+        open_image.reset_mock()
+        assert workshop_jpeg(heic,True)==thumbnail
+        open_image.assert_not_called()
+    replacement=heic.with_name('replacement.heic')
+    Image.new('RGB',(180,120),'blue').save(replacement,format='HEIF')
+    replacement.replace(heic)
+    with Image.open(io.BytesIO(workshop_jpeg(heic,True))) as image:
+        assert image.size==(180,120)
+    heic.write_bytes(b'broken HEIC')
+    assert not workshop_photo_valid(heic)
 print('PASS: HEIC 导入准备 JPEG、原图和拍摄时间保留、任务复用与缺失恢复')

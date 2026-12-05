@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Heritage Manager local web UI (Python 3.12+; standard library HTTP server)."""
 import argparse, base64, io, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, threading, time, webbrowser, mimetypes, zipfile
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs, quote
@@ -8,7 +9,7 @@ from PIL import Image, ImageOps
 from docx import Document
 from core import engine as E
 from core import image_search
-from core.museum_visits import VisitLibrary, inspect_image
+from core.museum_visits import VisitLibrary, file_identity, inspect_image
 from core.projects import APP, config, project, projects, create, project_lock, workspace
 from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS, PACKAGE_REQUIRED_FIELDS
 
@@ -72,6 +73,34 @@ def photo_path(r,name):
     d=E.folder(r); p=d/name
     if p.is_symlink() or not p.is_file(): raise ValueError('图片不存在')
     return p
+
+@lru_cache(maxsize=4096)
+def validate_workshop_photo(path, revision):
+    return valid(path)
+
+def workshop_photo_valid(path):
+    try:
+        return validate_workshop_photo(path,file_identity(path.stat()))
+    except OSError:
+        return False
+
+@lru_cache(maxsize=128)
+def workshop_photo_previews(path, revision):
+    """Keep both JPEG sizes together for each unchanged source file."""
+    return {}
+
+def workshop_jpeg(path, thumbnail):
+    previews=workshop_photo_previews(path,file_identity(path.stat()))
+    variant='thumbnail' if thumbnail else 'preview'
+    if variant in previews:
+        return previews[variant]
+    source=io.BytesIO(previews['preview']) if thumbnail and 'preview' in previews else path
+    with Image.open(source) as image, io.BytesIO() as output:
+        upright=ImageOps.exif_transpose(image)
+        upright.thumbnail((500,380) if thumbnail else (1800,1800))
+        upright.convert('RGB').save(output,'JPEG',quality=86)
+        previews[variant]=output.getvalue()
+    return previews[variant]
 
 def input_doc(p,value=None):
     f=(p['root']/str(value)).resolve() if value else p['input']
@@ -651,6 +680,19 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/projects':return self.reply([{'id':x['id'],'name':x['name']} for x in projects()])
             if u.path=='/api/job':
                 with LOCK:return self.reply(JOBS.get(q.get('id',[''])[0],{'state':'unknown','log':[]}))
+            if u.path in ('/api/photo','/api/photo-info'):
+                with LOCK:
+                    _,rs=setup(pid)
+                    r=item(rs,q.get('id',[''])[0]);f=photo_path(r,q.get('file',[''])[0])
+                if u.path=='/api/photo-info':
+                    extension,captured,source,(width,height)=inspect_image(f,f.name)
+                    return self.reply({'original':f.name,'extension':extension,'captured':captured,'time_source':source,
+                                       'width':width,'height':height,'size':f.stat().st_size})
+                thumbnail=q.get('thumb',['0'])[0]=='1'
+                if thumbnail or f.suffix.lower() in ('.tif','.tiff','.heic','.heif'):
+                    return self.reply(workshop_jpeg(f,thumbnail),ctype='image/jpeg')
+                ctype='image/jpeg' if f.suffix.lower()=='.mpo' else mimetypes.guess_type(f.name)[0]
+                return self.reply(f.read_bytes(),ctype=ctype or 'application/octet-stream')
             with LOCK:
                 p,rs=setup(pid)
                 if u.path=='/api/search-queue':
@@ -677,24 +719,12 @@ class Handler(BaseHTTPRequestHandler):
                         ],
                     })
                 if u.path=='/api/items':
-                    f,doc=input_doc(p,q.get('input',[None])[0]);rows,extras,unknown=E.assess(doc,rs)
+                    f,doc=input_doc(p,q.get('input',[None])[0])
+                    rows,extras,unknown=E.assess(doc,rs,image_valid=workshop_photo_valid)
                     data=[]
                     for x in rows:
                         r=x['r'];data.append({'id':x['aid'],'name':r['name'],'group':r.get('civilization',''),'chapter':x['idx'],'status':x['status'],'directory':str(x['d'] or ''),'urls':r.get('urls',[]),'info':{k:r.get(k,'' if k!='met_ids' else []) for k in (*E.ARTIFACT_TEXT_FIELDS,'met_ids')},'photos':[{'name':f.name,'meta':E.record_meta(f)} for f in x['pics']]})
                     return self.reply({'items':data,'image_fields':[dict(x) for x in IMAGE_META_SCHEMA],'input':str(f.relative_to(p['root'])),'documents':document_options(p),'output':str(p['paths']['output'].relative_to(p['root'])),'extras':extras,'unknown':unknown})
-                if u.path in ('/api/photo','/api/photo-info'):
-                    r=item(rs,q.get('id',[''])[0]);f=photo_path(r,q.get('file',[''])[0])
-                    if u.path=='/api/photo-info':
-                        extension,captured,source,(width,height)=inspect_image(f,f.name)
-                        return self.reply({'original':f.name,'extension':extension,'captured':captured,'time_source':source,
-                                           'width':width,'height':height,'size':f.stat().st_size})
-                    if q.get('thumb',['0'])[0]=='1' or f.suffix.lower() in ('.tif','.tiff','.heic','.heif'):
-                        # TIFF display uses a JPEG preview; original is retained on disk.
-                        with Image.open(f) as im:
-                            im=ImageOps.exif_transpose(im);im.thumbnail((500,380) if q.get('thumb',['0'])[0]=='1' else (1800,1800));buf=io.BytesIO();im.convert('RGB').save(buf,'JPEG',quality=86)
-                        return self.reply(buf.getvalue(),ctype='image/jpeg')
-                    ctype='image/jpeg' if f.suffix.lower()=='.mpo' else mimetypes.guess_type(f.name)[0]
-                    return self.reply(f.read_bytes(),ctype=ctype or 'application/octet-stream')
                 if u.path=='/api/trash':
                     aid=q.get('id',[''])[0];item(rs,aid);d=p['paths']['trash']/aid
                     return self.reply([{'key':t.name,'files':[f.name for f in E.images(t)]} for t in sorted(d.iterdir()) if t.is_dir() and not t.is_symlink()] if d.is_dir() and not d.is_symlink() else [])

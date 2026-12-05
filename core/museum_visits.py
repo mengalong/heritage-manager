@@ -2330,14 +2330,25 @@ class VisitLibrary:
 
     def thumbnail(self,pid,path,large=False):
         with self.db() as db:
-            row = db.execute('SELECT asset FROM photos WHERE id=?',(pid,)).fetchone()
+            row = db.execute('''SELECT p.asset,a.extension FROM photos p
+                JOIN assets a ON a.hash=p.asset WHERE p.id=?''',(pid,)).fetchone()
             if not row:
                 raise ValueError('照片不存在')
             suffix = '-840.jpg' if large else '.jpg'
             target = self.file('缩略图缓存/'+row['asset']+suffix)
             if target.is_file():
                 return target.read_bytes()
-            preview = self.jpeg(path,thumbnail=True,max_edge=840 if large else None)
+            max_edge = 840 if large else 420
+            preview = None
+            if row['extension'] in ('.heic','.heif'):
+                try:
+                    cached = self.file(HEIC_JPEG_DIR / (row['asset']+'.jpg'))
+                    if cached.is_file():
+                        preview = self.jpeg(cached,thumbnail=True,max_edge=max_edge)
+                except (OSError,ValueError):
+                    pass
+            if preview is None:
+                preview = self.jpeg(path,thumbnail=True,max_edge=max_edge)
             self.write_jpeg_cache(target,preview)
             return preview
 

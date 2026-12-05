@@ -192,7 +192,7 @@ def migration(args,doc,raw):
     save(MAN,records);docsave(doc,args.input)
     print('迁移完成；原编号图片、CSV 和旧缓存均保留。')
 
-def assess(doc,records):
+def assess(doc,records,*,image_valid=valid):
     known={r['artifact_id']:r for r in records}; hs=headings(doc); counts=Counter(x.get(qn('w:name')) for x in starts(doc)); anchors={}; rows=[]
     for p in hs:
         for aid in bookmark_names(p): anchors.setdefault(aid,[]).append(p)
@@ -206,7 +206,7 @@ def assess(doc,records):
         elif counts[aid]:status='书签不在三级标题'
         else:status='缺失书签' if any(normalize(split_heading(x.text)[1])==normalize(r['name']) for x in hs) else '未定位（可能已移除）'
         try:
-            d=folder(r); pics=[x for x in images(d) if valid(x)]; missing=sum(not record_meta(x).get('图片来源') for x in pics)
+            d=folder(r); pics=[x for x in images(d) if image_valid(x)]; missing=sum(not record_meta(x).get('图片来源') for x in pics)
         except Exception as e:d=None; pics=[]; missing=0;status='目录冲突：'+str(e)
         rows.append(dict(r=r,aid=aid,p=p,idx=idx,status=status,d=d,pics=pics,missing=missing))
     extras=[p.text for p in hs if not bookmark_names(p)];unknown=[k for k in counts if k not in known]
