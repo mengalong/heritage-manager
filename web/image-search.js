@@ -564,6 +564,7 @@ async function saveSearchReview(action) {
 function setSearchView(view) {
   searchReviewRequest++;
   $('artifactHome').hidden = view !== 'catalog';
+  $('workshopFilters').hidden = view !== 'catalog';
   $('projectDocuments').hidden = view !== 'catalog';
   $('build').hidden = view !== 'catalog';
   $('imageSearchPage').hidden = view !== 'tasks';

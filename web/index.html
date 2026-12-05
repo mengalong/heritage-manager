@@ -3,12 +3,11 @@ main{max-width:var(--site-width);margin:auto;padding:18px var(--site-gutter)}
 label{display:block;font-size:var(--text-control);margin:8px 0}
 input:not([type=checkbox]),textarea{width:100%}
 textarea{min-height:65px}
-.bar,.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.bar{position:sticky;top:0;z-index:2;background:var(--paper);padding:12px 0}
-.bar input{flex:1 1 180px;min-width:0}
-.bar select{max-width:min(260px,100%)}
-.stats{display:flex;flex-wrap:wrap;gap:8px 28px;margin:16px 0}
-.stats b{display:block;font-size:var(--title-section);font-weight:var(--heading-weight);color:var(--title);font-variant-numeric:tabular-nums}
+.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#artifactHome{padding-block-start:12px}
+.stats{display:flex;flex-wrap:wrap;gap:4px 20px}
+.stats>div{display:flex;align-items:baseline;gap:5px}
+.stats b{font-size:var(--title-small);font-weight:var(--heading-weight);color:var(--title);font-variant-numeric:tabular-nums}
 .stats span,.tag,.status,.foot{color:var(--muted);font-size:var(--text-small)}
 .card{background:var(--panel);border:var(--card-border);border-radius:var(--panel-radius);
   padding:var(--panel-padding);margin:16px 0;overflow-wrap:anywhere}
@@ -26,7 +25,7 @@ figcaption b{font-weight:500}
 .photo-caption-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
 #items .cardhead :is(.tag,.status){font-variant-numeric:tabular-nums}
 html:has(#artifactHome:not([hidden])){scroll-padding-top:calc(var(--workshop-tools-height,60px) + 10px)}
-.workshop-catalog{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:12px 18px;margin-block-start:16px}
+.workshop-catalog{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:12px 18px;margin-block-start:10px}
 .workshop-catalog:has(.workshop-directory:not([hidden])){grid-template-columns:clamp(176px,20%,248px) minmax(0,1fr)}
 .workshop-directory{position:sticky;top:calc(var(--workshop-tools-height,60px) + 10px);min-width:0;margin:0;
   border:var(--card-border);border-radius:var(--panel-radius);background:var(--panel);padding:10px}
@@ -41,6 +40,7 @@ html:has(#artifactHome:not([hidden])){scroll-padding-top:calc(var(--workshop-too
 #items>.card:first-child,#items>.empty:first-child{margin-top:0}
 #items>.card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:760px){
+  html:has(#artifactHome:not([hidden])){scroll-padding-top:10px}
   .workshop-catalog:has(.workshop-directory:not([hidden])){grid-template-columns:minmax(0,1fr)}
   .workshop-directory{position:static}
   .workshop-directory nav{max-height:34dvh}
@@ -127,28 +127,43 @@ summary{color:var(--muted)}
 .search-selection h3{margin:0}
 #imageSearchProgressBar{width:100%;accent-color:var(--brand)}
 @media(max-width:620px){.search-selection{grid-template-columns:1fr}}
-.project-toolbar{background:var(--panel);border-bottom:1px solid var(--line)}
-.project-toolbar-inner{max-width:var(--site-width);margin:0 auto;padding:14px var(--site-gutter);
-  display:flex;align-items:center;gap:10px 24px;flex-wrap:wrap;justify-content:space-between}
-.project-context{flex:1 1 25rem;min-width:0}
-.project-identity{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
-.project-identity h1{margin:0;overflow-wrap:anywhere}
-.project-document{margin:5px 0 0;color:var(--muted);font-size:var(--text-small);overflow-wrap:anywhere}
-.project-document span{margin-inline-start:.55em;color:var(--ink)}
+.project-toolbar{position:relative;z-index:3;background:var(--panel);border-bottom:1px solid var(--line)}
+@media(min-width:761px){
+  .project-toolbar:has(#workshopFilters:not([hidden])){position:sticky;top:0}
+}
+.project-toolbar-inner{max-width:var(--site-width);margin:0 auto;padding:10px var(--site-gutter);
+  display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;justify-content:space-between}
+.project-context{flex:1 1 17rem;min-width:0}
+.project-document{display:flex;gap:.55em;margin:2px 0 0;white-space:nowrap;color:var(--muted);font-size:var(--text-small)}
+.project-document span{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.project-tools{display:flex;flex:3 1 46rem;min-width:0;align-items:center;justify-content:flex-end;gap:8px 14px;flex-wrap:wrap}
+.project-filters{display:grid;flex:1 1 28.5rem;min-width:0;grid-template-columns:minmax(0,1fr) minmax(0,8.5rem) auto auto;
+  align-items:center;gap:8px}
+.project-filters :is(input,select){min-width:0}
+.project-filters>button,.project-actions>button{white-space:nowrap}
 .project-actions{position:relative}
 .project-actions>button:not(.primary),.cardhead button:not(.primary){border-color:var(--action-line)}
 .project-menu{position:relative;margin:0}
-.project-menu-picker{position:static}
-.project-menu>summary{padding-inline:9px;border:1px solid var(--action-line);border-radius:var(--radius);
+.project-actions .project-menu>summary{padding-inline:9px;border:1px solid var(--action-line);border-radius:var(--radius);
   color:var(--ink);font-size:var(--text-control);line-height:calc(var(--control-row-height) - 2px);white-space:nowrap;cursor:pointer}
+.project-menu-picker>summary{width:fit-content;max-width:100%;margin-inline-start:-6px;padding:2px 6px;
+  border-radius:var(--radius);list-style:none;cursor:pointer}
+.project-menu-picker>summary::-webkit-details-marker{display:none}
+.project-menu-picker h1{display:flex;align-items:center;gap:10px;margin:0;overflow-wrap:anywhere}
+.project-menu-picker h1::after{content:"";flex:none;width:7px;height:7px;margin-block-start:-3px;
+  color:var(--muted);border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg)}
+.project-menu-picker[open] h1::after{transform:rotate(225deg);margin-block-start:3px}
 .project-menu>summary:hover,.project-menu[open]>summary{background:var(--soft)}
 .project-menu-panel{position:absolute;z-index:4;inset:calc(100% + 6px) 0 auto auto;width:min(28rem,calc(100vw - 2 * var(--site-gutter)));
   padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--panel-radius);box-shadow:var(--menu-shadow)}
-.project-menu-picker .project-menu-panel{inset-inline:0 auto;width:min(20rem,100%)}
+.project-menu-picker .project-menu-panel{inset-inline:0 auto;width:min(20rem,calc(100vw - 2 * var(--site-gutter)))}
 .project-menu-panel label{margin:0 0 4px;color:var(--muted);font-size:var(--text-small)}
 .project-menu-panel select{width:100%;margin-bottom:10px}
 .project-menu-panel button{white-space:normal;text-align:start}
 @media(max-width:620px){
+  .project-tools{justify-content:flex-start}
+  .project-filters{grid-template-columns:minmax(0,1fr) auto auto}
+  .project-filters input{grid-column:1/-1}
   .project-actions{width:100%}
   .project-actions .project-menu{position:static}
   .project-actions .project-menu-panel{inset-inline:0 auto;width:100%}
@@ -159,7 +174,6 @@ summary{color:var(--muted)}
 :root:is([data-appearance="celadon"],[data-appearance="catalog"],[data-appearance="exhibition"]) .project-document{
   max-inline-size:54em;font-size:var(--text-caption);line-height:var(--body-leading)
 }
-:root[data-appearance="classic"] .stats b{font-size:24px}
 :root[data-appearance="classic"] .cardhead h2{font-size:22px}
 :root[data-appearance="classic"] .search-workspace-top h2{font-size:24px}
 </style></head><body>
@@ -171,47 +185,46 @@ summary{color:var(--muted)}
     </div>
   </div>
 </header>
-<section class="project-toolbar" aria-label="项目操作">
+<section class="project-toolbar" id="workshopTools" aria-label="项目与工具">
   <div class="project-toolbar-inner">
     <div class="project-context">
-      <div class="project-identity control-row">
-        <h1 id="projectTitle">图鉴工坊</h1>
-        <details class="project-menu project-menu-picker">
-          <summary>项目</summary>
-          <div class="project-menu-panel">
-            <label for="project">切换项目</label><select id="project"></select>
-            <button type="button" id="newProject">新建项目</button>
-          </div>
-        </details>
-      </div>
-      <p class="project-document">当前原稿<span id="currentSourceDoc">未选择</span></p>
-    </div>
-    <div class="actions project-actions control-row">
-      <button id="showSearchTasks" disabled>搜图任务<span class="project-search-count" id="projectSearchCount"></span></button>
-      <details class="project-menu" id="projectDocuments">
-        <summary>原稿与成果</summary>
+      <details class="project-menu project-menu-picker">
+        <summary title="切换项目"><h1><span id="projectTitle">图鉴工坊</span></h1></summary>
         <div class="project-menu-panel">
-          <label for="sourceDoc">切换原稿</label><select id="sourceDoc" aria-label="原始Word"></select>
-          <div class="actions">
-            <button type="button" id="outputsButton">查看生成成果</button>
-            <button type="button" id="check">检查关联</button>
-            <button type="button" id="register">注册 / 修复书签</button>
-            <button type="button" id="reload">刷新项目</button>
-          </div>
+          <label for="project">切换项目</label><select id="project"></select>
+          <button type="button" id="newProject">新建项目</button>
         </div>
       </details>
-      <button type="button" class="primary" id="build" disabled>生成手册</button>
+      <p class="project-document">当前原稿<span id="currentSourceDoc">未选择</span></p>
+    </div>
+    <div class="project-tools">
+      <div class="project-filters control-row" id="workshopFilters">
+        <input id="search" placeholder="搜索文物名称、ID、章节…" aria-label="搜索文物名称、ID、章节">
+        <select id="group" aria-label="文明"><option value="">全部文明</option></select>
+        <select id="filter" aria-label="文物状态"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select>
+        <button id="batchSearch" type="button">批量搜图</button>
+      </div>
+      <div class="actions project-actions control-row">
+        <button id="showSearchTasks" disabled>搜图任务<span class="project-search-count" id="projectSearchCount"></span></button>
+        <details class="project-menu" id="projectDocuments">
+          <summary>原稿与成果</summary>
+          <div class="project-menu-panel">
+            <label for="sourceDoc">切换原稿</label><select id="sourceDoc" aria-label="原始Word"></select>
+            <div class="actions">
+              <button type="button" id="outputsButton">查看生成成果</button>
+              <button type="button" id="check">检查关联</button>
+              <button type="button" id="register">注册 / 修复书签</button>
+              <button type="button" id="reload">刷新项目</button>
+            </div>
+          </div>
+        </details>
+        <button type="button" class="primary" id="build" disabled>生成手册</button>
+      </div>
     </div>
   </div>
 </section>
 <main id="artifactHome" aria-label="图鉴工坊文物列表">
   <div id="globalmsg" class="msg"></div>
-  <div class="bar control-row" id="workshopTools">
-    <input id="search" placeholder="搜索文物名称、ID、章节…" aria-label="搜索文物名称、ID、章节">
-    <select id="group" aria-label="文明"><option value="">全部文明</option></select>
-    <select id="filter" aria-label="文物状态"><option value="all">全部文物</option><option value="yes">已有图片</option><option value="no">待补图片</option><option value="issue">关联异常</option></select>
-    <button id="batchSearch" type="button">批量搜图</button>
-  </div>
   <p id="batchSearchStatus" class="tag" role="status" hidden></p>
   <div class="stats" id="stats"></div>
   <div class="workshop-catalog">
