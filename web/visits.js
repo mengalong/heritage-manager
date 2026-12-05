@@ -2534,7 +2534,8 @@
   }
 
   function renderGroupDestination(){
-    const query=normalizeReviewName(destinationQuery.value);
+    const name=destinationQuery.value.trim();
+    const query=normalizeReviewName(name);
     const matches=reviewDestinations.filter(option=>normalizeReviewName(option.name).includes(query));
     destinationMatches.replaceChildren(...matches.map(option=>{
       const item=elem('li');
@@ -2550,7 +2551,14 @@
       item.append(choice);
       return item;
     }));
-    $('groupDestinationEmpty').hidden=Boolean(matches.length);
+    if (query && !matches.some(option=>normalizeReviewName(option.name)===query)) {
+      const item=elem('li');
+      item.append(button('新建「'+name+'」',()=>{
+        closeGroupDestination(true);
+        addReviewGroup(name,'已新建「'+name+'」为目标分组。');
+      },'destination-create'));
+      destinationMatches.append(item);
+    }
   }
 
   function closeGroupDestination(restoreFocus=false){
@@ -2732,17 +2740,22 @@
     if (!reviewSearchResults.hidden) renderReviewSearch();
   }
 
-  function newDraftGroup() {
-    return {id:crypto.randomUUID(),name:'',anchor:'',photos:[],fields:{}};
+  function newDraftGroup(name='') {
+    return {id:crypto.randomUUID(),name,anchor:'',photos:[],fields:{}};
   }
 
-  $('newGroup').onclick = () => {
-    const group=newDraftGroup();
+  function addReviewGroup(name='',message='') {
+    const group=newDraftGroup(name);
+    const list=$('reviewGroups');
+    const scroll=list.scrollTop;
     review.groups.push(group);
     reviewDestination='draft:'+group.id;
-    renderReview();
-    focusReviewGroup('draft:'+group.id);
-  };
+    renderReview(message);
+    list.scrollTop=scroll;
+    return reviewDestination;
+  }
+
+  $('newGroup').onclick = () => focusReviewGroup(addReviewGroup());
 
   $('moveGroupPhotos').onclick = () => runReviewUpdate(async()=>{
     const target=reviewDestination;

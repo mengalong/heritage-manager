@@ -461,6 +461,8 @@ body:has(#libraryFilterDialog[open]){overflow:hidden}
 #groupDestinationPanel:not([hidden]){display:grid;grid-template-rows:auto minmax(0,1fr)}
 #groupDestinationMatches{overflow:auto;overscroll-behavior:contain}
 #groupDestinationMatches button[aria-current]{background:var(--editable)}
+#groupDestinationMatches .destination-create{color:var(--brand);font-weight:500}
+#groupDestinationMatches li+li:has(.destination-create){margin-top:3px;border-top:1px solid var(--line);padding-top:3px}
 #reviewCount,#reviewStatus{font-size:var(--text-small)}
 #reviewCount{white-space:nowrap}
 #reviewSelectionNav>button{min-height:28px;padding:3px 6px;font-size:var(--text-small)}
