@@ -125,6 +125,171 @@
     };
   };
 
+  window.createAlbumPhotoViewer=function(dialog,panel,infoButton) {
+    dialog.querySelector('.viewer-layout').insertAdjacentHTML('afterbegin',`
+      <section class="viewer-media" aria-label="照片">
+        <div class="viewer-canvas">
+          <div id="photoStage" class="photo-stage">
+            <img id="zoomPhoto" alt="" draggable="false" hidden>
+            <p id="photoLoadStatus" role="status" hidden></p>
+          </div>
+          <div id="visitPhotoSideNav" class="viewer-side-nav" role="group" aria-label="大图切换" hidden>
+            <button id="previousVisitPhotoSide" type="button" aria-label="大图上一张" title="上一张"><span aria-hidden="true">◀</span></button>
+            <button id="nextVisitPhotoSide" type="button" aria-label="大图下一张" title="下一张"><span aria-hidden="true">▶</span></button>
+          </div>
+          <div class="actions viewer-zoom" role="group" aria-label="旋转和缩放">
+            <button id="photoRotateLeft" type="button" aria-label="向左旋转" title="向左旋转 90°">↶</button>
+            <button id="photoRotateRight" type="button" aria-label="向右旋转" title="向右旋转 90°">↷</button>
+            <button id="photoZoomOut" type="button" aria-label="缩小">−</button><button id="photoFit" type="button">适应窗口</button>
+            <button id="photoZoomIn" type="button" aria-label="放大">＋</button><output id="photoPercent" aria-live="polite">100%</output>
+          </div>
+        </div>
+        <div id="visitPhotoNavigation" class="actions viewer-toolbar" aria-label="切换照片">
+          <button id="previousVisitPhoto" type="button" aria-label="上一张照片">上一张</button>
+          <span id="visitPhotoPosition" role="status"></span>
+          <button id="nextVisitPhoto" type="button" aria-label="下一张照片">下一张</button>
+        </div>
+        <div id="relatedPhotos" class="photo-thumbs" aria-label="同组照片"></div>
+      </section>
+    `);
+    const $=id=>dialog.querySelector('#'+id);
+    const stage=$('photoStage');
+    const strip=$('relatedPhotos');
+    const info=window.createOriginalPhotoInfo(dialog,panel,infoButton);
+    const loadImage=window.createPhotoPreviewLoader(dialog,$('zoomPhoto'),$('photoLoadStatus'));
+    const zoomButtons=stage.parentElement.querySelectorAll('.viewer-zoom button');
+    const previousButtons=[$('previousVisitPhoto'),$('previousVisitPhotoSide')];
+    const nextButtons=[$('nextVisitPhoto'),$('nextVisitPhotoSide')];
+    let photos=[], position=-1, select;
+    let zoom=1, panX=0, panY=0, angle=0, dragging;
+
+    function step(offset) {
+      if (position>=0 && photos[position+offset]) select(position+offset);
+    }
+    for (const button of previousButtons) button.onclick=()=>step(-1);
+    for (const button of nextButtons) button.onclick=()=>step(1);
+    dialog.addEventListener('keydown',event=>{
+      if (!['ArrowLeft','ArrowRight'].includes(event.key) || event.target.closest('input:not([type=checkbox]),textarea,select,[contenteditable]')) return;
+      event.preventDefault();
+      step(event.key==='ArrowLeft' ? -1 : 1);
+    });
+
+    function revealSelection() {
+      if (!dialog.open || strip.hidden) return;
+      strip.children[position]?.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
+
+    function setNavigation(items,index,{label,thumbnail,name,onSelect}) {
+      select=onSelect;
+      strip.children[position]?.setAttribute('aria-pressed','false');
+      if (items.length!==photos.length || items.some((item,index)=>item!==photos[index])) {
+        photos=items.slice();
+        strip.replaceChildren(...photos.map((item,index)=>{
+          const button=document.createElement('button');
+          button.type='button';
+          button.setAttribute('aria-label','查看第 '+(index+1)+' 张照片');
+          button.setAttribute('aria-pressed','false');
+          button.onclick=()=>select(index);
+          const image=document.createElement('img');
+          image.src=thumbnail(item);
+          image.loading='lazy';
+          image.alt='';
+          const caption=document.createElement('span');
+          caption.textContent=name(item);
+          button.append(image,caption);
+          return button;
+        }));
+      }
+      position=index;
+      strip.children[position]?.setAttribute('aria-pressed','true');
+      for (const button of previousButtons) button.disabled=position<=0;
+      for (const button of nextButtons) button.disabled=position<0 || position>=photos.length-1;
+      $('visitPhotoPosition').textContent=(position+1)+' / '+photos.length;
+      $('visitPhotoNavigation').hidden=photos.length<2;
+      $('visitPhotoSideNav').hidden=photos.length<2;
+      strip.hidden=photos.length<2;
+      strip.setAttribute('aria-label',label);
+      revealSelection();
+    }
+
+    function applyZoom() {
+      const image=$('zoomPhoto');
+      const sideways=window.fitPreviewRotation(image,stage,angle);
+      const width=sideways ? image.offsetHeight : image.offsetWidth;
+      const height=sideways ? image.offsetWidth : image.offsetHeight;
+      const limitX=Math.max(0,(width*zoom-stage.clientWidth)/2);
+      const limitY=Math.max(0,(height*zoom-stage.clientHeight)/2);
+      panX=Math.max(-limitX,Math.min(limitX,panX));
+      panY=Math.max(-limitY,Math.min(limitY,panY));
+      image.style.transform=`translate(-50%, -50%) translate(${panX}px, ${panY}px) scale(${zoom}) rotate(${angle}deg)`;
+      stage.toggleAttribute('data-pannable',!image.hidden && zoom>1);
+      $('photoPercent').value=Math.round(zoom*100)+'%';
+    }
+
+    function fitPhoto() {
+      zoom=1;
+      panX=panY=0;
+      applyZoom();
+    }
+
+    function scalePhoto(factor,point) {
+      const next=Math.max(.4,Math.min(6,zoom*factor));
+      if (point && next!==zoom) {
+        const bounds=stage.getBoundingClientRect();
+        const x=point.clientX-bounds.left-bounds.width/2, y=point.clientY-bounds.top-bounds.height/2;
+        panX=x-(x-panX)*next/zoom;
+        panY=y-(y-panY)*next/zoom;
+      }
+      zoom=next;
+      applyZoom();
+    }
+
+    function rotatePhoto(offset) {
+      angle=(angle+offset)%360;
+      panX=panY=0;
+      applyZoom();
+    }
+
+    async function load(url,name) {
+      zoomButtons.forEach(control=>{control.disabled=true;});
+      angle=0;
+      const loaded=loadImage(url,name);
+      fitPhoto();
+      if (!await loaded) return;
+      zoomButtons.forEach(control=>{control.disabled=false;});
+      applyZoom();
+    }
+
+    $('photoFit').onclick=fitPhoto;
+    $('photoRotateLeft').onclick=()=>rotatePhoto(-90);
+    $('photoRotateRight').onclick=()=>rotatePhoto(90);
+    $('photoZoomIn').onclick=()=>scalePhoto(1.25);
+    $('photoZoomOut').onclick=()=>scalePhoto(1/1.25);
+    stage.addEventListener('wheel',event=>{
+      if (!event.deltaY || $('zoomPhoto').hidden) return;
+      event.preventDefault();
+      scalePhoto(event.deltaY<0 ? 1.15 : 1/1.15,event);
+    },{passive:false});
+    stage.onpointerdown=event=>{
+      if (!stage.hasAttribute('data-pannable') || event.button!==0 || dragging) return;
+      dragging={id:event.pointerId,x:event.clientX-panX,y:event.clientY-panY};
+      stage.setPointerCapture(event.pointerId);
+      stage.classList.add('dragging');
+    };
+    stage.onpointermove=event=>{
+      if (dragging?.id!==event.pointerId) return;
+      panX=event.clientX-dragging.x;
+      panY=event.clientY-dragging.y;
+      applyZoom();
+    };
+    stage.onlostpointercapture=()=>{
+      dragging=null;
+      stage.classList.remove('dragging');
+    };
+    new ResizeObserver(()=>{if (dialog.open) applyZoom();}).observe(stage);
+    return {info,load,applyZoom,setNavigation,revealSelection};
+  };
+
   const removal=document.createElement('dialog');
   removal.className='photo-remove-confirm';
   removal.setAttribute('aria-labelledby','photoRemoveTitle');

@@ -3945,7 +3945,7 @@
   }
 
   let libraryViewerOrigin;
-  const visitPhotoInfo=window.createOriginalPhotoInfo($('visitViewer'),$('visitPhotoInfoPanel'),$('openVisitPhotoInfo'));
+  const albumViewer=window.createAlbumPhotoViewer($('visitViewer'),$('visitPhotoInfoPanel'),$('openVisitPhotoInfo'));
   function viewerScope(photo,context,artifact) {
     if (context.showAllVisitPhotos) return {capture:true};
     if (artifact) return {artifactId:artifact.id};
@@ -3970,15 +3970,15 @@
     $('viewerMeta').textContent=[...new Set([photo.name,photo.role,photo.captured?.slice(0,10)]
       .filter(value=>value && value!==title))].join(' · ');
     const name=photoDisplayName(photo,context,artifact?.name);
-    visitPhotoInfo.setSource(url('photo-info',{id:photo.id}));
-    if (changed) loadViewerPhoto(photo.id,name);
+    albumViewer.info.setSource(url('photo-info',{id:photo.id}));
+    if (changed) albumViewer.load(url('photo',{id:photo.id}),name);
     else $('zoomPhoto').alt=name;
     renderViewer();
     if (opening) {
       libraryViewerOrigin=context.library && {trigger,photo:photo.id,route};
       setViewerDetails(false);
       $('visitViewer').showModal();
-      $('relatedPhotos').querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+      albumViewer.revealSelection();
     }
   }
   $('visitViewer').addEventListener('close',()=>{
@@ -3991,7 +3991,7 @@
   });
 
   function setViewerDetails(open) {
-    visitPhotoInfo.close();
+    albumViewer.info.close();
     const editing=Boolean(archiveEdit?.inline);
     $('visitViewer').toggleAttribute('data-details-open',open);
     $('photoDetails').hidden=!open || editing;
@@ -4000,7 +4000,7 @@
     toggle.textContent=open ? '收起档案' : editing ? '继续编辑' : '照片与档案';
     toggle.setAttribute('aria-expanded',String(open));
     $('editViewerArchive').hidden=open || editing || !viewer?.artifact || viewer.context.readOnly;
-    if ($('visitViewer').open) applyZoom();
+    if ($('visitViewer').open) albumViewer.applyZoom();
   }
   $('editViewerArchive').onclick=()=>openArtifactEditor(viewer.artifact);
   $('reviewPhotoWithDoubao').onclick=()=>openSingleAiPhoto(viewer.photo,viewer.context);
@@ -4035,24 +4035,6 @@
       },
     });
   };
-
-  function stepViewer(offset) {
-    const {related,position,context,artifact}=viewer;
-    const next=related[position+offset];
-    if (next) showViewer(next,context,artifact);
-  }
-  const viewerNavigation=[
-    [-1,[$('previousVisitPhoto'),$('previousVisitPhotoSide')]],
-    [1,[$('nextVisitPhoto'),$('nextVisitPhotoSide')]],
-  ];
-  for (const [offset,buttons] of viewerNavigation) {
-    for (const control of buttons) control.onclick=()=>stepViewer(offset);
-  }
-  $('visitViewer').addEventListener('keydown',event=>{
-    if (!['ArrowLeft','ArrowRight'].includes(event.key) || event.target.closest('input,textarea,select,[contenteditable]')) return;
-    event.preventDefault();
-    stepViewer(event.key==='ArrowLeft' ? -1 : 1);
-  });
 
   function renderViewer() {
     const {photo,context,artifact,scope}=viewer;
@@ -4099,26 +4081,12 @@
       related=context.photos;
       position=related.findIndex(item=>item.id===photo.id);
     }
-    viewer.related=related;
-    viewer.position=position;
-    for (const [offset,buttons] of viewerNavigation) {
-      for (const control of buttons) control.disabled=position<0 || !related[position+offset];
-    }
-    $('visitPhotoPosition').textContent=(position+1)+' / '+related.length;
-    $('visitPhotoNavigation').hidden=related.length<2;
-    $('visitPhotoSideNav').hidden=related.length<2;
-    $('relatedPhotos').hidden=related.length<2;
-    $('relatedPhotos').setAttribute('aria-label',viewer.scope && !viewer.scope.capture ? '同组照片' : '本次参观照片');
-    $('relatedPhotos').replaceChildren(...related.map((item,index)=>{
-      const thumbnail=button('',()=>showViewer(item,context,artifact));
-      thumbnail.setAttribute('aria-pressed',String(item.id===photo.id));
-      thumbnail.setAttribute('aria-label','查看第 '+(index+1)+' 张照片');
-      const img=document.createElement('img');
-      img.src=url('photo',{id:item.id,thumb:1});img.loading='lazy';img.alt='';
-      thumbnail.append(img,elem('span',photoDisplayName(item,context,artifact?.name)));
-      return thumbnail;
-    }));
-    $('relatedPhotos').querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    albumViewer.setNavigation(related,position,{
+      label:viewer.scope && !viewer.scope.capture ? '同组照片' : '本次参观照片',
+      thumbnail:item=>url('photo',{id:item.id,thumb:1}),
+      name:item=>photoDisplayName(item,context,artifact?.name),
+      onSelect:index=>showViewer(related[index],context,artifact),
+    });
   }
 
   function openPhotoEditor() {
@@ -4306,66 +4274,6 @@
     gallery.style.setProperty('--visit-thumbnail-width',width);
     if (visible) window.scrollBy(0,visible.getBoundingClientRect().top-before);
   }
-
-  let zoom=1, panX=0, panY=0, dragging, photoAngle=0;
-  const stage=$('photoStage');
-  const viewerDialog=$('visitViewer');
-  const zoomButtons=stage.parentElement.querySelectorAll('.viewer-zoom button');
-  const loadVisitPreview=window.createPhotoPreviewLoader(viewerDialog,$('zoomPhoto'),$('photoLoadStatus'));
-  async function loadViewerPhoto(id,name) {
-    zoomButtons.forEach(control=>{control.disabled=true;});
-    photoAngle=0;
-    const loaded=loadVisitPreview(url('photo',{id}),name);
-    fitPhoto();
-    if (!await loaded) return;
-    zoomButtons.forEach(control=>{control.disabled=false;});
-    applyZoom();
-  }
-  new ResizeObserver(()=>{if ($('visitViewer').open) applyZoom();}).observe(stage);
-  function applyZoom() {
-    const extra=Math.max(0,zoom-1);
-    const image=$('zoomPhoto');
-    const sideways=window.fitPreviewRotation(image,stage,photoAngle);
-    const width=sideways ? image.offsetHeight : image.offsetWidth;
-    const height=sideways ? image.offsetWidth : image.offsetHeight;
-    const limitX=Math.max(0,(width*zoom-stage.clientWidth)/2);
-    const limitY=Math.max(0,(height*zoom-stage.clientHeight)/2);
-    panX=extra?Math.max(-limitX,Math.min(limitX,panX)):0;
-    panY=extra?Math.max(-limitY,Math.min(limitY,panY)):0;
-    image.style.transform=`translate(-50%, -50%) translate(${panX}px, ${panY}px) scale(${zoom}) rotate(${photoAngle}deg)`;
-    stage.toggleAttribute('data-pannable',zoom>1);
-    $('photoPercent').value=Math.round(zoom*100)+'%';
-  }
-  function fitPhoto(){zoom=1;panX=panY=0;applyZoom();}
-  function scalePhoto(factor,point){
-    const next=Math.max(.4,Math.min(6,zoom*factor));
-    if(point && next!==zoom){
-      const bounds=stage.getBoundingClientRect();
-      const x=point.clientX-bounds.left-bounds.width/2, y=point.clientY-bounds.top-bounds.height/2;
-      panX=x-(x-panX)*next/zoom;panY=y-(y-panY)*next/zoom;
-    }
-    zoom=next;applyZoom();
-  }
-  $('photoFit').onclick=fitPhoto;
-  $('photoRotateLeft').onclick=()=>{photoAngle=(photoAngle-90)%360;panX=panY=0;applyZoom();};
-  $('photoRotateRight').onclick=()=>{photoAngle=(photoAngle+90)%360;panX=panY=0;applyZoom();};
-  $('photoZoomIn').onclick=()=>scalePhoto(1.25);
-  $('photoZoomOut').onclick=()=>scalePhoto(1/1.25);
-  stage.addEventListener('wheel',event=>{
-    if(!event.deltaY || $('zoomPhoto').hidden)return;
-    event.preventDefault();scalePhoto(event.deltaY<0?1.15:1/1.15,event);
-  },{passive:false});
-  stage.onpointerdown=event=>{
-    if(zoom<=1 || event.button!==0 || dragging)return;
-    dragging={id:event.pointerId,x:event.clientX-panX,y:event.clientY-panY};
-    stage.setPointerCapture(event.pointerId);
-    stage.classList.add('dragging');
-  };
-  stage.onpointermove=event=>{
-    if(dragging?.id!==event.pointerId)return;
-    panX=event.clientX-dragging.x;panY=event.clientY-dragging.y;applyZoom();
-  };
-  stage.onlostpointercapture=()=>{dragging=null;stage.classList.remove('dragging');};
 
   let transfer, targetRequest=0;
   async function openTransfer(artifact,context) {

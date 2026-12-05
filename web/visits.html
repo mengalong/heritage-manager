@@ -455,30 +455,6 @@
       <button id="closeVisitViewer" type="button" class="quiet dialog-close" data-close="visitViewer">关闭</button>
     </header>
     <div class="viewer-layout photo-preview-layout">
-      <section class="viewer-media" aria-label="照片">
-        <div class="viewer-canvas">
-          <div id="photoStage" class="photo-stage">
-            <img id="zoomPhoto" alt="" hidden>
-            <p id="photoLoadStatus" role="status" hidden></p>
-          </div>
-          <div id="visitPhotoSideNav" class="viewer-side-nav" role="group" aria-label="大图切换" hidden>
-            <button id="previousVisitPhotoSide" type="button" aria-label="大图上一张" title="上一张"><span aria-hidden="true">◀</span></button>
-            <button id="nextVisitPhotoSide" type="button" aria-label="大图下一张" title="下一张"><span aria-hidden="true">▶</span></button>
-          </div>
-          <div class="actions viewer-zoom" role="group" aria-label="旋转和缩放">
-            <button id="photoRotateLeft" type="button" aria-label="向左旋转" title="向左旋转 90°">↶</button>
-            <button id="photoRotateRight" type="button" aria-label="向右旋转" title="向右旋转 90°">↷</button>
-            <button id="photoZoomOut" type="button" aria-label="缩小">−</button><button id="photoFit" type="button">适应窗口</button>
-            <button id="photoZoomIn" type="button" aria-label="放大">＋</button><output id="photoPercent" aria-live="polite">100%</output>
-          </div>
-        </div>
-        <div id="visitPhotoNavigation" class="actions viewer-toolbar" aria-label="切换照片">
-          <button id="previousVisitPhoto" type="button" aria-label="上一张照片">上一张</button>
-          <span id="visitPhotoPosition" role="status"></span>
-          <button id="nextVisitPhoto" type="button" aria-label="下一张照片">下一张</button>
-        </div>
-        <div id="relatedPhotos" class="photo-thumbs" aria-label="同组照片"></div>
-      </section>
       <section id="photoDetails" aria-label="照片和所属文物档案" hidden></section>
       <section id="viewerArchiveEditor" aria-labelledby="archiveEditTitle" hidden></section>
       <aside id="visitPhotoInfoPanel" hidden></aside>

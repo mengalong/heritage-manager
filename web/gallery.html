@@ -43,33 +43,19 @@
     <div id="galleryPhotos" class="photo-grid collection-photos"></div>
     <div id="galleryMore" class="gallery-more" hidden><button type="button" id="loadGalleryPhotos">加载更多照片</button></div>
   </main>
-  <dialog id="galleryPreview" class="gallery-preview viewer-surface" aria-labelledby="galleryPhotoTitle" data-dismiss-backdrop>
-    <header class="gallery-preview-header viewer-dialog-heading">
-      <div><h2 id="galleryPhotoTitle"></h2><p id="galleryPhotoOrigin"></p></div>
+  <dialog id="galleryPreview" class="viewer-dialog viewer-surface" aria-labelledby="viewerTitle">
+    <header class="viewer-header viewer-dialog-heading">
+      <div><h2 id="viewerTitle"></h2><p id="viewerMeta"></p></div>
       <div class="actions">
+        <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
         <a id="galleryPhotoSource"></a>
         <button type="button" id="galleryOriginalInfo">图片详情</button>
         <button type="button" id="removeGalleryPreviewPhoto" class="quiet danger preview-delete" aria-haspopup="dialog">删除照片…</button>
       </div>
       <button type="button" id="closeGalleryPreview" class="quiet dialog-close" data-close="galleryPreview">关闭</button>
     </header>
-    <div class="photo-preview-layout">
-      <div class="gallery-preview-image" id="galleryPhotoStage">
-        <img id="galleryPhoto" alt="" draggable="false" hidden>
-        <p id="galleryPhotoStatus" role="status" hidden></p>
-      </div>
+    <div class="viewer-layout photo-preview-layout">
       <aside id="galleryPhotoInfoPanel" hidden></aside>
-    </div>
-    <div class="actions gallery-preview-controls">
-      <button type="button" id="galleryRotateLeft" aria-label="向左旋转" title="向左旋转 90°">↶</button>
-      <button type="button" id="galleryRotateRight" aria-label="向右旋转" title="向右旋转 90°">↷</button>
-      <button type="button" id="galleryZoomOut" aria-label="缩小">−</button>
-      <button type="button" id="galleryFit">适应窗口</button>
-      <button type="button" id="galleryZoomIn" aria-label="放大">＋</button>
-      <output id="galleryZoomValue" aria-live="polite">100%</output>
-      <button type="button" id="previousGalleryPhoto">上一张</button>
-      <span id="galleryPhotoIndex" role="status"></span>
-      <button type="button" id="nextGalleryPhoto">下一张</button>
     </div>
   </dialog>
 </body>
