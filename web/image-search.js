@@ -393,22 +393,36 @@ function mergeDetailFields(picture,fields){
   return additions.length;
 }
 
-function candidateVisual(candidate,picture,index,row,revision) {
+function openCandidatePreview(index) {
+  const {row,revision,selected}=searchReview;
+  const photos=selected.map(candidate=>{
+    const picture=candidate.replacement || candidate;
+    const meta={...picture.meta,...picture.changes};
+    const detailUrl=picture.detailUrl || picture.detail_url;
+    if (detailUrl) meta['文物详情页']=detailUrl;
+    if (!candidate.replacement && candidate.original_title!==meta['图片名称']) meta['原始图片标题']=candidate.original_title;
+    return {
+      meta,
+      name:meta['图片名称'] || row.name,
+      subtitle:row.id+' · '+row.name,
+      image:candidate.replacement ? picture.thumbnail : query('search-photo',{id:row.id,revision,file:candidate.id}),
+      thumbnail:picture.thumbnail,
+    };
+  });
+  showWorkshopPreview(photos,index,'该文物的候选图片');
+}
+
+function candidateVisual(candidate,picture,index,row) {
   const visual = txt('div','','candidate-visual');
   const photo = document.createElement('img');
   photo.src = picture.thumbnail;
   photo.alt = (picture.changes['图片名称'] ?? picture.meta['图片名称']) || row.name;
   photo.loading = 'lazy';
   const preview = document.createElement('button');
+  preview.type = 'button';
   preview.setAttribute('aria-label','放大第 ' + (index+1) + ' 张候选图片');
   preview.append(photo);
-  preview.onclick = () => {
-    const meta = {...picture.meta,...picture.changes};
-    if (picture.detailUrl || picture.detail_url) meta['文物详情页']=picture.detailUrl || picture.detail_url;
-    if (!candidate.replacement && candidate.original_title!==meta['图片名称']) meta['原始图片标题']=candidate.original_title;
-    showPhotoPreview(meta,meta['图片名称'] || row.name,row.id + ' · ' + row.name,
-      candidate.replacement ? picture.thumbnail : query('search-photo',{id:row.id,revision,file:candidate.id}));
-  };
+  preview.onclick = () => openCandidatePreview(index);
   const actions = txt('div','','actions candidate-replacement');
   const file = document.createElement('input');
   file.type = 'file';
@@ -468,12 +482,12 @@ function renderSearchReview() {
   const list = $('imageSearchCandidates');
   const scrollTop = list.scrollTop;
   list.replaceChildren();
-  const {row,revision,selected,original} = searchReview;
+  const {row,selected,original} = searchReview;
   $('imageSearchReviewCount').textContent = '保留 ' + selected.length + ' / ' + original.length + ' 张';
   selected.forEach((candidate,index) => {
     const card = txt('li','','package-image');
     const picture = candidate.replacement || candidate;
-    const visual = candidateVisual(candidate,picture,index,row,revision);
+    const visual = candidateVisual(candidate,picture,index,row);
     const body = txt('div','');
     body.append(txt('p',(index+1) + '. ' + (candidate.replacement?'本地替换图片':candidate.provider),'tag'));
     if (!candidate.replacement) {

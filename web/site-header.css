@@ -582,6 +582,51 @@ summary { cursor: pointer; }
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
 }
+body:has(.viewer-dialog[open]){overflow:hidden}
+dialog.viewer-dialog{position:fixed;inset:0;width:100dvw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;overflow:hidden;background:var(--stage-bg);color:var(--stage-ink)}
+.viewer-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+.viewer-header{padding:10px var(--site-gutter);gap:6px 16px}
+.viewer-header>div:first-child{min-width:0;flex:1;overflow-wrap:anywhere}
+.viewer-header h2{margin:0;color:inherit;font-family:var(--heading-font)}
+.viewer-header>.actions{gap:6px 9px}
+.viewer-dialog .viewer-zoom button[aria-label]{min-width:32px;text-align:center;padding-inline:0}
+.viewer-meta{margin:0;font-size:var(--text-small);color:var(--stage-muted);font-variant-numeric:tabular-nums}
+.viewer-meta:empty{display:none}
+.viewer-layout{display:grid;grid-template-columns:minmax(0,1fr);min-height:0}
+.viewer-dialog[data-details-open]:not([data-photo-info-open]) .viewer-layout{grid-template-columns:minmax(0,1fr) clamp(320px,35vw,480px)}
+.viewer-dialog[data-photo-info-open] .viewer-details-panel{display:none}
+.viewer-media{min-width:0;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto auto;padding:8px clamp(8px,1.5vw,20px) 10px}
+.photo-stage{position:relative;min-height:0;overflow:hidden;touch-action:pan-y}
+.photo-stage[data-pannable]{cursor:grab;touch-action:none}
+.photo-stage.dragging{cursor:grabbing}
+.photo-stage img{position:absolute;left:50%;top:50%;max-width:var(--preview-fit-width,100%);max-height:var(--preview-fit-height,100%);
+  object-fit:contain;transform-origin:center;pointer-events:none;user-select:none}
+#photoLoadStatus{position:absolute;inset:50% 12px auto;transform:translateY(-50%);
+  margin:0;text-align:center;color:var(--stage-muted);font-size:var(--text-control);pointer-events:none}
+.viewer-side-nav{position:absolute;inset:0 clamp(4px,1vw,12px);display:flex;align-items:center;
+  justify-content:space-between;pointer-events:none}
+.viewer-side-nav button{pointer-events:auto;display:grid;place-items:center;width:44px;height:44px;
+  border-color:var(--stage-line);border-radius:50%;padding:0;font-size:var(--title-small);color:var(--stage-ink);background:var(--stage-controls)}
+.viewer-side-nav button:hover:not(:disabled){background:color-mix(in srgb,var(--stage-controls) 78%,var(--stage-ink))}
+.viewer-side-nav button:focus-visible{outline-color:var(--stage-accent)}
+.viewer-toolbar{gap:6px;padding-top:8px}
+.viewer-toolbar [role="status"]{font-size:var(--text-small);font-variant-numeric:tabular-nums}
+.viewer-header button,.viewer-toolbar button,.photo-thumbs button{color:var(--stage-ink);border-color:var(--stage-line)}
+.viewer-header a{color:var(--stage-ink);font-size:var(--text-control);text-underline-offset:.18em}
+.viewer-header button.quiet{border-color:transparent}
+.viewer-header button:hover:not(:disabled),.viewer-toolbar button:hover:not(:disabled),.photo-thumbs button:hover,.viewer-header button[aria-expanded="true"],.photo-thumbs button[aria-pressed="true"]:not(.primary){color:var(--stage-ink);background:var(--stage-controls)}
+.viewer-header :is(button,input,a):focus-visible,.viewer-toolbar button:focus-visible,.photo-thumbs button:focus-visible{outline-color:var(--stage-accent)}
+.photo-thumbs{display:flex;overflow:auto;gap:5px;margin-top:8px}
+.photo-thumbs button{display:grid;align-content:start;gap:2px;flex:0 0 88px;min-width:0;font-size:var(--text-dense);padding:3px}
+.photo-thumbs button:focus-visible{outline-offset:-2px}
+.photo-thumbs button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.photo-thumbs img{display:block;width:100%;height:48px;object-fit:contain;background:var(--stage-bg)}
+.viewer-details-panel{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:var(--panel-padding);background:var(--panel);color:var(--ink)}
+@media(max-width:720px){
+  .viewer-dialog[data-details-open]:not([data-photo-info-open]) .viewer-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1.05fr)}
+  .viewer-toolbar button{padding-inline:6px}
+}
+:root[data-appearance="classic"] .viewer-header h2{font-size:clamp(18px,2.1vw,24px)}
 label.viewer-theme {
   display: inline-flex;
   align-items: center;

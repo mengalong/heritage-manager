@@ -449,7 +449,7 @@
   </dialog>
   <dialog id="visitViewer" class="viewer-dialog viewer-surface" aria-labelledby="viewerTitle">
     <header class="viewer-header viewer-dialog-heading">
-      <div><h2 id="viewerTitle"></h2><p id="viewerMeta"></p></div>
+      <div><h2 id="viewerTitle"></h2><p id="viewerMeta" class="viewer-meta"></p></div>
       <div class="actions">
         <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
         <button id="reviewPhotoWithDoubao" type="button" aria-haspopup="dialog" hidden>AI识图</button>
@@ -461,8 +461,8 @@
       <button id="closeVisitViewer" type="button" class="quiet dialog-close" data-close="visitViewer">关闭</button>
     </header>
     <div class="viewer-layout photo-preview-layout">
-      <section id="photoDetails" aria-label="照片和所属文物档案" hidden></section>
-      <section id="viewerArchiveEditor" aria-labelledby="archiveEditTitle" hidden></section>
+      <section id="photoDetails" class="viewer-details-panel" aria-label="照片和所属文物档案" hidden></section>
+      <section id="viewerArchiveEditor" class="viewer-details-panel" aria-labelledby="archiveEditTitle" hidden></section>
       <aside id="visitPhotoInfoPanel" hidden></aside>
     </div>
   </dialog>

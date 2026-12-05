@@ -440,13 +440,14 @@ def main():
                     pg.locator('figure img').click()
                     preview=pg.locator('#preview')
                     preview.wait_for(state='visible')
-                    pg.locator('#zoomIn').click()
-                    assert pg.locator('#zoomValue').text_content()=='125%'
-                    pg.locator('#previewRotateRight').click()
-                    assert 'rotate(90deg)' in pg.locator('#full').get_attribute('style')
-                    assert pg.locator('#zoomValue').text_content()=='125%'
-                    pg.locator('#previewRotateLeft').click()
-                    assert 'rotate(0deg)' in pg.locator('#full').get_attribute('style')
+                    preview.get_by_role('button',name='放大',exact=True).click()
+                    assert preview.locator('#photoPercent').text_content()=='125%'
+                    preview.get_by_role('button',name='向右旋转').click()
+                    assert 'rotate(90deg)' in preview.locator('#zoomPhoto').get_attribute('style')
+                    assert preview.locator('#photoPercent').text_content()=='125%'
+                    preview.get_by_role('button',name='向左旋转').click()
+                    assert 'rotate(0deg)' in preview.locator('#zoomPhoto').get_attribute('style')
+                    preview.get_by_role('button',name='图片档案',exact=True).click()
                     preview.get_by_text('浏览器测试来源',exact=True).wait_for()
                     pg.locator('#closePreview').click()
                     assert not errors,errors
