@@ -32,6 +32,13 @@ dialog h2{margin-bottom:6px}
 .source-row button{font-size:var(--text-dense);padding:4px 6px}
 .import-job{margin:8px 0;padding:6px 12px;background:var(--editable);border-radius:var(--radius);font-size:var(--text-small)}
 .import-job summary{color:var(--muted)}
+#visitImportProgress{position:fixed;inset:auto var(--site-gutter) max(12px,env(safe-area-inset-bottom)) auto;z-index:5;
+  width:min(340px,calc(100% - var(--site-gutter) * 2));padding:8px 10px 6px;background:var(--panel);
+  border:1px solid var(--line);border-radius:var(--panel-radius);box-shadow:var(--menu-shadow)}
+.import-progress-header{gap:2px 6px;justify-content:space-between}
+.import-progress-header p{flex:1 1 13ch;font-size:var(--text-small);font-variant-numeric:tabular-nums}
+.import-progress-header button{padding-inline:6px;font-size:var(--text-small)}
+#visitImportProgressBar{display:block;height:6px;margin-block:3px 4px}
 #visitTasks[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr);max-height:85dvh;overflow:hidden}
 .visit-task-switch{padding:5px 0 8px;border-bottom:1px solid var(--line)}
 .visit-task-switch button{border-color:transparent}

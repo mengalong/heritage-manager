@@ -48,6 +48,7 @@
   let stopDirectoryTracking;
   let route = 0, importTimer, taskRefresh = 0;
   let visitImportJobs=[];
+  const trackedImports=new Set();
   const visitName = visit => [visit.venue,visit.exhibition].filter(Boolean).join(' · ');
   const today = () => new Date().toLocaleDateString('sv-SE');
   const pageError = error => { $('pageError').textContent = error.message; };
@@ -77,15 +78,18 @@
     $('pageError').textContent = '';
     $('visitListStatus').textContent = '';
     $('galleryStatus').textContent = '';
-    for (const id of ['doubaoSceneReview','visitReview','doubaoDialog','deleteAiTaskDialog','visitTasks','deleteArtifactDialog']) {
+    for (const id of ['importDialog','doubaoSceneReview','visitReview','doubaoDialog','deleteAiTaskDialog','visitTasks','deleteArtifactDialog']) {
       if ($(id).open) $(id).close();
     }
     $('libraryArchiveStatus').textContent='';
     $('visitTasksError').textContent='';
     $('visitTasksStatus').hidden=true;
     $('openVisitTasks').disabled=true;
+    $('pickFolder').disabled=false;
     $('visitTaskNotice').hidden=true;
     visitImportJobs=[];
+    trackedImports.clear();
+    $('visitImportProgress').hidden=true;
     checkedGroups.clear();
     confirmableGroups=[];
     displayedConfirmableGroups=[];
@@ -141,20 +145,20 @@
       if (version !== route) return;
       catalogData = catalog;
       showDetail(data);
-      renderImportJobs();
+      syncImportTab();
       $('openVisitTasks').disabled=false;
       window.scrollTo(0,0);
       refreshJobs();
     } catch (error) { if (version === route) pageError(error); }
   }
 
-  function showDetail(data) {
+  function showDetail(data,{preservePosition=false}={}) {
     current = data;
     $('detailTitle').textContent = visitName(data.visit);
     $('visitNotes').textContent = data.visit.notes;
     showAnalysisStatus();
     renderDoubaoJobs();
-    renderDetail();
+    renderDetail({preservePosition});
     if($('doubaoDialog').open && !$('doubaoSelection').hidden)renderDoubaoSelection();
   }
 
@@ -250,12 +254,26 @@
     }
   }
 
-  function renderDetail() {
+  function renderDetail({preservePosition=false}={}) {
     const container = $('visitContent');
     const batch = $('visitBatchControls');
     const previous=container.querySelector('.visit-layout');
     const sameMode=previous?.dataset.mode===galleryMode;
     const directoryScroll=sameMode ? previous.querySelector('.visit-jumps').scrollTop : 0;
+    const scrollTop=window.scrollY;
+    const previousHeights=new Map();
+    let anchor, anchorTop, replacement;
+    if (preservePosition && sameMode && scrollTop>0) {
+      const gutter=parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      for (const node of previous.querySelectorAll('[data-gallery-anchor]')) {
+        const bounds=node.getBoundingClientRect();
+        previousHeights.set(node.dataset.galleryAnchor,bounds.height);
+        if (!anchor && bounds.bottom>gutter && bounds.top<innerHeight) {
+          anchor=node.dataset.galleryAnchor;
+          anchorTop=bounds.top;
+        }
+      }
+    }
     const expanded=new Set(sameMode ? [...container.querySelectorAll('.visit-group[data-group-ref] > .archive-panel > details[open]')]
       .map(detail=>detail.closest('.visit-group').dataset.groupRef) : []);
     visitGalleryLoader?.disconnect();
@@ -314,6 +332,8 @@
       }
       for (const [label,photos] of groups) {
         const section = elem('section','','gallery-section');
+        section.dataset.galleryAnchor='capture:'+photos[0].id;
+        if (anchor && photos.some(photo=>'capture:'+photo.id===anchor)) replacement=section;
         section.append(elem('h2',label),photoGrid(photos,captureContext,null,undefined,loader));
         jumps.append(jumpTo(label,()=>section));
         content.append(section);
@@ -331,13 +351,17 @@
       }
       let previous, section;
       for (const group of displayed) {
+        const key='group:'+group.ref;
         const makeCard=()=>{
           const card=group.loose ? loosePhotoSection(group,loader) : group.scene
             ? sceneGroupCard(group,loader) : visitGroupCard(group,loader);
+          card.dataset.galleryAnchor=key;
           if (expanded.has(card.dataset.groupRef)) card.querySelector('.archive-details').open=true;
           return card;
         };
         const slot=elem('div','','visit-group-placeholder');
+        slot.dataset.galleryAnchor=key;
+        if (previousHeights.has(key)) slot.style.minHeight=previousHeights.get(key)+'px';
         if (galleryMode==='history' && !group.loose) {
           const period=group.fields.period || eraLabel(group.fields) || '年代待考';
           const label=[group.fields.scheme,period].filter(Boolean).join(' · ');
@@ -349,9 +373,11 @@
             const headingSection=section;
             jumps.append(jumpTo(label,()=>headingSection));
           }
-          deferGalleryNode(section,loader,slot,makeCard);
+          const deferred=deferGalleryNode(section,loader,slot,makeCard);
+          if (key===anchor) replacement=deferred.show();
         } else {
           const deferred=deferGalleryNode(content,loader,slot,makeCard);
+          if (key===anchor) replacement=deferred.show();
           const jump=jumpTo(group.title,()=>deferred.node,deferred.show);
           if (group.draft) jump.append(elem('small','待确认','status-chip'));
           jumps.append(jump);
@@ -364,6 +390,8 @@
     container.append(layout);
     jumps.scrollTop=directoryScroll;
     syncBatchControls();
+    if (replacement) window.scrollBy(0,replacement.getBoundingClientRect().top-anchorTop);
+    else if (preservePosition && scrollTop) window.scrollTo(0,scrollTop);
     stopDirectoryTracking=destinations.length ? window.trackGalleryDirectory(jumps,content,destinations,visitHeading) : null;
   }
 
@@ -1120,14 +1148,19 @@
     }
   };
 
+  let importDialogOrigin;
+  $('importDialog').addEventListener('close',()=>{
+    if ($('importDialog').open) return;
+    if (importDialogOrigin?.version===route) window.scrollTo(0,importDialogOrigin.top);
+    importDialogOrigin=null;
+  });
   $('pickFolder').onclick = async () => {
     if (!current) return;
-    const id = current.visit.id;
+    const version=route, top=window.scrollY;
     $('pickFolder').disabled = true;
-    $('pageError').textContent = '请在 macOS 选取窗口中选择照片目录。';
     try {
       const result = await api('choose',{});
-      if (id !== current?.visit.id) return;
+      if (version!==route) return;
       $('pageError').textContent = '';
       if (result.cancelled) return;
       source = {...result,files:result.files.map(file => ({...file,selected:!file.error}))};
@@ -1136,9 +1169,11 @@
       $('skipLocalAnalysis').checked = false;
       $('importError').textContent = '';
       renderSource();
+      importDialogOrigin={version,top};
       $('importDialog').showModal();
-    } catch (error) { pageError(error); }
-    finally { $('pickFolder').disabled = false; }
+      window.scrollTo(0,top);
+    } catch (error) { if (version===route) pageError(error); }
+    finally { if (version===route) $('pickFolder').disabled = false; }
   };
 
   function sourceCount() {
@@ -1187,17 +1222,20 @@
   $('selectAllSource').onclick = () => { source.files.forEach(file => {file.selected=!file.error;});renderSource(); };
   $('clearSource').onclick = () => { source.files.forEach(file => {file.selected=false;});renderSource(); };
   $('startImport').onclick = async () => {
+    const version=route;
     const trash = $('trashSources').checked, count=sourceCount();
     if (trash && !confirm('复制并核验 '+count+' 张照片后，将成功入库的源文件移入废纸篓？\n'+source.directory)) return;
     $('startImport').disabled = true;
     try {
-      await api('import',{visit:current.visit.id,token:source.token,trash,
+      const {job}=await api('import',{visit:current.visit.id,token:source.token,trash,
         auto_analysis:visitFeatures.localAnalysis && !$('skipLocalAnalysis').checked,
         files:source.files.filter(file => file.selected).map(file => file.id)});
+      if (version!==route) return;
       $('importDialog').close();
+      trackedImports.add(job);
       refreshJobs();
-    } catch (error) { $('importError').textContent=error.message; }
-    finally { sourceCount(); }
+    } catch (error) { if (version===route) $('importError').textContent=error.message; }
+    finally { if (version===route && $('importDialog').open) sourceCount(); }
   };
 
   const pending = data => data.photos.filter(photo=>!photo.artifacts.length && photo.role!=='环境照' && !photo.meta.scene);
@@ -1224,9 +1262,8 @@
   function visitTaskNotice() {
     const jobs=current.doubao_jobs || [];
     if (jobs.some(job=>job.update_available)) return '有新结果';
-    if (visitImportJobs.some(importInProgress)) return '导入中';
-    if (visitImportJobs.some(job=>job.state==='interrupted' || job.error || job.files.some(file=>
-      file.error || file.state==='failed' || file.trash?.startsWith('回收失败')))) return '待处理';
+    if (visitImportJobs.some(job=>!importInProgress(job) && (job.state==='interrupted' || job.error || job.files.some(file=>
+      file.error || file.state==='failed' || file.trash?.startsWith('回收失败'))))) return '待处理';
     return jobs.some(job=>job.state==='invalid') ? '待处理' : '';
   }
 
@@ -1247,16 +1284,23 @@
     $('visitTasks').querySelector('.visit-task-panels').scrollTop=0;
     $('visitTasksError').textContent='';
     $('visitTasksStatus').hidden=true;
+    if (tab==='imports') renderImportJobs();
     if (tab==='deleted') renderDeletedPhotos();
   }
 
   $('showImportRecords').onclick=()=>showVisitTaskTab('imports');
   $('showAiRecords').onclick=()=>showVisitTaskTab('ai');
   $('showDeletedPhotos').onclick=()=>showVisitTaskTab('deleted');
-  $('openVisitTasks').onclick=()=>{
+  function openVisitTasks(tab) {
     if (!current) return;
-    showVisitTaskTab('ai');
+    showVisitTaskTab(tab);
     $('visitTasks').showModal();
+  }
+  $('openVisitTasks').onclick=()=>openVisitTasks('ai');
+  $('viewImportProgressRecords').onclick=()=>openVisitTasks('imports');
+  $('dismissImportProgress').onclick=()=>{
+    $('visitImportProgress').hidden=true;
+    $('openVisitTasks').focus({preventScroll:true});
   };
 
   async function renderDeletedPhotos() {
@@ -4350,10 +4394,17 @@
     finally{submit.disabled=false;}
   };
 
+  function syncImportTab() {
+    $('showImportRecords').textContent='导入记录'+(visitImportJobs.length ? '（'+visitImportJobs.length+'）' : '');
+    if ($('visitTasks').open && !$('importJobs').hidden) renderImportJobs();
+    updateVisitTaskNotice();
+  }
+
   function renderImportJobs() {
     const section = $('importJobs');
+    const panel=$('visitTasks').querySelector('.visit-task-panels');
+    const scroll=panel.scrollTop;
     const opened = new Map([...section.querySelectorAll('details')].map(node => [node.dataset.job,node.open]));
-    $('showImportRecords').textContent='导入记录'+(visitImportJobs.length ? '（'+visitImportJobs.length+'）' : '');
     const rows=visitImportJobs.map(job => {
       const done = job.files.filter(file => file.state !== 'pending').length;
       const failed = job.files.filter(file => file.state === 'failed').length;
@@ -4374,8 +4425,14 @@
       if (job.error) box.append(elem('p',job.error,'error'));
       if (job.state==='interrupted' || failed && job.state==='done') {
         box.append(button('继续或重试失败项',async () => {
+          const version=route;
           if (job.trash && !confirm('继续入库后，将按本批设置把成功校验的源文件移入废纸篓。')) return;
-          try { await api('resume',{job:job.id,auto_analysis:visitFeatures.localAnalysis ? undefined : false});refreshJobs(); } catch (error) { $('visitTasksError').textContent=error.message; }
+          try {
+            await api('resume',{job:job.id,auto_analysis:visitFeatures.localAnalysis ? undefined : false});
+            if (version!==route) return;
+            trackedImports.add(job.id);
+            refreshJobs();
+          } catch (error) { if (version===route) $('visitTasksError').textContent=error.message; }
         }));
       }
       const detail = elem('ul');
@@ -4386,23 +4443,50 @@
       return box;
     });
     section.replaceChildren(...(rows.length ? rows : [elem('p','暂无导入记录。','empty')]));
-    updateVisitTaskNotice();
+    panel.scrollTop=scroll;
+  }
+
+  function showImportProgress(jobs,active) {
+    const batch=jobs.filter(job=>trackedImports.has(job.id));
+    if (!batch.length) return;
+    const files=batch.flatMap(job=>job.files);
+    const done=files.filter(file=>file.state!=='pending').length;
+    const saved=files.filter(file=>['imported','reused'].includes(file.state)).length;
+    const issues=batch.some(job=>job.state==='interrupted' || job.error) || files.some(file=>
+      file.state==='failed' || file.error || file.trash?.startsWith('回收失败'));
+    const text=active ? '正在导入 '+done+' / '+files.length+' 张'
+      : (issues ? '导入结束，有待处理项' : '导入完成')+' · 入库 '+saved+' / '+files.length+' 张';
+    if ($('visitImportProgressText').textContent!==text) $('visitImportProgressText').textContent=text;
+    const bar=$('visitImportProgressBar');
+    bar.max=Math.max(files.length,1);
+    bar.value=done;
+    bar.hidden=!active;
+    $('dismissImportProgress').hidden=active;
+    $('visitImportProgress').hidden=false;
   }
 
   async function refreshJobs() {
     clearTimeout(importTimer);
     if (!current) return;
     const id = current.visit.id;
+    const version=route;
     const request = ++taskRefresh;
-    const activeRequest=()=>request===taskRefresh && id===current?.visit.id;
+    const activeRequest=()=>version===route && request===taskRefresh && id===current?.visit.id;
     try {
       const jobs = await api('imports',undefined,{id});
       if (!activeRequest()) return;
-      const active = jobs.some(importInProgress);
+      const active = jobs.filter(importInProgress);
+      for (const job of active) trackedImports.add(job.id);
       if (JSON.stringify(jobs)!==JSON.stringify(visitImportJobs)) {
         visitImportJobs=jobs;
-        renderImportJobs();
+        syncImportTab();
       }
+      showImportProgress(jobs,active.length>0);
+      if (active.length) {
+        importTimer=setTimeout(refreshJobs,1000);
+        return;
+      }
+      const importFinished=trackedImports.size>0;
       const data = await api('detail',undefined,{id});
       if (!activeRequest()) return;
       const analysisChanged=data.analysis?.state!=='running' && (data.analysis?.state!==current.analysis?.state
@@ -4418,7 +4502,9 @@
       });
       if (data.draft.revision>=current.draft.revision) {
         if (data.photos.length !== current.photos.length || analysisChanged || researchChanged
-          || doubaoScenesLoaded || doubaoReloaded || data.draft.revision>current.draft.revision) showDetail(data);
+          || doubaoScenesLoaded || doubaoReloaded || data.draft.revision>current.draft.revision) {
+          showDetail(data,{preservePosition:importFinished});
+        }
         else {
           current.analysis=data.analysis;
           showAnalysisStatus();
@@ -4430,6 +4516,7 @@
           }
         }
       }
+      if (importFinished) trackedImports.clear();
       if(doubaoChanged && doubaoOpen && $('doubaoDialog').open){
         const job=data.doubao_jobs?.find(item=>item.id===doubaoOpen.id);
         if(job && !doubaoReloading){
@@ -4452,11 +4539,21 @@
       const researching=Object.values(current.research || {}).some(row=>row.state==='pending') ||
         current.artifacts.some(artifact=>artifact.research?.state==='pending');
       const waitingDoubao=(current.doubao_jobs || []).some(job=>job.state!=='done');
-      if (active || current.analysis?.state==='running' || researching) importTimer=setTimeout(refreshJobs,researching && !active ? 1600 : 1000);
+      if (current.analysis?.state==='running' || researching) importTimer=setTimeout(refreshJobs,researching ? 1600 : 1000);
       else if(waitingDoubao)importTimer=setTimeout(refreshJobs,2500);
       else if(current.doubao_jobs?.length)importTimer=setTimeout(refreshJobs,5000);
     } catch (error) {
       if (!activeRequest()) return;
+      if (trackedImports.size) {
+        const status=$('visitImportProgressText');
+        const text='暂时无法同步导入状态，正在重试';
+        if (status.textContent!==text) status.textContent=text;
+        $('visitImportProgress').hidden=false;
+        $('dismissImportProgress').hidden=true;
+        $('visitImportProgressBar').hidden=true;
+        importTimer=setTimeout(refreshJobs,2000);
+        return;
+      }
       pageError(error);
       if(current.doubao_jobs?.length)importTimer=setTimeout(refreshJobs,5000);
     }

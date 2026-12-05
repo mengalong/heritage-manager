@@ -69,6 +69,14 @@
         <p id="galleryStatus" role="status"></p>
       </div>
       <div id="visitContent"></div>
+      <aside id="visitImportProgress" aria-label="照片导入" hidden>
+        <div class="actions import-progress-header">
+          <p id="visitImportProgressText" role="status"></p>
+          <button type="button" class="quiet" id="viewImportProgressRecords" aria-haspopup="dialog">导入记录</button>
+          <button type="button" class="quiet" id="dismissImportProgress" aria-label="关闭导入进度" hidden>关闭</button>
+        </div>
+        <progress id="visitImportProgressBar" aria-label="照片导入进度"></progress>
+      </aside>
     </section>
     <section id="visitLibrary" aria-labelledby="libraryTitle" hidden>
       <nav class="breadcrumbs" aria-label="面包屑">
