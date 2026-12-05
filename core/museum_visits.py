@@ -2347,6 +2347,16 @@ class VisitLibrary:
             self.write_jpeg_cache(target,self.jpeg(source))
         return target
 
+    def heic_preview(self,pid,source):
+        with self.db() as db:
+            row = db.execute('SELECT asset FROM photos WHERE id=?',(pid,)).fetchone()
+            if not row:
+                raise ValueError('照片不存在')
+            try:
+                return self.heic_jpeg(row['asset'],source).read_bytes()
+            except (OSError,ValueError):
+                return self.jpeg(source)
+
     @staticmethod
     def write_jpeg_cache(target,data):
         target.parent.mkdir(parents=True,exist_ok=True)

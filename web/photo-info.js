@@ -161,6 +161,7 @@
     const previousButtons=[$('previousVisitPhoto'),$('previousVisitPhotoSide')];
     const nextButtons=[$('nextVisitPhoto'),$('nextVisitPhotoSide')];
     let photos=[], position=-1, select;
+    let photoRequest=0, loadingPhoto=false, pendingThumbnails=[];
     let zoom=1, panX=0, panY=0, angle=0, dragging;
 
     function step(offset) {
@@ -184,6 +185,7 @@
       strip.children[position]?.setAttribute('aria-pressed','false');
       if (items.length!==photos.length || items.some((item,index)=>item!==photos[index])) {
         photos=items.slice();
+        pendingThumbnails=[];
         strip.replaceChildren(...photos.map((item,index)=>{
           const button=document.createElement('button');
           button.type='button';
@@ -191,9 +193,12 @@
           button.setAttribute('aria-pressed','false');
           button.onclick=()=>select(index);
           const image=document.createElement('img');
-          image.src=thumbnail(item);
           image.loading='lazy';
+          image.fetchPriority='low';
           image.alt='';
+          const src=thumbnail(item);
+          if (loadingPhoto) pendingThumbnails.push([image,src]);
+          else image.src=src;
           const caption=document.createElement('span');
           caption.textContent=name(item);
           button.append(image,caption);
@@ -251,13 +256,21 @@
     }
 
     async function load(url,name) {
+      const request=++photoRequest;
+      loadingPhoto=true;
       zoomButtons.forEach(control=>{control.disabled=true;});
       angle=0;
       const loaded=loadImage(url,name);
       fitPhoto();
-      if (!await loaded) return;
-      zoomButtons.forEach(control=>{control.disabled=false;});
-      applyZoom();
+      const ready=await loaded;
+      if (request!==photoRequest || !dialog.open) return;
+      loadingPhoto=false;
+      if (ready) {
+        zoomButtons.forEach(control=>{control.disabled=false;});
+        applyZoom();
+      }
+      for (const [image,src] of pendingThumbnails) image.src=src;
+      pendingThumbnails=[];
     }
 
     $('photoFit').onclick=fitPhoto;

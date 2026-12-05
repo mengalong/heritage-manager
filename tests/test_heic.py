@@ -57,6 +57,9 @@ with tempfile.TemporaryDirectory() as t:
     original,extension = library.photo_path(photos['展签.HEIC']['id'])
     assert extension=='.heic' and original.read_bytes()==raw_heic and heic.read_bytes()==raw_heic
     ready_at = cache.stat().st_mtime_ns
+    preview_id=photos['展签.HEIC']['id']
+    with patch.object(library,'jpeg',side_effect=AssertionError('预览应读取已缓存的 JPEG')):
+        assert library.heic_preview(preview_id,original)==cache.read_bytes()
     job = library.create_doubao_job({'visit':visit,'photos':picked})
     inputs = {photo['original']:Path(photo['path']) for photo in job['photos']}
     assert inputs['展签.HEIC']==cache and inputs['文物.jpg'].is_relative_to(library.root/'原图')
@@ -75,4 +78,9 @@ with tempfile.TemporaryDirectory() as t:
     legacy_job = library.create_doubao_job({'visit':visit,'photos':[photos['展签.HEIC']['id']]})
     assert cache.is_file() and legacy_job['photos'][0]['path']==str(cache)
     assert legacy_job['input_directories']==[{'path':str(cache.parent),'kind':'JPEG 处理图'}]
+    expected=cache.read_bytes()
+    cache.unlink()
+    with patch.object(library,'write_jpeg_cache',side_effect=OSError('测试缓存只读')):
+        assert library.heic_preview(preview_id,original)==expected and not cache.exists()
+    assert library.heic_preview(preview_id,original)==expected and cache.read_bytes()==expected
 print('PASS: HEIC 导入准备 JPEG、原图和拍摄时间保留、任务复用与缺失恢复')

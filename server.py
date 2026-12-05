@@ -878,12 +878,15 @@ class Handler(BaseHTTPRequestHandler):
             image=VISITS.source_path(query.get('token'),int(query['index']))
             return self.reply(VISITS.jpeg(image,thumbnail=True),ctype='image/jpeg')
         if action=='photo':
-            image,ext=VISITS.photo_path(query.get('id'))
+            pid=query.get('id')
+            image,ext=VISITS.photo_path(pid)
             thumb=query.get('thumb')
             if thumb in ('1','gallery'):
-                return self.reply(VISITS.thumbnail(query.get('id'),image,large=thumb=='gallery'),ctype='image/jpeg')
+                return self.reply(VISITS.thumbnail(pid,image,large=thumb=='gallery'),ctype='image/jpeg')
             if ext in ('.jpg','.png','.webp'):
                 return self.reply(image.read_bytes(),ctype=mimetypes.guess_type('photo'+ext)[0])
+            if ext in ('.heic','.heif'):
+                return self.reply(VISITS.heic_preview(pid,image),ctype='image/jpeg')
             return self.reply(VISITS.jpeg(image),ctype='image/jpeg')
         if action=='catalog':
             return self.reply(VISITS.catalog(query))
