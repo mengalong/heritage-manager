@@ -138,9 +138,12 @@
   --font-reading: var(--heading-font);
   --heading-weight: 500;
   --heading-tracking: .015em;
-  --title-page: clamp(1.625rem, 2.6vw, 2.125rem);
-  --title-card: 1.3125rem;
-  --reading-leading: 1.9;
+  --title-page: clamp(1.625rem, 2.4vw, 1.75rem);
+  --title-card: 1.1875rem;
+  --reading-leading: 1.75;
+  --reading-width: 38em;
+  --reading-paragraph-gap: 10px;
+  --archive-preview-text: var(--text-body);
   --radius: 6px;
   --panel-radius: 8px;
 }

@@ -11,6 +11,12 @@
   let photos=[], displayed=[], position=0, selectedSource='all';
   let rendered=0, renderedQuery='';
 
+  function displayName(photo) {
+    if (photo.name!==photo.original && photo.name!==photo.file) return photo.name;
+    const captured=photo.captured?.match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)?.[0];
+    return captured ? captured.replace('T',' ') : photo.name.replace(/\.[a-z\d]+$/i,'') || photo.name;
+  }
+
   function imageURL(photo,{thumbnail=false,info=false}={}) {
     const params=new URLSearchParams(thumbnail ? {thumb:'1'} : {});
     const endpoint=info ? 'photo-info' : 'photo';
@@ -28,9 +34,10 @@
     const photo=displayed[index];
     if (!photo) return;
     position=index;
-    $('viewerTitle').textContent=photo.name;
+    const name=displayName(photo);
+    $('viewerTitle').textContent=name;
     $('viewerMeta').textContent=[
-      sourceNames[photo.source],photo.context,photo.captured?.slice(0,10)
+      sourceNames[photo.source],photo.context,name===photo.name && photo.captured?.slice(0,10)
     ].filter(Boolean).join(' · ');
     const link=$('galleryPhotoSource');
     const fromVisit=photo.source==='visit';
@@ -39,11 +46,11 @@
     link.textContent=fromVisit ? '查看这次参观' : '在图鉴工坊查看';
     if (!preview.open) albumViewer.info.close();
     albumViewer.info.setSource(imageURL(photo,{info:true}));
-    albumViewer.load(imageURL(photo),photo.name);
+    albumViewer.load(imageURL(photo),name);
     albumViewer.setNavigation(displayed,position,{
       label:'当前图库照片',
       thumbnail:photo=>imageURL(photo,{thumbnail:true}),
-      name:photo=>photo.name,
+      name:displayName,
       onSelect:showPhoto,
     });
     if (!preview.open) {
@@ -58,7 +65,7 @@
     renderedQuery=search.value;
     const matches=window.gallerySearchMatcher(renderedQuery);
     displayed=photos.filter(photo=>(source==='all' || photo.source===source) &&
-      (!matches || matches(photo.name,photo.original,photo.file,...(photo.artifact_names || []))));
+      (!matches || matches(displayName(photo),photo.name,photo.original,photo.file,...(photo.artifact_names || []))));
     cards.replaceChildren();
     rendered=0;
     updateCount();
@@ -91,7 +98,7 @@
       thumb.alt='';
       const copy=document.createElement('div');
       const name=document.createElement('span');
-      name.textContent=photo.name;
+      name.textContent=displayName(photo);
       const origin=document.createElement('small');
       origin.textContent=sourceNames[photo.source];
       copy.append(name,origin);

@@ -45,6 +45,7 @@
   const checkedGroups = new Set();
   const visitGalleryQuery=$('visitGalleryQuery');
   let confirmableGroups=[], displayedConfirmableGroups=[], visitGalleryLoader, renderedVisitQuery='';
+  let stopDirectoryTracking;
   let route = 0, importTimer, taskRefresh = 0;
   let visitImportJobs=[];
   const visitName = visit => [visit.venue,visit.exhibition].filter(Boolean).join(' · ');
@@ -89,6 +90,8 @@
     confirmableGroups=[];
     displayedConfirmableGroups=[];
     visitGalleryLoader?.disconnect();
+    stopDirectoryTracking?.();
+    stopDirectoryTracking=null;
     visitGalleryQuery.value='';
     $('visitGallerySearch').hidden=true;
     $('visitHome').hidden = Boolean(id || library);
@@ -256,6 +259,8 @@
     const expanded=new Set(sameMode ? [...container.querySelectorAll('.visit-group[data-group-ref] > .archive-panel > details[open]')]
       .map(detail=>detail.closest('.visit-group').dataset.groupRef) : []);
     visitGalleryLoader?.disconnect();
+    stopDirectoryTracking?.();
+    stopDirectoryTracking=null;
     const loader=visitGalleryLoader=window.createGalleryLoader();
     confirmableGroups=[];
     displayedConfirmableGroups=[];
@@ -289,12 +294,11 @@
     jumps.setAttribute('aria-label','跳到图册分组');
     renderedVisitQuery=visitGalleryQuery.value;
     const search=window.gallerySearchMatcher(renderedVisitQuery);
-    function jumpTo(label, target) {
-      const jump=button(label,()=>{
-        jumps.querySelector('[aria-current]')?.removeAttribute('aria-current');
-        jump.setAttribute('aria-current','location');
-        target().scrollIntoView({block:'start'});
-      });
+    const destinations=[];
+    function jumpTo(label,target,reveal=target) {
+      const jump=elem('button',label);
+      jump.type='button';
+      destinations.push({jump,target,reveal});
       return jump;
     }
     if (galleryMode==='photos') {
@@ -347,8 +351,8 @@
           }
           deferGalleryNode(section,loader,slot,makeCard);
         } else {
-          const show=deferGalleryNode(content,loader,slot,makeCard);
-          const jump=jumpTo(group.title,show);
+          const deferred=deferGalleryNode(content,loader,slot,makeCard);
+          const jump=jumpTo(group.title,()=>deferred.node,deferred.show);
           if (group.draft) jump.append(elem('small','待确认','status-chip'));
           jumps.append(jump);
         }
@@ -360,6 +364,54 @@
     container.append(layout);
     jumps.scrollTop=directoryScroll;
     syncBatchControls();
+    stopDirectoryTracking=destinations.length ? trackVisitDirectory(jumps,content,destinations) : null;
+  }
+
+  function trackVisitDirectory(jumps,content,destinations) {
+    let active, clickedAt, frame=0;
+    function highlight(jump) {
+      if (jump===active) return;
+      active?.removeAttribute('aria-current');
+      active=jump;
+      jump.setAttribute('aria-current','location');
+      const item=jump.getBoundingClientRect();
+      const list=jumps.getBoundingClientRect();
+      if (item.top<list.top) jumps.scrollTop+=item.top-list.top;
+      else if (item.bottom>list.bottom) jumps.scrollTop+=item.bottom-list.bottom;
+    }
+    function update() {
+      frame=0;
+      if (clickedAt===window.scrollY) return;
+      clickedAt=undefined;
+      const gutter=parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      let first=0, last=destinations.length-1;
+      const atEnd=window.scrollY>0 && window.scrollY+innerHeight>=document.documentElement.scrollHeight-1;
+      if (atEnd) first=last;
+      while (first<last) {
+        const middle=Math.ceil((first+last)/2);
+        if (destinations[middle].target().getBoundingClientRect().top<=gutter+24) first=middle;
+        else last=middle-1;
+      }
+      highlight(destinations[first].jump);
+    }
+    for (const {jump,reveal} of destinations) jump.onclick=()=>{
+      reveal().scrollIntoView({block:'start'});
+      clickedAt=window.scrollY;
+      highlight(jump);
+    };
+    function schedule() {
+      if (!frame) frame=requestAnimationFrame(update);
+    }
+    window.addEventListener('scroll',schedule,{passive:true});
+    const resize=new ResizeObserver(schedule);
+    resize.observe(content);
+    resize.observe(visitHeading);
+    schedule();
+    return ()=>{
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      window.removeEventListener('scroll',schedule);
+    };
   }
 
   window.bindGallerySearch($('visitGallerySearch'),visitGalleryQuery,submitted=>{
@@ -373,19 +425,19 @@
     if (!loader.automatic) {
       const node=render();
       parent.append(node);
-      return ()=>node;
+      return {node,show:()=>node};
     }
     slot.setAttribute('aria-hidden','true');
     parent.append(slot);
-    let node;
-    const load=loader.watch(slot,()=>{
-      node=render();
-      slot.replaceWith(node);
-    });
-    return ()=>{
+    const destination={node:slot,show:()=>{
       load();
-      return node;
-    };
+      return destination.node;
+    }};
+    const load=loader.watch(slot,()=>{
+      destination.node=render();
+      slot.replaceWith(destination.node);
+    });
+    return destination;
   }
 
   function searchVisitGroups(groups,matches) {
@@ -920,18 +972,17 @@
 
   function archiveNarrative(description) {
     if (!description) return elem('p','暂无说明，可在编辑档案中补充。','muted');
-    const paragraph=elem('p','','archive-narrative notes');
-    description.split('\n').forEach((line,index)=>{
-      if (index) paragraph.append('\n');
-      if (/^https:\/\/\S+$/.test(line)) {
-        const link=elem('a',line);
-        link.href=line;
-        link.target='_blank';
-        link.rel='noopener noreferrer';
-        paragraph.append(link);
-      } else paragraph.append(line);
-    });
-    return paragraph;
+    const narrative=elem('div','','archive-narrative notes');
+    for (const text of description.split(/\r?\n(?:[ \t]*\r?\n)+/)) {
+      const paragraph=elem('p');
+      text.split(/\r?\n/).forEach((line,index)=>{
+        if (index) paragraph.append('\n');
+        const link=/^https:\/\/\S+$/.test(line) && referenceLink(line);
+        paragraph.append(link || line);
+      });
+      narrative.append(paragraph);
+    }
+    return narrative;
   }
 
   function recognitionOriginal(photo) {

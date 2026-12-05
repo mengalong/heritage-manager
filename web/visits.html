@@ -37,22 +37,28 @@
               <input id="visitGalleryQuery" type="search" placeholder="搜文物或照片" autocomplete="off" enterkeyhint="search">
               <p id="visitGalleryMatches" class="visually-hidden" role="status"></p>
             </form>
-            <button id="pickFolder">导入照片</button>
-            <button id="analyseVisit" hidden>本机识别与建议分组</button><button id="prepareDoubao">AI 整理</button>
-            <button id="visitDisplaySettings" type="button" aria-haspopup="dialog">展示设置</button>
-            <details id="visitGroupSort" class="visit-group-sort" hidden>
-              <summary><span id="visitSortLabel">时期 ↑</span><span aria-hidden="true">▾</span></summary>
-              <div class="visit-sort-options" role="group" aria-label="分组排序">
-                <span>按文物时期</span>
-                <button type="button" data-sort="period-asc" aria-label="按文物时期从早到晚">从早到晚 ↑</button>
-                <button type="button" data-sort="period-desc" aria-label="按文物时期从晚到早">从晚到早 ↓</button>
-                <span>按拍摄顺序</span>
-                <button type="button" data-sort="capture-asc" aria-label="按拍摄顺序从先到后">从先到后 ↑</button>
-                <button type="button" data-sort="capture-desc" aria-label="按拍摄顺序从后到先">从后到先 ↓</button>
-              </div>
-            </details>
-            <button id="openVisitTasks" type="button" aria-haspopup="dialog" disabled>任务记录<span id="visitTaskNotice" hidden></span></button>
-            <button id="showReview" class="primary" aria-haspopup="dialog">分组管理</button>
+            <div class="actions control-row visit-tool-group" role="group" aria-label="照片导入与整理">
+              <button id="pickFolder">导入照片</button>
+              <button id="analyseVisit" hidden>本机识别与建议分组</button><button id="prepareDoubao">AI 整理</button>
+            </div>
+            <div class="actions control-row visit-tool-group" role="group" aria-label="图册展示与排序">
+              <button id="visitDisplaySettings" type="button" aria-haspopup="dialog">展示设置</button>
+              <details id="visitGroupSort" class="visit-group-sort" hidden>
+                <summary><span id="visitSortLabel">时期 ↑</span><span aria-hidden="true">▾</span></summary>
+                <div class="visit-sort-options" role="group" aria-label="分组排序">
+                  <span>按文物时期</span>
+                  <button type="button" data-sort="period-asc" aria-label="按文物时期从早到晚">从早到晚 ↑</button>
+                  <button type="button" data-sort="period-desc" aria-label="按文物时期从晚到早">从晚到早 ↓</button>
+                  <span>按拍摄顺序</span>
+                  <button type="button" data-sort="capture-asc" aria-label="按拍摄顺序从先到后">从先到后 ↑</button>
+                  <button type="button" data-sort="capture-desc" aria-label="按拍摄顺序从后到先">从后到先 ↓</button>
+                </div>
+              </details>
+            </div>
+            <div class="actions control-row visit-tool-group" role="group" aria-label="任务与分组">
+              <button id="openVisitTasks" type="button" aria-haspopup="dialog" disabled>任务记录<span id="visitTaskNotice" hidden></span></button>
+              <button id="showReview" class="primary" aria-haspopup="dialog">分组管理</button>
+            </div>
           </div>
           <div id="visitBatchControls" hidden></div>
         </div>
