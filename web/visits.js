@@ -138,6 +138,7 @@
       $('detailTitle').textContent = '加载参观记录…';
       for (const target of ['detailDate','visitNotes','importJobs','doubaoJobs','visitContent','visitBatchControls']) $(target).replaceChildren();
       $('browseVisitPhotos').hidden=true;
+      $('visitStudy').hidden=true;
       $('visitBatchControls').hidden=true;
       sortMenu.open=false;
       sortMenu.hidden=true;
@@ -156,6 +157,8 @@
     current = data;
     $('detailTitle').textContent = visitName(data.visit);
     $('visitNotes').textContent = data.visit.notes;
+    $('visitStudy').href='/study?'+new URLSearchParams({visit:data.visit.id});
+    $('visitStudy').hidden=false;
     showAnalysisStatus();
     renderDoubaoJobs();
     renderDetail({preservePosition});

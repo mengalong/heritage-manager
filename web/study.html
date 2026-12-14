@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>学习资料 · Heritage Manager</title>
+  <script src="/static/appearance.js"></script>
+  <link rel="stylesheet" href="/static/site-header.css">
+  <link rel="stylesheet" href="/static/study.css">
+  <script src="/static/dialogs.js" defer></script>
+  <script src="/static/progressive-gallery.js" defer></script>
+  <script src="/static/study.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="site-brand" href="/">Heritage Manager <small>V__VERSION__</small></a>
+      <div class="site-header-actions">
+        <nav class="site-nav" aria-label="主要功能"><a href="/visits">文博足迹</a><a href="/gallery">文物图库</a><a href="/">图鉴工坊</a><a href="/study" aria-current="page">学习资料</a></nav>
+      </div>
+    </div>
+  </header>
+  <main id="studyLibrary" data-token="__TOKEN__">
+    <div class="study-heading">
+      <div><h1>学习资料</h1><p id="studyVisitContext" class="study-muted" hidden><a id="studyVisitBack"></a> · <a href="/study">查看全部资料</a></p></div>
+      <div class="study-actions control-row">
+        <button id="studyLink" type="button" aria-haspopup="dialog" hidden>关联已有资料</button>
+        <button id="studyAdd" type="button" class="primary" aria-haspopup="dialog" disabled>添加资料</button>
+      </div>
+    </div>
+    <form id="studyFilters" class="study-filters control-row" role="search" aria-label="搜索学习资料">
+      <input id="studySearch" type="search" aria-label="搜索学习资料" placeholder="搜索标题、文件名、标签">
+      <select id="studyType" aria-label="文件类型">
+        <option value="">全部格式</option><option value="ppt">PPT</option><option value="word">Word</option><option value="pdf">PDF</option>
+      </select>
+      <span id="studyCount" class="study-muted" role="status">正在加载资料…</span>
+    </form>
+    <p id="studyError" class="error" role="alert"></p>
+    <div class="study-layout">
+      <aside class="study-topics" aria-labelledby="studyTopicsTitle">
+        <h2 id="studyTopicsTitle">专题</h2>
+        <div id="studyTopics"></div>
+        <button type="button" class="quiet" id="studyTrash" aria-pressed="false">回收站</button>
+      </aside>
+      <section class="study-list" aria-label="资料列表" id="studyList"></section>
+      <section class="study-detail" aria-label="资料详情" id="studyDetail" hidden></section>
+    </div>
+  </main>
+  <dialog id="studyEditor" aria-labelledby="studyEditorTitle">
+    <form id="studyEditorForm">
+      <header class="dialog-heading"><h2 id="studyEditorTitle">添加资料</h2><button type="button" class="quiet dialog-close" data-close="studyEditor">关闭</button></header>
+      <div class="study-form-grid">
+        <label class="study-wide">资料名称<input name="title" maxlength="160" required></label>
+        <label>专题<input name="topic" list="studyTopicSuggestions" maxlength="100"><datalist id="studyTopicSuggestions"></datalist></label>
+        <label>标签<input name="tags" maxlength="320" placeholder="用逗号分隔"></label>
+        <label class="study-wide">摘要<textarea name="summary" rows="3" maxlength="8000"></textarea></label>
+        <label class="study-wide">出处<input name="source" maxlength="1000"></label>
+        <label id="studyNewFiles" class="study-wide">附件<input name="files" type="file" accept=".ppt,.pptx,.doc,.docx,.pdf" multiple>
+          <small class="study-muted">Word、PPT、PDF，单次共不超过 100 MB。</small>
+        </label>
+      </div>
+      <details id="studyVisitPicker">
+        <summary>关联参观记录 <span id="studyVisitCount" class="study-muted"></span></summary>
+        <input type="search" id="studyVisitSearch" aria-label="查找参观记录" placeholder="按场馆、展览或日期查找">
+        <div id="studyVisitOptions" class="study-options"></div>
+      </details>
+      <p class="error" role="alert"></p>
+      <div class="study-dialog-actions"><button type="submit" class="primary">保存</button></div>
+    </form>
+  </dialog>
+  <dialog id="studyUpload" aria-labelledby="studyUploadTitle">
+    <form id="studyUploadForm">
+      <header class="dialog-heading"><h2 id="studyUploadTitle">添加附件</h2><button type="button" class="quiet dialog-close" data-close="studyUpload">关闭</button></header>
+      <label id="studyUploadLabel">选择文件<input name="files" type="file" accept=".ppt,.pptx,.doc,.docx,.pdf" required multiple></label>
+      <p class="error" role="alert"></p>
+      <div class="study-dialog-actions"><button type="submit" class="primary">上传</button></div>
+    </form>
+  </dialog>
+  <dialog id="studyLinkDialog" aria-labelledby="studyLinkTitle">
+    <form id="studyLinkForm">
+      <header class="dialog-heading"><h2 id="studyLinkTitle">关联已有资料</h2><button type="button" class="quiet dialog-close" data-close="studyLinkDialog">关闭</button></header>
+      <label>查找资料<input id="studyLinkSearch" type="search" placeholder="搜索标题、专题或标签"></label>
+      <div id="studyLinkOptions" class="study-options"></div>
+      <p class="error" role="alert"></p>
+      <div class="study-dialog-actions"><button type="submit" class="primary">关联到本次参观</button></div>
+    </form>
+  </dialog>
+  <dialog id="studyPdf" class="study-pdf" aria-labelledby="studyPdfTitle">
+    <header class="dialog-heading"><h2 id="studyPdfTitle">PDF 预览</h2><button type="button" class="quiet dialog-close" data-close="studyPdf">关闭</button></header>
+    <a id="studyPdfLink" target="_blank" rel="noopener">在新标签页打开</a>
+    <iframe id="studyPdfFrame" title="PDF 预览"></iframe>
+  </dialog>
+</body>
+</html>

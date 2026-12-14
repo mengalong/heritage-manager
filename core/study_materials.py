@@ -1,0 +1,247 @@
+"""Local learning materials and their original attachment versions."""
+
+import base64
+import binascii
+import io
+import os
+import zipfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+
+MAX_UPLOAD = 100 * 1024 * 1024
+OFFICE_PACKAGE = {'.docx': 'word/document.xml', '.pptx': 'ppt/presentation.xml'}
+EXTENSIONS = {'.pdf', '.doc', '.ppt', *OFFICE_PACKAGE}
+FIELD_LABELS = {'title':'资料名称','topic':'专题','summary':'摘要','tags':'标签','source':'出处','name':'文件名'}
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS study_entries (
+ id TEXT PRIMARY KEY, title TEXT NOT NULL, topic TEXT NOT NULL, summary TEXT NOT NULL,
+ tags TEXT NOT NULL, source TEXT NOT NULL, uploaded_at TEXT NOT NULL,
+ deleted_at TEXT, revision INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS study_visits (
+ entry TEXT NOT NULL REFERENCES study_entries(id) ON DELETE CASCADE,
+ visit TEXT NOT NULL REFERENCES visits(id) ON DELETE CASCADE, PRIMARY KEY (entry, visit)
+);
+CREATE INDEX IF NOT EXISTS study_visits_by_visit ON study_visits(visit);
+CREATE TABLE IF NOT EXISTS study_attachments (
+ id TEXT PRIMARY KEY, entry TEXT NOT NULL REFERENCES study_entries(id) ON DELETE CASCADE,
+ current_version TEXT REFERENCES study_versions(id)
+);
+CREATE INDEX IF NOT EXISTS study_attachments_by_entry ON study_attachments(entry);
+CREATE TABLE IF NOT EXISTS study_versions (
+ id TEXT PRIMARY KEY, attachment TEXT NOT NULL REFERENCES study_attachments(id) ON DELETE CASCADE,
+ version INTEGER NOT NULL, name TEXT NOT NULL, extension TEXT NOT NULL, size INTEGER NOT NULL,
+ uploaded_at TEXT NOT NULL, UNIQUE(attachment, version)
+);
+"""
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+
+
+def field(data, key, limit, required=False):
+    value = data.get(key, '')
+    if not isinstance(value, str) or len(value.strip()) > limit or (required and not value.strip()):
+        raise ValueError(f'请填写有效的{FIELD_LABELS[key]}（最多 {limit} 字）')
+    return value.strip()
+
+
+def upload_files(files):
+    if not isinstance(files, list) or not 1 <= len(files) <= 20 or not all(isinstance(item, dict) for item in files):
+        raise ValueError('每次请选择 1 至 20 个附件')
+    if any(not isinstance(item.get('data'), str) for item in files):
+        raise ValueError('附件编码无效')
+    if sum(len(item['data']) for item in files) > 4 * ((MAX_UPLOAD + 2) // 3) + 4 * len(files):
+        raise ValueError('每次上传的附件总大小不能超过 100 MB')
+    result = []
+    size = 0
+    for item in files:
+        name = field(item, 'name', 255, required=True)
+        if Path(name).name != name or '\\' in name or any(ord(char) < 32 for char in name):
+            raise ValueError('附件文件名无效')
+        extension = Path(name).suffix.lower()
+        if extension not in EXTENSIONS:
+            raise ValueError(f'{name} 的格式不受支持，请上传 Word、PPT 或 PDF')
+        try:
+            raw = base64.b64decode(item['data'], validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError(f'{name} 的附件编码无效') from None
+        size += len(raw)
+        if size > MAX_UPLOAD:
+            raise ValueError('每次上传的附件总大小不能超过 100 MB')
+        if extension in OFFICE_PACKAGE:
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                    archive.getinfo('[Content_Types].xml')
+                    archive.getinfo(OFFICE_PACKAGE[extension])
+            except (zipfile.BadZipFile, KeyError):
+                raise ValueError(f'{name} 不是有效的 Office 文件') from None
+        elif extension == '.pdf' and not raw.startswith(b'%PDF-'):
+            raise ValueError(f'{name} 不是有效的 PDF 文件')
+        elif extension in ('.doc', '.ppt') and not raw.startswith(bytes.fromhex('D0CF11E0A1B11AE1')):
+            raise ValueError(f'{name} 不是有效的 Office 文件')
+        result.append((name, extension, raw))
+    return result
+
+
+class StudyLibrary:
+    def __init__(self, visits):
+        self.visits = visits
+        self.initialized = False
+
+    @contextmanager
+    def db(self):
+        with self.visits.db() as db:
+            if not self.initialized:
+                db.executescript(SCHEMA)
+                self.initialized = True
+            yield db
+
+    @contextmanager
+    def write(self):
+        published = []
+        try:
+            with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                yield db, published
+        except Exception:
+            for path in published:
+                path.unlink(missing_ok=True)
+            raise
+
+    def index(self):
+        with self.db() as db:
+            entries = {row['id']: {**dict(row), 'visits': [], 'attachments': []} for row in
+                       db.execute('SELECT * FROM study_entries ORDER BY uploaded_at DESC, id')}
+            visits = [dict(row) for row in db.execute('SELECT id,date,venue,exhibition FROM visits ORDER BY date DESC,venue,id')]
+            for row in db.execute('SELECT entry,visit FROM study_visits'):
+                entries[row['entry']]['visits'].append(row['visit'])
+            attachments = {}
+            for row in db.execute('SELECT * FROM study_attachments ORDER BY rowid'):
+                attachment = {'id': row['id'], 'versions': []}
+                entries[row['entry']]['attachments'].append(attachment)
+                attachments[row['id']] = attachment
+            for row in db.execute('''SELECT v.* FROM study_versions v JOIN study_attachments a ON a.id=v.attachment
+                    ORDER BY v.id=a.current_version DESC,v.version DESC'''):
+                attachments[row['attachment']]['versions'].append(dict(row))
+            return {'entries': list(entries.values()), 'visits': visits}
+
+    @staticmethod
+    def require_entry(db, entry, active=True):
+        row = db.execute('SELECT * FROM study_entries WHERE id=?',(entry,)).fetchone()
+        if not row or (active and row['deleted_at']):
+            raise ValueError('资料不存在或已移入回收站')
+        return row
+
+    def add_file(self, db, published, entry, file, when, attachment=None):
+        name, extension, raw = file
+        if attachment:
+            previous = db.execute('''
+                SELECT v.version,v.extension FROM study_versions v JOIN study_attachments a ON a.id=v.attachment
+                WHERE a.entry=? AND a.id=? ORDER BY v.version DESC LIMIT 1
+            ''',(entry,attachment)).fetchone()
+            if not previous or previous['extension'] != extension:
+                raise ValueError('请上传同格式的新版文件，其他格式可作为单独附件添加')
+            version = previous['version'] + 1
+        else:
+            attachment = uuid4().hex
+            version = 1
+            db.execute('INSERT INTO study_attachments(id,entry) VALUES (?,?)',(attachment,entry))
+        version_id = uuid4().hex
+        path = self.visits.file(Path('学习资料','附件',version_id+extension))
+        path.parent.mkdir(parents=True,exist_ok=True)
+        with path.open('xb') as stream:
+            published.append(path)
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        self.visits.sync_directory(path.parent)
+        db.execute('INSERT INTO study_versions VALUES (?,?,?,?,?,?,?)',
+                   (version_id,attachment,version,name,extension,len(raw),when))
+        db.execute('UPDATE study_attachments SET current_version=? WHERE id=?',(version_id,attachment))
+
+    def save(self, data):
+        values = (field(data,'title',160,True),field(data,'topic',100),field(data,'summary',8000),
+                  field(data,'tags',320),field(data,'source',1000))
+        visits = data.get('visits', [])
+        if not isinstance(visits,list) or not all(isinstance(vid,str) for vid in visits):
+            raise ValueError('请选择有效的参观记录')
+        existing = data.get('id')
+        files = upload_files(data.get('files')) if not existing else []
+        entry = existing or uuid4().hex
+        when = timestamp()
+        with self.write() as (db,published):
+            for vid in set(visits):
+                self.visits.require_visit(db,vid)
+            if existing:
+                row = self.require_entry(db,entry)
+                if row['revision'] != data.get('revision'):
+                    raise ValueError('资料已更新，请重新打开后编辑')
+                db.execute('''UPDATE study_entries SET title=?,topic=?,summary=?,tags=?,source=?,revision=revision+1
+                    WHERE id=?''',(*values,entry))
+                db.execute('DELETE FROM study_visits WHERE entry=?',(entry,))
+            else:
+                db.execute('''INSERT INTO study_entries(id,title,topic,summary,tags,source,uploaded_at)
+                    VALUES (?,?,?,?,?,?,?)''',(entry,*values,when))
+            db.executemany('INSERT INTO study_visits VALUES (?,?)',((entry,vid) for vid in dict.fromkeys(visits)))
+            for file in files:
+                self.add_file(db,published,entry,file,when)
+        return {'id': entry}
+
+    def add_files(self, data):
+        entry = data.get('id')
+        attachment = data.get('attachment')
+        files = upload_files(data.get('files'))
+        if attachment and len(files) != 1:
+            raise ValueError('每次请选择一个新版文件')
+        when = timestamp()
+        with self.write() as (db,published):
+            self.require_entry(db,entry)
+            for file in files:
+                self.add_file(db,published,entry,file,when,attachment)
+        return {'id': entry}
+
+    def link_visit(self, data):
+        entry = data.get('id')
+        visit = data.get('visit')
+        with self.write() as (db,_):
+            self.require_entry(db,entry)
+            self.visits.require_visit(db,visit)
+            cursor = db.execute('INSERT OR IGNORE INTO study_visits VALUES (?,?)',(entry,visit))
+            if cursor.rowcount:
+                db.execute('UPDATE study_entries SET revision=revision+1 WHERE id=?',(entry,))
+        return {'id': entry}
+
+    def restore_version(self, data):
+        entry = data.get('id')
+        version = data.get('version')
+        with self.write() as (db,_):
+            self.require_entry(db,entry)
+            row = db.execute('''SELECT a.id FROM study_attachments a JOIN study_versions v ON v.attachment=a.id
+                WHERE a.entry=? AND v.id=?''',(entry,version)).fetchone()
+            if not row:
+                raise ValueError('该版本不属于本条资料')
+            db.execute('UPDATE study_attachments SET current_version=? WHERE id=?',(version,row['id']))
+        return {'id': entry}
+
+    def set_deleted(self, data, deleted):
+        entry = data.get('id')
+        with self.write() as (db,_):
+            self.require_entry(db,entry,active=False)
+            db.execute('UPDATE study_entries SET deleted_at=?,revision=revision+1 WHERE id=?',
+                       (timestamp() if deleted else None,entry))
+        return {'id': entry}
+
+    def file(self, version):
+        with self.db() as db:
+            row = db.execute('SELECT id,name,extension,size FROM study_versions WHERE id=?',(version,)).fetchone()
+            if not row:
+                raise ValueError('附件不存在')
+            path = self.visits.file(Path('学习资料','附件',row['id']+row['extension']))
+            if not path.is_file() or path.stat().st_size != row['size']:
+                raise ValueError('库内附件已丢失或大小变更')
+            return path, row['name'], row['extension']

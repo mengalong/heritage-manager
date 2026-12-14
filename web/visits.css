@@ -50,6 +50,7 @@ dialog h2{margin-bottom:6px}
 .visit-identity{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;min-width:0}
 #detailTitle{margin:0;overflow-wrap:anywhere}
 #detailMeta{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap}
+#visitStudy{margin-inline-start:6px}
 #detailMeta,.collection-photo span{font-variant-numeric:tabular-nums}
 button.visit-photo-count{color:var(--brand);font-size:inherit;min-height:0;padding:0 2px;
   text-decoration:underline;text-underline-offset:2px}

@@ -13,7 +13,7 @@
     <div class="site-header-inner">
       <a class="site-brand" href="/">Heritage Manager <small>V__VERSION__</small></a>
       <div class="site-header-actions">
-        <nav class="site-nav" aria-label="主要功能"><a id="visitNav" href="/visits" aria-current="page">文博足迹</a><a id="galleryNav" href="/gallery">文物图库</a><a href="/">图鉴工坊</a></nav>
+        <nav class="site-nav" aria-label="主要功能"><a id="visitNav" href="/visits" aria-current="page">文博足迹</a><a id="galleryNav" href="/gallery">文物图库</a><a href="/">图鉴工坊</a><a href="/study">学习资料</a></nav>
       </div>
     </div>
   </header>
@@ -28,7 +28,7 @@
       <div class="visit-workbench">
         <div class="visit-identity">
           <h1 id="detailTitle"></h1>
-          <p id="detailMeta" class="muted"><span id="detailDate"></span><button id="browseVisitPhotos" class="quiet visit-photo-count" type="button" hidden></button></p>
+          <p id="detailMeta" class="muted"><span id="detailDate"></span><button id="browseVisitPhotos" class="quiet visit-photo-count" type="button" hidden></button><a id="visitStudy" href="/study" hidden>相关资料</a></p>
         </div>
         <div class="actions visit-workbench-actions">
           <div class="actions visit-tools control-row" role="group" aria-label="参观工具">
@@ -190,7 +190,7 @@
       </header>
       <p id="deleteVisitTarget"></p>
       <p id="deleteVisitSummary" role="status"></p>
-      <p id="deleteVisitEffects">参观、分组、照片、导入记录和 AI 整理任务将从资料库移除，删除后无法恢复。其他参观仍在使用的原图和档案会保留。</p>
+      <p id="deleteVisitEffects">参观、分组、照片、导入记录和 AI 整理任务将从资料库移除，删除后无法恢复。其他参观仍在使用的原图和档案会保留。学习资料仅解除与本次参观的关联。</p>
       <p id="deleteVisitError" class="error" role="alert"></p>
       <div class="photo-remove-actions">
         <button id="cancelDeleteVisit" type="button" data-close="deleteVisitDialog" autofocus>取消</button>

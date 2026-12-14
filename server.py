@@ -10,12 +10,14 @@ from docx import Document
 from core import engine as E
 from core import image_search
 from core.museum_visits import VisitLibrary, file_identity, inspect_image
+from core.study_materials import MAX_UPLOAD as STUDY_UPLOAD_LIMIT, StudyLibrary
 from core.projects import APP, config, project, projects, create, project_lock, workspace
 from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS, PACKAGE_REQUIRED_FIELDS
 
 LOCK=threading.RLock(); TOKEN=secrets.token_urlsafe(32); JOBS={}
 SEARCH_JOBS={}
 VISITS=VisitLibrary(workspace().parent/'文博足迹')
+STUDY=StudyLibrary(VISITS)
 LIMIT=300*1024*1024
 PACKAGE_LIMIT=200*1024*1024
 PACKAGE_UNPACKED_LIMIT=1024*1024*1024
@@ -658,21 +660,40 @@ class Handler(BaseHTTPRequestHandler):
         if host not in (expected,f'localhost:{self.server.server_port}'):raise PermissionError('仅允许本机访问')
         if self.headers.get('Sec-Fetch-Site') not in (None,'same-origin','none'):raise PermissionError('拒绝跨站请求')
         if post and (self.headers.get('X-Heritage-Token')!=TOKEN or self.headers.get('Origin') not in (None,'http://'+host)):raise PermissionError('请求校验失败')
+    def study_file(self, version, download):
+        path,name,extension=STUDY.file(version)
+        inline=extension=='.pdf' and not download
+        with path.open('rb') as stream:
+            self.send_response(200)
+            self.send_header('Content-Type','application/pdf' if inline else 'application/octet-stream')
+            self.send_header('Content-Length',str(os.fstat(stream.fileno()).st_size))
+            self.send_header('Content-Disposition',("inline" if inline else "attachment")+"; filename*=UTF-8''"+quote(name,safe=''))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Cross-Origin-Resource-Policy','same-origin')
+            self.send_header('Content-Security-Policy',"default-src 'none'; frame-ancestors 'self'")
+            self.end_headers()
+            try:shutil.copyfileobj(stream,self.wfile)
+            except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         try:
             self.guard();u=urlsplit(self.path);q=parse_qs(u.query);pid=q.get('project',[None])[0]
-            if u.path in ('/','/visits','/gallery'):
-                template={'/':'index.html','/visits':'visits.html','/gallery':'gallery.html'}[u.path]
+            if u.path in ('/','/visits','/gallery','/study'):
+                template={'/':'index.html','/visits':'visits.html','/gallery':'gallery.html','/study':'study.html'}[u.path]
                 page=(APP/'web'/template).read_text(encoding='utf-8')
                 return self.reply(page.replace('__TOKEN__',TOKEN).replace('__VERSION__',E.VERSION),ctype='text/html; charset=utf-8')
             if u.path in ('/static/visits.js','/static/visits.css','/static/site-header.css','/static/gallery.js','/static/photo-info.js',
                           '/static/appearance.js','/static/dialogs.js',
-                          '/static/progressive-gallery.js'):
+                          '/static/progressive-gallery.js','/static/study.css','/static/study.js'):
                 path=APP/'web'/u.path.rsplit('/',1)[1]
                 kind='text/css' if path.suffix=='.css' else 'text/javascript'
                 return self.reply(path.read_bytes(),ctype=kind+'; charset=utf-8')
             if u.path.startswith('/api/visits/'):
                 return self.visit_get(u.path.removeprefix('/api/visits/'),{key:values[0] for key,values in q.items()})
+            if u.path=='/api/study':
+                return self.reply(STUDY.index())
+            if u.path=='/api/study/file':
+                return self.study_file(q.get('id',[None])[0],q.get('download',['0'])[0]=='1')
             if u.path=='/api/gallery-photos':
                 return self.reply(gallery_photos())
             if u.path=='/static/image-search.js':
@@ -739,9 +760,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             self.guard(True);n=int(self.headers.get('Content-Length','0'))
+            action=urlsplit(self.path).path
+            if action.startswith('/api/study/') and n>4*((STUDY_UPLOAD_LIMIT+2)//3)+64*1024:
+                raise ValueError('每次上传的附件总大小不能超过 100 MB')
             if not 0<n<=LIMIT:raise ValueError('请求为空或超过300MB')
             if self.headers.get('Content-Type','').split(';')[0]!='application/json':raise ValueError('仅接受JSON请求')
-            data=json.loads(self.rfile.read(n));action=urlsplit(self.path).path
+            data=json.loads(self.rfile.read(n))
+            if action.startswith('/api/study/'):
+                if not isinstance(data,dict):raise ValueError('资料请求格式无效')
+                return self.study_post(action.removeprefix('/api/study/'),data)
             if action.startswith('/api/visits/'):
                 return self.visit_post(action.removeprefix('/api/visits/'),data)
             if action=='/api/search-replacement-preview':
@@ -882,6 +909,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({'error':'未知接口'},404)
         except PermissionError as e:self.reply({'error':str(e)},403)
         except Exception as e:self.reply({'error':str(e)},400)
+
+    def study_post(self,action,data):
+        if action=='save':return self.reply(STUDY.save(data))
+        if action=='attachments':return self.reply(STUDY.add_files(data))
+        if action=='restore-version':return self.reply(STUDY.restore_version(data))
+        if action=='link-visit':return self.reply(STUDY.link_visit(data))
+        if action in ('trash','restore'):return self.reply(STUDY.set_deleted(data,action=='trash'))
+        return self.reply({'error':'未知学习资料接口'},404)
 
     def visit_get(self,action,query):
         if action=='list':
