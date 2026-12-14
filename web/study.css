@@ -17,28 +17,25 @@
 #studyLibrary .error,dialog .error {color:var(--error)}
 .study-layout {
   display:grid;
-  grid-template-columns:clamp(136px,15%,210px) minmax(200px,0.9fr) minmax(0,1.35fr);
+  grid-template-columns:clamp(205px,27%,340px) minmax(0,1fr);
   gap:14px;
   align-items:start;
 }
-.study-layout:has(.study-detail[hidden]) {grid-template-columns:clamp(136px,15%,210px) minmax(0,1fr)}
-.study-topics,.study-list,.study-detail {
+.study-layout:has(.study-detail[hidden]) {grid-template-columns:1fr}
+.study-list,.study-detail {
   min-width:0;
   background:var(--panel);
   border:var(--card-border);
   border-radius:var(--panel-radius);
 }
-.study-topics,.study-list {padding:8px}
-.study-topics h2 {margin:3px 8px 7px;font-size:var(--title-small)}
-#studyTopics {display:grid;gap:3px}
-.study-topics button,.study-list button {
+.study-list button {
   width:100%;
   border:0;
   color:var(--ink);
   text-align:start;
   overflow-wrap:anywhere;
 }
-#studyTrash {margin-top:6px;border-top:1px solid var(--line);border-radius:0;color:var(--muted)}
+#studyTrash {margin-inline-start:auto}
 .study-list {display:grid;gap:4px;padding-block:6px}
 .study-list button {display:grid;gap:3px;padding:8px 10px}
 .study-list button strong {font-weight:var(--heading-weight)}
@@ -62,6 +59,18 @@
 #studyEditor label,#studyUpload label,#studyLinkDialog label {display:grid;gap:3px}
 #studyEditor textarea {width:100%}
 #studyEditor details {margin-top:12px}
+.study-drop {
+  margin-top:10px;
+  padding:12px;
+  border:1px dashed var(--control-line);
+  border-radius:var(--radius);
+  background:var(--editable);
+}
+.study-drop[data-over] {border-color:var(--accent);background:var(--accent-surface)}
+.study-drop input {max-width:100%}
+.study-picked {padding-inline-start:20px;margin-block:8px 0;overflow-wrap:anywhere}
+.study-picked:empty {display:none}
+.study-form-grid {margin-top:8px}
 #studyVisitSearch {width:100%;margin-top:6px}
 .study-options {display:grid;gap:3px;max-height:24dvh;overflow:auto;margin-top:6px}
 #studyEditor .study-options label,#studyLinkDialog .study-options label {display:flex;align-items:baseline;gap:6px;padding:3px 0}
@@ -69,11 +78,6 @@
 .study-pdf iframe {display:block;width:100%;height:68dvh;margin-top:8px;border:1px solid var(--line)}
 @media(max-width:800px) {
   .study-layout,.study-layout:has(.study-detail[hidden]) {grid-template-columns:1fr}
-  .study-topics {display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
-  .study-topics h2 {margin:0 4px}
-  #studyTopics {display:flex;gap:3px;flex-wrap:wrap}
-  .study-topics button {width:auto}
-  #studyTrash {margin:0;border:0}
 }
 @media(max-width:450px) {
   .study-form-grid {grid-template-columns:1fr}

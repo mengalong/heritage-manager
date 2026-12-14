@@ -4,6 +4,7 @@ import base64
 import binascii
 import io
 import os
+import unicodedata
 import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -14,7 +15,7 @@ from uuid import uuid4
 MAX_UPLOAD = 100 * 1024 * 1024
 OFFICE_PACKAGE = {'.docx': 'word/document.xml', '.pptx': 'ppt/presentation.xml'}
 EXTENSIONS = {'.pdf', '.doc', '.ppt', *OFFICE_PACKAGE}
-FIELD_LABELS = {'title':'资料名称','topic':'专题','summary':'摘要','tags':'标签','source':'出处','name':'文件名'}
+FIELD_LABELS = {'title':'资料名称','topic':'专题','theme':'主题','summary':'摘要','tags':'标签','source':'出处','name':'文件名'}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS study_entries (
  id TEXT PRIMARY KEY, title TEXT NOT NULL, topic TEXT NOT NULL, summary TEXT NOT NULL,
@@ -41,6 +42,10 @@ CREATE TABLE IF NOT EXISTS study_versions (
 
 def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+
+
+def theme_key(name):
+    return unicodedata.normalize('NFKC',name).strip().lower()
 
 
 def field(data, key, limit, required=False):
@@ -165,7 +170,9 @@ class StudyLibrary:
         db.execute('UPDATE study_attachments SET current_version=? WHERE id=?',(version_id,attachment))
 
     def save(self, data):
-        values = (field(data,'title',160,True),field(data,'topic',100),field(data,'summary',8000),
+        theme = field(data,'theme',160,True) if 'theme' in data else ''
+        title = theme or field(data,'title',160,True)
+        values = (title,theme or field(data,'topic',100),field(data,'summary',8000),
                   field(data,'tags',320),field(data,'source',1000))
         visits = data.get('visits', [])
         if not isinstance(visits,list) or not all(isinstance(vid,str) for vid in visits):
@@ -177,17 +184,29 @@ class StudyLibrary:
         with self.write() as (db,published):
             for vid in set(visits):
                 self.visits.require_visit(db,vid)
+            matches = []
+            if theme:
+                matches = [row['id'] for row in db.execute(
+                    'SELECT id,title,topic FROM study_entries WHERE deleted_at IS NULL ORDER BY uploaded_at,id')
+                    if theme_key(row['topic'] or row['title']) == theme_key(theme)]
             if existing:
                 row = self.require_entry(db,entry)
                 if row['revision'] != data.get('revision'):
                     raise ValueError('资料已更新，请重新打开后编辑')
+                if theme and theme_key(theme) != theme_key(row['topic'] or row['title']) and matches:
+                    raise ValueError('已有同名主题，请使用其他名称')
+                if theme and row['topic'] and row['title'] != row['topic']:
+                    values = (row['title'],*values[1:])
                 db.execute('''UPDATE study_entries SET title=?,topic=?,summary=?,tags=?,source=?,revision=revision+1
                     WHERE id=?''',(*values,entry))
                 db.execute('DELETE FROM study_visits WHERE entry=?',(entry,))
+            elif matches:
+                entry = matches[0]
+                db.execute('UPDATE study_entries SET revision=revision+1 WHERE id=?',(entry,))
             else:
                 db.execute('''INSERT INTO study_entries(id,title,topic,summary,tags,source,uploaded_at)
                     VALUES (?,?,?,?,?,?,?)''',(entry,*values,when))
-            db.executemany('INSERT INTO study_visits VALUES (?,?)',((entry,vid) for vid in dict.fromkeys(visits)))
+            db.executemany('INSERT OR IGNORE INTO study_visits VALUES (?,?)',((entry,vid) for vid in dict.fromkeys(visits)))
             for file in files:
                 self.add_file(db,published,entry,file,when)
         return {'id': entry}

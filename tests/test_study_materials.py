@@ -86,6 +86,20 @@ class StudyMaterialsTest(unittest.TestCase):
         self.assertEqual(self.study.index()['entries'],[])
         self.assertEqual(list((self.visits.root/'学习资料'/'附件').iterdir()),[])
 
+    def test_existing_topic_accepts_multiple_files_without_a_new_title(self):
+        first = self.visits.save_visit({'venue':'石峁遗址','date':'2026-12-01'})['id']
+        second = self.visits.save_visit({'venue':'其他场馆','date':'2026-12-02'})['id']
+        before = self.study.save({'title':'参观笔记','topic':'石峁古城 A','visits':[first],
+                                  'summary':'原有摘要','files':[upload('原有.pdf')]})['id']
+        initial_time = self.entry()['uploaded_at']
+        added = self.study.save({'theme':'石峁古城 Ａ','visits':[second],
+                                 'files':[upload('笔记.pdf'),upload('参考.pdf')]})['id']
+        self.assertEqual(before,added)
+        row = self.entry()
+        self.assertEqual((row['title'],row['summary'],row['uploaded_at']),('参观笔记','原有摘要',initial_time))
+        self.assertEqual(len(row['attachments']),3)
+        self.assertEqual(set(row['visits']),{first,second})
+
 
 if __name__=='__main__':
     unittest.main()

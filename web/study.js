@@ -14,7 +14,6 @@
   const accept = '.ppt,.pptx,.doc,.docx,.pdf';
   let entries = [];
   let visits = new Map();
-  let topic = '';
   let trash = false;
   let selected = route.get('id');
   let editEntry = null;
@@ -60,8 +59,17 @@
     if (!response.ok) throw Error(result.error || '读取资料失败');
     return result;
   }
-  function scopedEntries() {
-    return entries.filter(entry => (!visitId || entry.visits.includes(visitId)) && Boolean(entry.deleted_at)===trash);
+  const themeName = entry => entry.topic || entry.title;
+  const themeKey = name => name.normalize('NFKC').trim().toLowerCase();
+  function collectThemes(scope) {
+    const themes = new Map();
+    for (const entry of scope) {
+      const name = themeName(entry);
+      const key = themeKey(name);
+      if (!themes.has(key)) themes.set(key,{name,members:[]});
+      themes.get(key).members.push(entry);
+    }
+    return [...themes.values()];
   }
   function matchesEntry(entry, matches) {
     return !matches || matches(entry.title,entry.topic,entry.summary,entry.tags,entry.source,
@@ -69,47 +77,40 @@
       ...entry.visits.map(id => visits.has(id) ? visitLabel(visits.get(id)) : ''));
   }
   function render() {
-    const scope = scopedEntries();
-    const topics = [...new Set(entries.filter(entry=>!entry.deleted_at && (!visitId || entry.visits.includes(visitId)))
-      .map(entry=>entry.topic).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
-    if (topic && !topics.includes(topic)) topic = '';
-    $('studyTopics').replaceChildren(...['',...topics].map(name => {
-      const control = button(name || '全部资料',()=>{
-        topic = name;
-        trash = false;
-        render();
-      },'quiet');
-      control.setAttribute('aria-pressed',String(name===topic && !trash));
-      return control;
-    }));
+    const themes = collectThemes(entries.filter(entry=>Boolean(entry.deleted_at)===trash));
     $('studyTrash').setAttribute('aria-pressed',String(trash));
     const matcher = window.gallerySearchMatcher($('studySearch').value);
     const type = $('studyType').value;
-    const rows = scope.filter(entry => (!topic || entry.topic===topic) && matchesEntry(entry,matcher) &&
-      (!type || entry.attachments.some(attachment=>fileTypes[attachment.versions[0].extension]===type)));
-    if (!rows.some(entry=>entry.id===selected)) selected=rows[0]?.id;
+    const rows = themes.filter(theme=>(!visitId || theme.members.some(entry=>entry.visits.includes(visitId))) &&
+      theme.members.some(entry=>matchesEntry(entry,matcher) &&
+      (!type || entry.attachments.some(attachment=>fileTypes[attachment.versions[0].extension]===type))));
+    const active = rows.find(theme=>theme.members.some(entry=>entry.id===selected)) || rows[0];
+    selected = active?.members[0].id;
     const list = $('studyList');
-    list.replaceChildren(...rows.map(entry=>{
+    list.replaceChildren(...rows.map(theme=>{
+      const id = theme.members[0].id;
       const control = button('',()=>{
-        selected = entry.id;
+        selected = id;
         render();
-        [...list.children].find(item=>item.dataset.id===entry.id)?.focus({preventScroll:true});
+        [...list.children].find(item=>item.dataset.id===id)?.focus({preventScroll:true});
         if (matchMedia('(max-width:800px)').matches) $('studyDetail').scrollIntoView({block:'start'});
       });
-      control.dataset.id=entry.id;
-      control.setAttribute('aria-pressed',String(entry.id===selected));
-      const types = [...new Set(entry.attachments.map(item=>labels[fileTypes[item.versions[0].extension]]))];
-      const description = node('span',[entry.topic,...types].filter(Boolean).join(' · '),'study-muted');
-      const uploaded = node('span','上传 ','study-muted');
-      uploaded.append(time(entry.uploaded_at));
-      control.append(node('strong',entry.title),description,uploaded);
+      control.dataset.id=id;
+      control.setAttribute('aria-pressed',String(theme===active));
+      const files = theme.members.flatMap(entry=>entry.attachments);
+      const types = [...new Set(files.map(item=>labels[fileTypes[item.versions[0].extension]]))];
+      const description = node('span',[files.length+' 个文件',...types].join(' · '),'study-muted');
+      const uploaded = node('span','首次上传 ','study-muted');
+      uploaded.append(time(theme.members.at(-1).uploaded_at));
+      control.append(node('strong',theme.name),description,uploaded);
       return control;
     }));
-    if (!rows.length) list.append(node('p',matcher || type || topic ? '没有匹配的资料' :
+    if (!rows.length) list.append(node('p',matcher || type ? '没有匹配的主题' :
       trash ? '回收站为空' : visitId ? '本次参观还没有关联资料' : '还没有学习资料','study-muted'));
-    $('studyCount').textContent = rows.length+' 份'+(trash ? '已删除资料' : '资料');
-    renderDetail(rows.find(entry=>entry.id===selected));
-    const available = entries.some(entry=>!entry.deleted_at && !entry.visits.includes(visitId));
+    $('studyCount').textContent = rows.length+' 个'+(trash ? '已删除主题' : '主题');
+    renderDetail(active);
+    const available = collectThemes(entries.filter(entry=>!entry.deleted_at))
+      .some(theme=>theme.members.every(entry=>!entry.visits.includes(visitId)));
     $('studyLink').hidden = !visits.has(visitId) || trash;
     $('studyLink').disabled = !available;
   }
@@ -131,30 +132,57 @@
     row.append(info,actions);
     return {row,actions};
   }
-  function renderDetail(entry) {
+  function renderDetail(theme) {
     const detail = $('studyDetail');
     detail.replaceChildren();
-    detail.hidden = !entry;
-    if (!entry) return;
+    detail.hidden = !theme;
+    if (!theme) return;
+    const main = theme.members.at(-1);
+    const grouped = theme.members.length>1;
     const heading = node('div','','study-detail-heading');
     const actions = node('div','','study-actions');
-    if (entry.deleted_at) actions.append(button('恢复资料',()=>changeTrash(entry,false),'primary'));
-    else actions.append(button('编辑资料',()=>openEditor(entry)),
-      button('移入回收站',()=>changeTrash(entry,true),'quiet danger'));
-    heading.append(node('h2',entry.title),actions);
-    const uploaded = node('p',entry.topic ? entry.topic+' · 上传于 ' : '上传于 ','study-muted');
-    uploaded.append(time(entry.uploaded_at));
+    if (!main.deleted_at) actions.append(button('添加文件',()=>openUpload(main,null,theme.name),'primary'));
+    if (!grouped) appendEntryActions(main,actions);
+    heading.append(node('h2',theme.name),actions);
+    const uploaded = node('p','首次上传于 ','study-muted');
+    uploaded.append(time(main.uploaded_at));
     detail.append(heading,uploaded);
-    if (entry.tags) detail.append(node('p',entry.tags,'study-muted'));
-    if (entry.summary) detail.append(node('p',entry.summary,'study-description'));
-    if (entry.source) detail.append(node('p','出处 '+entry.source,'study-description'));
-
-    const attachments = node('section');
-    const fileHeading = node('div','','study-detail-heading');
-    fileHeading.append(node('h3','附件'));
-    if (!entry.deleted_at) fileHeading.append(button('添加附件',()=>openUpload(entry),'quiet'));
-    attachments.append(fileHeading);
-    for (const attachment of entry.attachments) {
+    for (const entry of theme.members) {
+      const files = node('section');
+      if (grouped) {
+        const groupHeading = node('div','','study-detail-heading');
+        const groupActions = node('div','','study-actions');
+        appendEntryActions(entry,groupActions,true);
+        groupHeading.append(node('h3',entry.title),groupActions);
+        files.append(groupHeading);
+      } else files.append(node('h3','文件'));
+      if (entry.tags) files.append(node('p',entry.tags,'study-muted'));
+      if (entry.summary) files.append(node('p',entry.summary,'study-description'));
+      if (entry.source) files.append(node('p','出处 '+entry.source,'study-description'));
+      for (const attachment of entry.attachments) renderAttachment(files,entry,attachment);
+      detail.append(files);
+    }
+    const linked = [...new Set(theme.members.flatMap(entry=>entry.visits))];
+    if (linked.length) {
+      const references = node('section');
+      const related = node('ul');
+      for (const id of linked) {
+        const visit = visits.get(id);
+        if (!visit) continue;
+        const item = node('li');
+        item.append(link(visitLabel(visit),visitURL(id)));
+        related.append(item);
+      }
+      references.append(node('h3','关联参观'),related);
+      detail.append(references);
+    }
+  }
+  function appendEntryActions(entry,actions,grouped=false) {
+    if (entry.deleted_at) actions.append(button(grouped ? '恢复资料' : '恢复主题',()=>changeTrash(entry,false),'primary'));
+    else actions.append(button(grouped ? '编辑资料' : '编辑主题',()=>openEditor(entry)),
+      button('移入回收站',()=>changeTrash(entry,true),'quiet danger'));
+  }
+  function renderAttachment(attachments,entry,attachment) {
       const [current,...previous] = attachment.versions;
       const {row,actions:fileActions} = fileRow(current,'v'+current.version);
       if (!entry.deleted_at) fileActions.append(button('上传新版',()=>openUpload(entry,attachment),'quiet'));
@@ -174,21 +202,6 @@
         }
         attachments.append(history);
       }
-    }
-    detail.append(attachments);
-    if (entry.visits.length) {
-      const references = node('section');
-      const related = node('ul');
-      for (const id of entry.visits) {
-        const visit = visits.get(id);
-        if (!visit) continue;
-        const item = node('li');
-        item.append(link(visitLabel(visit),visitURL(id)));
-        related.append(item);
-      }
-      references.append(node('h3','关联参观'),related);
-      detail.append(references);
-    }
   }
   async function reload() {
     const result = await api('');
@@ -208,14 +221,17 @@
   function openEditor(entry=null) {
     editEntry = entry;
     editorForm.reset();
+    editorDrop.refresh();
     editorForm.querySelector('.error').textContent = '';
-    $('studyEditorTitle').textContent = entry ? '编辑资料' : '添加资料';
+    $('studyEditorTitle').textContent = entry ? '编辑主题' : '按主题添加文件';
     $('studyNewFiles').hidden = Boolean(entry);
     editorForm.elements.files.required = !entry;
-    for (const key of ['title','topic','summary','tags','source']) editorForm.elements[key].value = entry?.[key] || '';
-    if (!entry && topic && !trash) editorForm.elements.topic.value = topic;
-    const topics = [...new Set(entries.filter(item=>!item.deleted_at).map(item=>item.topic).filter(Boolean))];
-    $('studyTopicSuggestions').replaceChildren(...topics.map(value=>new Option(value)));
+    editorForm.elements.theme.value = entry ? themeName(entry) : '';
+    for (const key of ['summary','tags','source']) editorForm.elements[key].value = entry?.[key] || '';
+    const themes = collectThemes(entries.filter(item=>!item.deleted_at));
+    $('studyTopicSuggestions').replaceChildren(...themes.map(({name})=>new Option(name)));
+    $('studyThemeFields').open = Boolean(entry);
+    updateThemeMatch();
     const linked = entry?.visits || (visits.has(visitId) ? [visitId] : []);
     const options = $('studyVisitOptions');
     options.replaceChildren(...[...visits.values()].map(visit=>{
@@ -233,6 +249,14 @@
     updateVisitCount();
     $('studyEditor').showModal();
   }
+  function updateThemeMatch() {
+    const key = themeKey(editorForm.elements.theme.value);
+    const existing = !editEntry && key && entries.find(entry=>!entry.deleted_at && themeKey(themeName(entry))===key);
+    $('studyThemeMatch').hidden = !existing;
+    $('studyThemeMatch').textContent = existing ? '文件将添加到已有主题「'+themeName(existing)+'」。' : '';
+    $('studyThemeFields').hidden = Boolean(existing);
+  }
+  editorForm.elements.theme.oninput = updateThemeMatch;
   function updateVisitCount() {
     const count = $('studyVisitOptions').querySelectorAll('input:checked').length;
     $('studyVisitCount').textContent = count ? '（'+count+' 条）' : '';
@@ -242,18 +266,19 @@
     const matches = window.gallerySearchMatcher($('studyVisitSearch').value);
     for (const label of $('studyVisitOptions').querySelectorAll('label')) label.hidden=Boolean(matches && !matches(label.textContent));
   };
-  function openUpload(entry,attachment=null) {
+  function openUpload(entry,attachment=null,name=themeName(entry)) {
     uploadEntry = entry;
     uploadTarget = attachment;
     uploadForm.reset();
     uploadForm.querySelector('.error').textContent = '';
-    $('studyUploadTitle').textContent = attachment ? '上传新版 · '+attachment.versions[0].name : '添加附件';
+    $('studyUploadTitle').textContent = attachment ? '上传新版 · '+attachment.versions[0].name : '添加到「'+name+'」';
+    $('studyUploadLabel').textContent = attachment ? '拖入或选择一个新版文件' : '拖入文件，或选择多个文件';
     uploadForm.elements.files.multiple = !attachment;
     uploadForm.elements.files.accept = attachment ? attachment.versions[0].extension : accept;
+    uploadDrop.refresh();
     $('studyUpload').showModal();
   }
   function showSavedEntry() {
-    topic = '';
     trash = false;
     $('studySearch').value = '';
     $('studyType').value = '';
@@ -266,11 +291,62 @@
       reader.readAsDataURL(file);
     });
   }
-  async function encodeFiles(files) {
-    const list = [...files];
-    if (list.length>20 || list.reduce((size,file)=>size+file.size,0)>100*1024*1024) {
+  function bindFileDrop(zone,form) {
+    const input = form.elements.files;
+    const picked = zone.querySelector('.study-picked');
+    const notice = form.querySelector('.error');
+    function refresh() {
+      picked.replaceChildren(...[...input.files].map(file=>node('li',file.name)));
+    }
+    input.addEventListener('change',()=>{
+      notice.textContent = '';
+      refresh();
+    });
+    for (const type of ['dragenter','dragover']) zone.addEventListener(type,event=>{
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = input.disabled ? 'none' : 'copy';
+      if (!input.disabled) zone.dataset.over = '';
+    });
+    zone.addEventListener('dragleave',event=>{
+      if (!(event.relatedTarget instanceof Node) || !zone.contains(event.relatedTarget)) delete zone.dataset.over;
+    });
+    zone.addEventListener('drop',event=>{
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      delete zone.dataset.over;
+      if (input.disabled) return;
+      const dropped = [...event.dataTransfer.files];
+      if (!input.multiple && dropped.length>1) {
+        notice.textContent = '上传新版时请选择一个文件。';
+        return;
+      }
+      if (!dropped.length) {
+        notice.textContent = '请拖入文件。';
+        return;
+      }
+      const files = input.multiple ? [...input.files,...dropped] : dropped;
+      const selection = new Map(files.map(file=>[JSON.stringify([file.name,file.size,file.lastModified]),file]));
+      try {
+        validateFiles([...selection.values()]);
+        const transfer = new DataTransfer();
+        for (const file of selection.values()) transfer.items.add(file);
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+      } catch (failure) { notice.textContent = failure.message; }
+    });
+    return {refresh};
+  }
+  const editorDrop = bindFileDrop($('studyNewFiles'),editorForm);
+  const uploadDrop = bindFileDrop($('studyMoreFiles'),uploadForm);
+  function validateFiles(files) {
+    if (files.length>20 || files.reduce((size,file)=>size+file.size,0)>100*1024*1024) {
       throw Error('单次最多上传 20 个附件，总大小不能超过 100 MB');
     }
+  }
+  async function encodeFiles(files) {
+    const list = [...files];
+    validateFiles(list);
     return Promise.all(list.map(readFile));
   }
   async function submit(form, operation, label) {
@@ -285,7 +361,7 @@
     dialog.dataset.busy = 'true';
     try {
       const result = await operation();
-      if (form!==uploadForm) showSavedEntry();
+      if (form!==uploadForm || !uploadTarget) showSavedEntry();
       selected = result.id;
       dialog.close();
       await reload().catch(failure => $('studyError').textContent=failure.message);
@@ -320,7 +396,7 @@
     }),'正在上传…');
   };
   async function changeTrash(entry,deleted) {
-    if (deleted && !confirm('把「'+entry.title+'」移入回收站？附件和参观关联可一并恢复。')) return;
+    if (deleted && !confirm('把「'+entry.title+'」移入回收站？文件和参观关联可一并恢复。')) return;
     try {
       await api(deleted ? 'trash' : 'restore',{id:entry.id});
       await reload();
@@ -329,15 +405,16 @@
   function renderLinkOptions() {
     const matcher = window.gallerySearchMatcher($('studyLinkSearch').value);
     const options = $('studyLinkOptions');
-    options.replaceChildren(...entries.filter(entry=>!entry.deleted_at && !entry.visits.includes(visitId) && matchesEntry(entry,matcher))
-      .map(entry=>{
+    const themes = collectThemes(entries.filter(entry=>!entry.deleted_at)).filter(theme=>
+      theme.members.every(entry=>!entry.visits.includes(visitId)) && theme.members.some(entry=>matchesEntry(entry,matcher)));
+    options.replaceChildren(...themes.map(theme=>{
         const label = node('label');
         const input = node('input');
         input.type = 'radio';
         input.name = 'entry';
-        input.value = entry.id;
+        input.value = theme.members.at(-1).id;
         input.required = true;
-        label.append(input,entry.title+(entry.topic ? ' · '+entry.topic : ''));
+        label.append(input,theme.name);
         return label;
       }));
     if (!options.children.length) options.append(node('p','没有匹配的资料','study-muted'));
@@ -357,7 +434,7 @@
   };
   $('studyPdf').onclose = () => $('studyPdfFrame').removeAttribute('src');
   $('studyAdd').onclick = () => openEditor();
-  $('studyTrash').onclick = () => { trash = !trash; topic = ''; render(); };
+  $('studyTrash').onclick = () => { trash = !trash; render(); };
   $('studyType').onchange = render;
   window.bindGallerySearch($('studyFilters'),$('studySearch'),render);
   reload().catch(error=>{
