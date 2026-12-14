@@ -588,6 +588,7 @@ dialog.viewer-dialog{position:fixed;inset:0;width:100dvw;height:100dvh;max-width
 .viewer-header{padding:10px var(--site-gutter);gap:6px 16px}
 .viewer-header>div:first-child{min-width:0;flex:1;overflow-wrap:anywhere}
 .viewer-header h2{margin:0;color:inherit;font-family:var(--heading-font)}
+.viewer-header>.actions,.viewer-toolbar{display:flex;align-items:center;flex-wrap:wrap}
 .viewer-header>.actions{gap:6px 9px}
 .viewer-dialog .viewer-zoom button[aria-label]{min-width:32px;text-align:center;padding-inline:0}
 .viewer-meta{margin:0;font-size:var(--text-small);color:var(--stage-muted);font-variant-numeric:tabular-nums}

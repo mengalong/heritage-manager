@@ -3,7 +3,6 @@
   const query = new URLSearchParams(location.search);
   const version = query.get('id');
   const mode = query.get('mode')==='edit' ? 'edit' : 'view';
-  const imagePreview = location.pathname==='/study/image';
   const returnQuery = new URLSearchParams();
   if (query.get('visit')) returnQuery.set('visit',query.get('visit'));
   if (query.get('entry')) returnQuery.set('id',query.get('entry'));
@@ -71,38 +70,19 @@
     waitForSave();
   }
   close.onclick = back;
-  if (imagePreview) {
-    close.textContent = '关闭预览';
-    notice('正在加载图片…');
-    document.addEventListener('keydown',event=>{ if (event.key==='Escape') back(); });
-  }
   if (version) {
     $('officeDownload').href = '/api/study/file?'+new URLSearchParams({id:version,download:'1'});
     $('officeDownload').hidden = false;
   }
   async function load() {
     try {
-      if (imagePreview || location.pathname==='/study/pdf') {
+      if (location.pathname==='/study/pdf') {
         const params = new URLSearchParams({id:version});
-        const {name,extension,preview_image} = await json('/api/study/file-info?'+params);
-        if (imagePreview ? !preview_image : extension!=='.pdf') {
-          throw Error(imagePreview ? '此文件格式不支持图片预览。' : '请选择 PDF 文件');
-        }
+        const {name,extension} = await json('/api/study/file-info?'+params);
+        if (extension!=='.pdf') throw Error('请选择 PDF 文件');
         $('officeTitle').textContent = name;
         document.title = name+' · 学习资料';
         close.textContent = '关闭预览';
-        if (imagePreview) {
-          params.set('preview','image');
-          const image = new Image();
-          image.alt = name;
-          image.src = '/api/study/file?'+params;
-          try { await image.decode(); }
-          catch { throw Error('图片无法预览，可以下载原件查看。'); }
-          $('officeWorkspace').classList.add('study-image-preview');
-          $('officeWorkspace').replaceChildren(image);
-          notice('图片预览');
-          return;
-        }
         const frame = document.createElement('iframe');
         frame.title = name;
         frame.src = '/api/study/file?'+params;

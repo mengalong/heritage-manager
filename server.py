@@ -663,15 +663,16 @@ class Handler(BaseHTTPRequestHandler):
         if host not in (expected,f'localhost:{self.server.server_port}'):raise PermissionError('仅允许本机访问')
         if self.headers.get('Sec-Fetch-Site') not in (None,'same-origin','none'):raise PermissionError('拒绝跨站请求')
         if post and (self.headers.get('X-Heritage-Token')!=TOKEN or self.headers.get('Origin') not in (None,'http://'+host)):raise PermissionError('请求校验失败')
-    def study_file(self, version, download, *, include_deleted=False, preview_image=False):
+    def study_file(self, version, download, *, include_deleted=False, preview_image=False, thumbnail=False):
         path,name,extension=STUDY.file(version,include_deleted=include_deleted)
         content_type=None
         if preview_image and not download:
-            if extension in CONVERTED_IMAGE_EXTENSIONS:
+            if extension not in PREVIEW_IMAGE_EXTENSIONS:
+                raise ValueError('此文件格式不支持图片预览')
+            if thumbnail or extension in CONVERTED_IMAGE_EXTENSIONS:
                 with path.open('rb') as stream:require_heif(stream.read(64))
-                return self.reply(VISITS.jpeg(path),ctype='image/jpeg')
-            content_type=INLINE_IMAGE_TYPES.get(extension)
-            if not content_type:raise ValueError('此文件格式不支持图片预览')
+                return self.reply(VISITS.jpeg(path,thumbnail=thumbnail),ctype='image/jpeg')
+            content_type=INLINE_IMAGE_TYPES[extension]
         elif extension=='.pdf' and not download:
             content_type='application/pdf'
         with path.open('rb') as stream:
@@ -697,11 +698,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise PermissionError('附件请求与签名不符')
                 return self.study_file(version,True,include_deleted=True)
             self.guard()
-            if u.path in ('/','/visits','/gallery','/study'):
-                template={'/':'index.html','/visits':'visits.html','/gallery':'gallery.html','/study':'study.html'}[u.path]
+            if u.path in ('/','/visits','/gallery','/study','/study/image'):
+                template={'/':'index.html','/visits':'visits.html','/gallery':'gallery.html',
+                          '/study':'study.html','/study/image':'study.html'}[u.path]
                 page=(APP/'web'/template).read_text(encoding='utf-8')
                 return self.reply(page.replace('__TOKEN__',TOKEN).replace('__VERSION__',E.VERSION),ctype='text/html; charset=utf-8')
-            if u.path in ('/study/office','/study/pdf','/study/image'):
+            if u.path in ('/study/office','/study/pdf'):
                 page=(APP/'web'/'study-office.html').read_text(encoding='utf-8')
                 office=u.path=='/study/office'
                 policy=(f"default-src 'self'; script-src 'self' {OFFICE_ORIGIN}; frame-src {OFFICE_ORIGIN}; "
@@ -723,7 +725,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(STUDY.office_status(q.get('id',[None])[0]))
             if u.path=='/api/study/file':
                 return self.study_file(q.get('id',[None])[0],q.get('download',['0'])[0]=='1',
-                                       preview_image=q.get('preview',[''])[0]=='image')
+                                       preview_image=q.get('preview',[''])[0]=='image',
+                                       thumbnail=q.get('thumb',['0'])[0]=='1')
             if u.path=='/api/study/file-info':
                 _,name,extension=STUDY.file(q.get('id',[None])[0])
                 return self.reply({'name':name,'extension':extension,'preview_image':extension in PREVIEW_IMAGE_EXTENSIONS})

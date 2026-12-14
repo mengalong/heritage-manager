@@ -3,6 +3,9 @@
   const token = $('studyLibrary').dataset.token;
   const route = new URLSearchParams(location.search);
   const visitId = route.get('visit');
+  const imageLink = location.pathname==='/study/image';
+  const preview = $('studyViewer');
+  const albumViewer = window.createAlbumPhotoViewer(preview);
   const editorForm = $('studyEditorForm');
   const uploadForm = $('studyUploadForm');
   const linkForm = $('studyLinkForm');
@@ -18,7 +21,8 @@
   let entries = [];
   let visits = new Map();
   let trash = route.get('trash')==='1';
-  let selected = route.get('id');
+  let selected = route.get(imageLink ? 'entry' : 'id');
+  let shownTheme = null;
   let editEntry = null;
   let uploadEntry = null;
   let uploadTarget = null;
@@ -51,6 +55,11 @@
     if (download) query.set('download','1');
     return '/api/study/file?'+query;
   }
+  function imageURL(photo, thumbnail=false) {
+    const query = new URLSearchParams({id:photo.id,preview:'image'});
+    if (thumbnail) query.set('thumb','1');
+    return '/api/study/file?'+query;
+  }
   function visitLabel(visit) {
     return [visit.date,visit.venue,visit.exhibition].filter(Boolean).join(' · ');
   }
@@ -77,6 +86,31 @@
   function visibleAttachments(entry) {
     const showDeleted = trash && !entry.deleted_at;
     return entry.attachments.filter(attachment=>Boolean(attachment.deleted_at)===showDeleted);
+  }
+  function openPhoto(id) {
+    if (!shownTheme) return false;
+    const photos = shownTheme.members.flatMap(entry=>visibleAttachments(entry).filter(file=>!file.deleted_at)
+      .map(file=>file.versions.find(version=>version.id===id) || file.versions[0]))
+      .filter(version=>version.preview_image);
+    const index = photos.findIndex(photo=>photo.id===id);
+    if (index<0) return false;
+    const theme = shownTheme.name;
+    function showPhoto(position) {
+      const photo = photos[position];
+      $('studyViewerTitle').textContent = photo.name;
+      $('studyViewerMeta').textContent = theme+' · v'+photo.version;
+      $('studyViewerDownload').href = fileURL(photo.id,true);
+      albumViewer.load(imageURL(photo),photo.name);
+      albumViewer.setNavigation(photos,position,{
+        label:'同主题图片',thumbnail:photo=>imageURL(photo,true),name:photo=>photo.name,onSelect:showPhoto,
+      });
+      if (!preview.open) {
+        preview.showModal();
+        albumViewer.revealSelection();
+      }
+    }
+    showPhoto(index);
+    return true;
   }
   function matchesEntry(entry, matches) {
     return !matches || matches(entry.title,entry.topic,entry.summary,entry.tags,entry.source,
@@ -135,7 +169,14 @@
       return link(label,'/study/'+path+'?'+query);
     }
     if (version.extension==='.pdf') actions.append(viewerAction('预览 PDF','pdf'));
-    else if (version.preview_image) actions.append(viewerAction('预览图片','image'));
+    else if (version.preview_image) {
+      const open = viewerAction('预览图片','image');
+      open.onclick = event=>{
+        if (event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (openPhoto(version.id)) event.preventDefault();
+      };
+      actions.append(open);
+    }
     else if (['word','ppt','excel'].includes(fileType(version))) {
       actions.append(viewerAction('预览','office'));
       if (editing && editableOffice.has(version.extension)) actions.append(viewerAction('在线编辑','office','edit'));
@@ -145,6 +186,7 @@
     return {row,actions};
   }
   function renderDetail(theme) {
+    shownTheme = theme;
     const detail = $('studyDetail');
     detail.replaceChildren();
     detail.hidden = !theme;
@@ -230,9 +272,17 @@
       attachments.append(history);
     }
   }
-  async function reload() {
+  async function reload(requestedImage) {
     const result = await api('');
     entries = result.entries;
+    if (requestedImage) {
+      const entry = entries.find(entry=>entry.attachments.some(file=>!file.deleted_at &&
+        file.versions.some(version=>version.id===requestedImage && version.preview_image)));
+      if (entry) {
+        selected = entry.id;
+        trash = Boolean(entry.deleted_at);
+      }
+    }
     visits = new Map(result.visits.map(visit=>[visit.id,visit]));
     const visit = visits.get(visitId);
     $('studyVisitContext').hidden = !visit;
@@ -478,7 +528,22 @@
   $('studyTrash').onclick = () => { trash = !trash; render(); };
   $('studyType').onchange = render;
   window.bindGallerySearch($('studyFilters'),$('studySearch'),render);
-  reload().catch(error=>{
+  const requestedImage = imageLink ? route.get('id') : null;
+  reload(requestedImage).then(()=>{
+    if (!imageLink) return;
+    function returnToTheme() {
+      const query = new URLSearchParams();
+      if (selected) query.set('id',selected);
+      if (visitId) query.set('visit',visitId);
+      if (trash) query.set('trash','1');
+      history.replaceState(null,'','/study'+(query.size ? '?'+query : ''));
+    }
+    if (openPhoto(requestedImage)) preview.addEventListener('close',returnToTheme,{once:true});
+    else {
+      returnToTheme();
+      $('studyError').textContent = '图片不存在、已移入回收站或无法预览。';
+    }
+  }).catch(error=>{
     $('studyCount').textContent = '';
     $('studyError').textContent = error.message;
   });

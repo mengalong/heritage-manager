@@ -155,7 +155,7 @@
     const $=id=>dialog.querySelector('#'+id);
     const stage=$('photoStage');
     const strip=$('relatedPhotos');
-    const info=window.createOriginalPhotoInfo(dialog,panel,infoButton);
+    const info=panel ? window.createOriginalPhotoInfo(dialog,panel,infoButton) : null;
     const loadImage=window.createPhotoPreviewLoader(dialog,$('zoomPhoto'),$('photoLoadStatus'));
     const zoomButtons=stage.parentElement.querySelectorAll('.viewer-zoom button');
     const previousButtons=[$('previousVisitPhoto'),$('previousVisitPhotoSide')];

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/static/study.css">
   <script src="/static/dialogs.js" defer></script>
   <script src="/static/progressive-gallery.js" defer></script>
+  <script src="/static/photo-info.js" defer></script>
   <script src="/static/study.js" defer></script>
 </head>
 <body>
@@ -91,6 +92,17 @@
       <p class="error" role="alert"></p>
       <div class="study-dialog-actions"><button type="submit" class="primary">关联到本次参观</button></div>
     </form>
+  </dialog>
+  <dialog id="studyViewer" class="viewer-dialog viewer-surface" aria-labelledby="studyViewerTitle">
+    <header class="viewer-header viewer-dialog-heading">
+      <div><h2 id="studyViewerTitle"></h2><p id="studyViewerMeta" class="viewer-meta"></p></div>
+      <div class="actions">
+        <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
+        <a id="studyViewerDownload">下载原件</a>
+      </div>
+      <button type="button" class="quiet dialog-close" data-close="studyViewer">关闭</button>
+    </header>
+    <div class="viewer-layout"></div>
   </dialog>
 </body>
 </html>
