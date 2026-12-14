@@ -22,9 +22,30 @@ python build.py --help
 python server.py
 ```
 
-服务启动后会尝试打开浏览器，也可手工访问 `http://127.0.0.1:8765`。端口被占用时，可用 `python server.py --port 8766` 切换端口。用 `python server.py --no-browser` 可以只启动服务。构建结束后，在终端按 Ctrl+C 停止服务。服务固定监听本机地址 `127.0.0.1`，供本机个人使用。
+服务启动后会尝试打开浏览器，也可访问 [Heritage Manager](http://127.0.0.1:8765/)。端口被占用时，可用 `python server.py --port 8766` 切换端口。用 `python server.py --no-browser` 可以只启动服务。在终端前台运行时，按 Ctrl+C 停止服务。
 
-启动后的顶部导航提供三个入口。
+### 本机部署与重启
+
+当前 Mac 上的项目目录为 `/Users/mengalong/code/heritage_manager`。两个服务都只监听本机地址。
+
+| 服务 | 运行位置与方式 | 本机地址 |
+| --- | --- | --- |
+| Heritage Manager 主站 | 从项目目录启动 `server.py`，使用 `/opt/anaconda3/envs/maya/bin/python`，当前以后台进程运行 | [学习资料](http://127.0.0.1:8765/study) |
+| ONLYOFFICE 文档服务 | 在 Docker Desktop 中运行，由 [compose.onlyoffice.yaml](compose.onlyoffice.yaml) 启动，容器名为 `heritage-office-documentserver-1` | [ONLYOFFICE 健康检查](http://127.0.0.1:8780/healthcheck) |
+
+Mac 重启后，打开 Docker Desktop，ONLYOFFICE 容器会按 `unless-stopped` 策略恢复运行。若容器此前被手动停止，在项目目录执行 `docker compose -p heritage-office -f compose.onlyoffice.yaml up -d`。健康检查返回 `true` 后即可使用 Office 预览和在线编辑。
+
+主站在 Mac 重启后需手动启动。若 [学习资料](http://127.0.0.1:8765/study) 无法打开，可用以下命令在后台启动。主站日志记录在 `/tmp/heritage-server-8765.log`。
+
+```bash
+cd /Users/mengalong/code/heritage_manager
+nohup /opt/anaconda3/envs/maya/bin/python -u server.py --port 8765 --no-browser \
+  >> /tmp/heritage-server-8765.log 2>&1 < /dev/null &
+```
+
+### 模块入口
+
+启动后的顶部导航提供四个入口。
 
 | 入口 | 用途 |
 | --- | --- |
@@ -234,7 +255,7 @@ macOS 上先启动 Docker Desktop。在项目目录执行以下命令，创建�
 docker compose -p heritage-office -f compose.onlyoffice.yaml up -d
 ```
 
-文档服务使用 `127.0.0.1:8780`，主站仍使用 `127.0.0.1:8765`。首次配置后重启主站。文档容器通过 Docker Desktop 提供的 `host.docker.internal` 读取和回传文档，相关接口校验 ONLYOFFICE 的签名。凭据保存在本机 `.env.onlyoffice`，不要提交到版本库。文档服务就绪可访问 [本机健康检查](http://127.0.0.1:8780/healthcheck)。编辑回写后，附件版本随主站资料库一起备份。
+首次配置后重启主站。端口、健康检查和重启步骤见 [本机部署与重启](#本机部署与重启)。文档容器通过 Docker Desktop 提供的 `host.docker.internal` 读取和回传文档，相关接口校验 ONLYOFFICE 的签名。凭据保存在本机 `.env.onlyoffice`，不要提交到版本库。原件和编辑回写后的历史版本保存在 `文博足迹/学习资料/附件/`，与 `文博足迹/档案.sqlite3` 一起备份。
 
 ## 6. 迁移现有 V1.7.2 项目
 
@@ -282,6 +303,7 @@ heritage_manager/
   server.py                Web 入口
   migrate_project.py       旧项目安全复制迁移
   config.toml              全局工作区及本机服务配置
+  compose.onlyoffice.yaml  本地 ONLYOFFICE 容器配置
   requirements.txt
   core/                    共用构建引擎、图片处理和项目路径管理
   web/index.html           图鉴工坊
