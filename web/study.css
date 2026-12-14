@@ -82,6 +82,8 @@
 .office-error {padding:8px var(--site-gutter);margin:0;color:var(--error)}
 #officeWorkspace {flex:1;min-height:0;width:100%}
 #officeEditor,#officeWorkspace>iframe {display:block;width:100%;height:100%;border:0}
+.study-image-preview {background:var(--viewer-bg);padding:clamp(8px,2vw,24px)}
+.study-image-preview img {display:block;width:100%;height:100%;object-fit:contain;image-orientation:from-image}
 @media(max-width:800px) {
   .study-layout,.study-layout:has(.study-detail[hidden]) {grid-template-columns:1fr}
 }

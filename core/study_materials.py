@@ -15,6 +15,12 @@ from uuid import uuid4
 MAX_UPLOAD = 100 * 1024 * 1024
 OFFICE_PACKAGE = {'.docx': 'word/document.xml', '.pptx': 'ppt/presentation.xml'}
 LEGACY_EXTENSIONS = {'.pdf', '.doc', '.ppt', *OFFICE_PACKAGE}
+INLINE_IMAGE_TYPES = {
+    '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.png':'image/png', '.gif':'image/gif',
+    '.webp':'image/webp', '.avif':'image/avif', '.bmp':'image/bmp', '.ico':'image/x-icon',
+}
+CONVERTED_IMAGE_EXTENSIONS = {'.heic', '.heif', '.tif', '.tiff', '.mpo'}
+PREVIEW_IMAGE_EXTENSIONS = INLINE_IMAGE_TYPES.keys() | CONVERTED_IMAGE_EXTENSIONS
 FIELD_LABELS = {'title':'资料名称','topic':'专题','theme':'主题','summary':'摘要','tags':'标签','source':'出处','name':'文件名'}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS study_entries (
@@ -142,7 +148,8 @@ class StudyLibrary:
             for row in db.execute('''SELECT v.*,EXISTS(SELECT 1 FROM study_office_edits e WHERE e.result=v.id) AS edited
                     FROM study_versions v JOIN study_attachments a ON a.id=v.attachment
                     ORDER BY v.id=a.current_version DESC,v.version DESC'''):
-                attachments[row['attachment']]['versions'].append(dict(row))
+                attachments[row['attachment']]['versions'].append({**dict(row),
+                    'preview_image': row['extension'] in PREVIEW_IMAGE_EXTENSIONS})
             return {'entries': list(entries.values()), 'visits': visits}
 
     @staticmethod

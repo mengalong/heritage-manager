@@ -12,8 +12,9 @@
   const fileTypes = {'.doc':'word','.docx':'word','.ppt':'ppt','.pptx':'ppt','.xls':'excel','.xlsx':'excel','.pdf':'pdf'};
   const editableOffice = new Set(['.docx','.pptx','.xlsx']);
   const archiveExtensions = new Set(['.zip','.zipx','.rar','.7z','.tar','.gz','.tgz','.bz2','.tbz','.tbz2','.xz','.txz','.zst']);
-  const labels = {word:'Word',ppt:'PPT',excel:'Excel',pdf:'PDF',archive:'压缩包',other:'其他格式'};
-  const fileType = version => fileTypes[version.extension] || (archiveExtensions.has(version.extension) ? 'archive' : 'other');
+  const labels = {word:'Word',ppt:'PPT',excel:'Excel',pdf:'PDF',image:'图片',archive:'压缩包',other:'其他格式'};
+  const fileType = version => version.preview_image ? 'image' :
+    fileTypes[version.extension] || (archiveExtensions.has(version.extension) ? 'archive' : 'other');
   let entries = [];
   let visits = new Map();
   let trash = route.get('trash')==='1';
@@ -134,6 +135,7 @@
       return link(label,'/study/'+path+'?'+query);
     }
     if (version.extension==='.pdf') actions.append(viewerAction('预览 PDF','pdf'));
+    else if (version.preview_image) actions.append(viewerAction('预览图片','image'));
     else if (['word','ppt','excel'].includes(fileType(version))) {
       actions.append(viewerAction('预览','office'));
       if (editing && editableOffice.has(version.extension)) actions.append(viewerAction('在线编辑','office','edit'));

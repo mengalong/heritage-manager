@@ -11,7 +11,8 @@ from core import engine as E
 from core import image_search
 from core.museum_visits import VisitLibrary, file_identity, inspect_image
 from core.onlyoffice import API_SCRIPT as OFFICE_SCRIPT, ORIGIN as OFFICE_ORIGIN, OnlyOffice
-from core.study_materials import MAX_UPLOAD as STUDY_UPLOAD_LIMIT, StudyLibrary
+from core.study_materials import (MAX_UPLOAD as STUDY_UPLOAD_LIMIT, StudyLibrary, INLINE_IMAGE_TYPES,
+                                  CONVERTED_IMAGE_EXTENSIONS, PREVIEW_IMAGE_EXTENSIONS)
 from core.projects import APP, config, project, projects, create, project_lock, workspace
 from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS, PACKAGE_REQUIRED_FIELDS
 
@@ -662,14 +663,22 @@ class Handler(BaseHTTPRequestHandler):
         if host not in (expected,f'localhost:{self.server.server_port}'):raise PermissionError('仅允许本机访问')
         if self.headers.get('Sec-Fetch-Site') not in (None,'same-origin','none'):raise PermissionError('拒绝跨站请求')
         if post and (self.headers.get('X-Heritage-Token')!=TOKEN or self.headers.get('Origin') not in (None,'http://'+host)):raise PermissionError('请求校验失败')
-    def study_file(self, version, download, *, include_deleted=False):
+    def study_file(self, version, download, *, include_deleted=False, preview_image=False):
         path,name,extension=STUDY.file(version,include_deleted=include_deleted)
-        inline=extension=='.pdf' and not download
+        content_type=None
+        if preview_image and not download:
+            if extension in CONVERTED_IMAGE_EXTENSIONS:
+                with path.open('rb') as stream:require_heif(stream.read(64))
+                return self.reply(VISITS.jpeg(path),ctype='image/jpeg')
+            content_type=INLINE_IMAGE_TYPES.get(extension)
+            if not content_type:raise ValueError('此文件格式不支持图片预览')
+        elif extension=='.pdf' and not download:
+            content_type='application/pdf'
         with path.open('rb') as stream:
             self.send_response(200)
-            self.send_header('Content-Type','application/pdf' if inline else 'application/octet-stream')
+            self.send_header('Content-Type',content_type or 'application/octet-stream')
             self.send_header('Content-Length',str(os.fstat(stream.fileno()).st_size))
-            self.send_header('Content-Disposition',("inline" if inline else "attachment")+"; filename*=UTF-8''"+quote(name,safe=''))
+            self.send_header('Content-Disposition',('inline' if content_type else 'attachment')+"; filename*=UTF-8''"+quote(name,safe=''))
             self.send_header('Cache-Control','no-store')
             self.send_header('X-Content-Type-Options','nosniff')
             self.send_header('Cross-Origin-Resource-Policy','same-origin')
@@ -692,7 +701,7 @@ class Handler(BaseHTTPRequestHandler):
                 template={'/':'index.html','/visits':'visits.html','/gallery':'gallery.html','/study':'study.html'}[u.path]
                 page=(APP/'web'/template).read_text(encoding='utf-8')
                 return self.reply(page.replace('__TOKEN__',TOKEN).replace('__VERSION__',E.VERSION),ctype='text/html; charset=utf-8')
-            if u.path in ('/study/office','/study/pdf'):
+            if u.path in ('/study/office','/study/pdf','/study/image'):
                 page=(APP/'web'/'study-office.html').read_text(encoding='utf-8')
                 office=u.path=='/study/office'
                 policy=(f"default-src 'self'; script-src 'self' {OFFICE_ORIGIN}; frame-src {OFFICE_ORIGIN}; "
@@ -713,10 +722,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/study/office/status':
                 return self.reply(STUDY.office_status(q.get('id',[None])[0]))
             if u.path=='/api/study/file':
-                return self.study_file(q.get('id',[None])[0],q.get('download',['0'])[0]=='1')
+                return self.study_file(q.get('id',[None])[0],q.get('download',['0'])[0]=='1',
+                                       preview_image=q.get('preview',[''])[0]=='image')
             if u.path=='/api/study/file-info':
                 _,name,extension=STUDY.file(q.get('id',[None])[0])
-                return self.reply({'name':name,'extension':extension})
+                return self.reply({'name':name,'extension':extension,'preview_image':extension in PREVIEW_IMAGE_EXTENSIONS})
             if u.path=='/api/gallery-photos':
                 return self.reply(gallery_photos())
             if u.path=='/static/image-search.js':
