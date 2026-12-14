@@ -119,6 +119,37 @@ class StudyMaterialsTest(unittest.TestCase):
         self.assertEqual(self.study.file(current['id'])[1],'更新.zip')
         self.assertEqual(self.study.file(previous['id'])[1],'参考资料.ZIP')
 
+    def test_trashing_one_attachment_preserves_siblings_and_history(self):
+        entry = self.study.save({'theme':'石峁','files':[upload('笔记.pdf'),upload('展板.pdf')]})['id']
+        note,board = self.entry()['attachments']
+        self.study.add_files({'id':entry,'attachment':note['id'],'files':[upload('修订笔记.pdf')]})
+        action = {'id':entry,'attachment':note['id']}
+        self.study.set_attachment_deleted(action,True)
+        deleted,sibling = self.entry()['attachments']
+        self.assertTrue(deleted['deleted_at'])
+        self.assertIsNone(self.entry()['deleted_at'])
+        self.assertIsNone(sibling['deleted_at'])
+        self.assertEqual(self.study.file(board['versions'][0]['id'])[1],'展板.pdf')
+        for version in deleted['versions']:
+            with self.assertRaisesRegex(ValueError,'回收站'):
+                self.study.file(version['id'])
+        with self.assertRaisesRegex(ValueError,'回收站'):
+            self.study.add_files({**action,'files':[upload('新版本.pdf')]})
+        self.study.set_attachment_deleted(action,False)
+        restored = self.entry()['attachments'][0]
+        self.assertIsNone(restored['deleted_at'])
+        self.assertEqual([self.study.file(v['id'])[1] for v in restored['versions']],['修订笔记.pdf','笔记.pdf'])
+
+    def test_existing_database_gains_attachment_trash_field(self):
+        self.study.save({'theme':'旧资料','files':[upload('原件.pdf')]})
+        attachment, = self.entry()['attachments']
+        version, = attachment['versions']
+        with self.visits.db() as db:
+            db.execute('ALTER TABLE study_attachments DROP COLUMN deleted_at')
+        self.study = StudyLibrary(self.visits)
+        self.assertIsNone(self.entry()['attachments'][0]['deleted_at'])
+        self.assertEqual(self.study.file(version['id'])[1],'原件.pdf')
+
 
 if __name__=='__main__':
     unittest.main()

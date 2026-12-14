@@ -662,8 +662,8 @@ class Handler(BaseHTTPRequestHandler):
         if host not in (expected,f'localhost:{self.server.server_port}'):raise PermissionError('仅允许本机访问')
         if self.headers.get('Sec-Fetch-Site') not in (None,'same-origin','none'):raise PermissionError('拒绝跨站请求')
         if post and (self.headers.get('X-Heritage-Token')!=TOKEN or self.headers.get('Origin') not in (None,'http://'+host)):raise PermissionError('请求校验失败')
-    def study_file(self, version, download):
-        path,name,extension=STUDY.file(version)
+    def study_file(self, version, download, *, include_deleted=False):
+        path,name,extension=STUDY.file(version,include_deleted=include_deleted)
         inline=extension=='.pdf' and not download
         with path.open('rb') as stream:
             self.send_response(200)
@@ -686,17 +686,19 @@ class Handler(BaseHTTPRequestHandler):
                 claim=OFFICE.verify(self.headers.get('Authorization',''),'download')
                 if not version or claim.get('url')!=OFFICE.storage_url(self.server.server_port,'source',version):
                     raise PermissionError('附件请求与签名不符')
-                return self.study_file(version,True)
+                return self.study_file(version,True,include_deleted=True)
             self.guard()
             if u.path in ('/','/visits','/gallery','/study'):
                 template={'/':'index.html','/visits':'visits.html','/gallery':'gallery.html','/study':'study.html'}[u.path]
                 page=(APP/'web'/template).read_text(encoding='utf-8')
                 return self.reply(page.replace('__TOKEN__',TOKEN).replace('__VERSION__',E.VERSION),ctype='text/html; charset=utf-8')
-            if u.path=='/study/office':
+            if u.path in ('/study/office','/study/pdf'):
                 page=(APP/'web'/'study-office.html').read_text(encoding='utf-8')
+                office=u.path=='/study/office'
                 policy=(f"default-src 'self'; script-src 'self' {OFFICE_ORIGIN}; frame-src {OFFICE_ORIGIN}; "
-                        "style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
-                return self.reply(page.replace('__TOKEN__',TOKEN).replace('__OFFICE_SCRIPT__',OFFICE_SCRIPT),
+                        "style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'") if office else None
+                script=f'<script src="{OFFICE_SCRIPT}" defer></script>' if office else ''
+                return self.reply(page.replace('__TOKEN__',TOKEN).replace('<!-- OFFICE_SCRIPT -->',script),
                                   ctype='text/html; charset=utf-8',policy=policy)
             if u.path in ('/static/visits.js','/static/visits.css','/static/site-header.css','/static/gallery.js','/static/photo-info.js',
                           '/static/appearance.js','/static/dialogs.js',
@@ -712,6 +714,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(STUDY.office_status(q.get('id',[None])[0]))
             if u.path=='/api/study/file':
                 return self.study_file(q.get('id',[None])[0],q.get('download',['0'])[0]=='1')
+            if u.path=='/api/study/file-info':
+                _,name,extension=STUDY.file(q.get('id',[None])[0])
+                return self.reply({'name':name,'extension':extension})
             if u.path=='/api/gallery-photos':
                 return self.reply(gallery_photos())
             if u.path=='/static/image-search.js':
@@ -943,6 +948,7 @@ class Handler(BaseHTTPRequestHandler):
         if action=='attachments':return self.reply(STUDY.add_files(data))
         if action=='restore-version':return self.reply(STUDY.restore_version(data))
         if action=='link-visit':return self.reply(STUDY.link_visit(data))
+        if action in ('trash-file','restore-file'):return self.reply(STUDY.set_attachment_deleted(data,action=='trash-file'))
         if action in ('trash','restore'):return self.reply(STUDY.set_deleted(data,action=='trash'))
         return self.reply({'error':'未知学习资料接口'},404)
 

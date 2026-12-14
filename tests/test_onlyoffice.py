@@ -95,6 +95,20 @@ class OnlyOfficeTest(unittest.TestCase):
             read.assert_not_called()
         self.assertEqual(len(self.state()[1]['versions']),1)
 
+    def test_edit_completed_after_file_deletion_stays_in_history(self):
+        key = self.open('edit')['document']['key']
+        action = {'id':self.entry['id'],'attachment':self.attachment['id']}
+        self.library.set_attachment_deleted(action,True)
+        result = document('edited while in trash')
+        with patch.object(self.office,'read',return_value=result):
+            self.office.callback(self.library,self.callback(key,2))
+        saved = self.library.office_status(key)
+        self.assertEqual(saved['state'],'history')
+        self.assertTrue(self.state()[1]['deleted_at'])
+        self.library.set_attachment_deleted(action,False)
+        self.assertEqual(self.state()[2]['id'],self.version['id'])
+        self.assertEqual(self.library.file(saved['version'])[0].read_bytes(),result)
+
 
 if __name__=='__main__':
     unittest.main()

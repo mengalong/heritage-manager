@@ -38,6 +38,7 @@
       <button type="button" class="quiet" id="studyTrash" aria-pressed="false">回收站</button>
     </form>
     <p id="studyError" class="error" role="alert"></p>
+    <p id="studyMessage" class="study-muted" role="status" hidden></p>
     <div class="study-layout">
       <section class="study-list" aria-label="主题列表" id="studyList"></section>
       <section class="study-detail" aria-label="主题详情" id="studyDetail" hidden></section>
@@ -90,11 +91,6 @@
       <p class="error" role="alert"></p>
       <div class="study-dialog-actions"><button type="submit" class="primary">关联到本次参观</button></div>
     </form>
-  </dialog>
-  <dialog id="studyPdf" class="study-pdf" aria-labelledby="studyPdfTitle">
-    <header class="dialog-heading"><h2 id="studyPdfTitle">PDF 预览</h2><button type="button" class="quiet dialog-close" data-close="studyPdf">关闭</button></header>
-    <a id="studyPdfLink" target="_blank" rel="noopener">在新标签页打开</a>
-    <iframe id="studyPdfFrame" title="PDF 预览"></iframe>
   </dialog>
 </body>
 </html>

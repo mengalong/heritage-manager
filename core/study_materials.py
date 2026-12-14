@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS study_visits (
 CREATE INDEX IF NOT EXISTS study_visits_by_visit ON study_visits(visit);
 CREATE TABLE IF NOT EXISTS study_attachments (
  id TEXT PRIMARY KEY, entry TEXT NOT NULL REFERENCES study_entries(id) ON DELETE CASCADE,
- current_version TEXT REFERENCES study_versions(id)
+ current_version TEXT REFERENCES study_versions(id), deleted_at TEXT
 );
 CREATE INDEX IF NOT EXISTS study_attachments_by_entry ON study_attachments(entry);
 CREATE TABLE IF NOT EXISTS study_versions (
@@ -107,6 +107,11 @@ class StudyLibrary:
         with self.visits.db() as db:
             if not self.initialized:
                 db.executescript(SCHEMA)
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    columns = {row['name'] for row in db.execute('PRAGMA table_info(study_attachments)')}
+                    if 'deleted_at' not in columns:
+                        db.execute('ALTER TABLE study_attachments ADD COLUMN deleted_at TEXT')
                 self.initialized = True
             yield db
 
@@ -131,7 +136,7 @@ class StudyLibrary:
                 entries[row['entry']]['visits'].append(row['visit'])
             attachments = {}
             for row in db.execute('SELECT * FROM study_attachments ORDER BY rowid'):
-                attachment = {'id': row['id'], 'versions': []}
+                attachment = {'id':row['id'], 'deleted_at':row['deleted_at'], 'versions':[]}
                 entries[row['entry']]['attachments'].append(attachment)
                 attachments[row['id']] = attachment
             for row in db.execute('''SELECT v.*,EXISTS(SELECT 1 FROM study_office_edits e WHERE e.result=v.id) AS edited
@@ -145,6 +150,13 @@ class StudyLibrary:
         row = db.execute('SELECT * FROM study_entries WHERE id=?',(entry,)).fetchone()
         if not row or (active and row['deleted_at']):
             raise ValueError('资料不存在或已移入回收站')
+        return row
+
+    @staticmethod
+    def require_attachment(db, entry, attachment, *, active=True):
+        row = db.execute('SELECT * FROM study_attachments WHERE entry=? AND id=?',(entry,attachment)).fetchone()
+        if not row or (active and row['deleted_at']):
+            raise ValueError('文件不存在或已移入回收站')
         return row
 
     def attachment_path(self, version_id, extension):
@@ -232,6 +244,8 @@ class StudyLibrary:
         when = timestamp()
         with self.write() as (db,published):
             self.require_entry(db,entry)
+            if attachment:
+                self.require_attachment(db,entry,attachment)
             for file in files:
                 self.add_file(db,published,entry,file,when,attachment)
         return {'id': entry}
@@ -253,7 +267,7 @@ class StudyLibrary:
         with self.write() as (db,_):
             self.require_entry(db,entry)
             row = db.execute('''SELECT a.id FROM study_attachments a JOIN study_versions v ON v.attachment=a.id
-                WHERE a.entry=? AND v.id=?''',(entry,version)).fetchone()
+                WHERE a.entry=? AND v.id=? AND a.deleted_at IS NULL''',(entry,version)).fetchone()
             if not row:
                 raise ValueError('该版本不属于本条资料')
             db.execute('UPDATE study_attachments SET current_version=? WHERE id=?',(version,row['id']))
@@ -267,11 +281,23 @@ class StudyLibrary:
                        (timestamp() if deleted else None,entry))
         return {'id': entry}
 
-    def file(self, version):
+    def set_attachment_deleted(self, data, deleted):
+        entry = data.get('id')
+        attachment = data.get('attachment')
+        with self.write() as (db,_):
+            self.require_entry(db,entry)
+            row = self.require_attachment(db,entry,attachment,active=False)
+            if bool(row['deleted_at'])!=deleted:
+                db.execute('UPDATE study_attachments SET deleted_at=? WHERE id=?',
+                           (timestamp() if deleted else None,attachment))
+        return {'id':entry}
+
+    def file(self, version, *, include_deleted=False):
         with self.db() as db:
-            row = db.execute('SELECT id,name,extension,size FROM study_versions WHERE id=?',(version,)).fetchone()
-            if not row:
-                raise ValueError('附件不存在')
+            row = db.execute('''SELECT v.id,v.name,v.extension,v.size,a.deleted_at FROM study_versions v
+                JOIN study_attachments a ON a.id=v.attachment WHERE v.id=?''',(version,)).fetchone()
+            if not row or (row['deleted_at'] and not include_deleted):
+                raise ValueError('文件不存在或已移入回收站')
             path = self.attachment_path(row['id'],row['extension'])
             if not path.is_file() or path.stat().st_size != row['size']:
                 raise ValueError('库内附件已丢失或大小变更')
@@ -281,9 +307,9 @@ class StudyLibrary:
         with self.write() as (db,_):
             row = db.execute('''SELECT v.id,v.name,v.extension,a.current_version,a.entry,e.deleted_at
                 FROM study_versions v JOIN study_attachments a ON a.id=v.attachment
-                JOIN study_entries e ON e.id=a.entry WHERE v.id=?''',(version,)).fetchone()
+                JOIN study_entries e ON e.id=a.entry WHERE v.id=? AND a.deleted_at IS NULL''',(version,)).fetchone()
             if not row:
-                raise ValueError('附件不存在')
+                raise ValueError('文件不存在或已移入回收站')
             key = 'view-'+version
             if editing:
                 if row['deleted_at'] or row['current_version'] != version:
@@ -312,7 +338,7 @@ class StudyLibrary:
     def office_edit_source(self, key):
         with self.db() as db:
             source = self.require_office_edit(db,key)['source']
-        return self.file(source)
+        return self.file(source,include_deleted=True)
 
     def complete_office(self, key, state, raw=None):
         with self.write() as (db,published):
@@ -321,10 +347,12 @@ class StudyLibrary:
                 return
             result = None
             if raw is not None:
-                source = db.execute('''SELECT v.name,v.extension,v.attachment,a.entry,a.current_version,e.deleted_at
+                source = db.execute('''SELECT v.name,v.extension,v.attachment,a.entry,a.current_version,
+                    e.deleted_at,a.deleted_at AS attachment_deleted_at
                     FROM study_versions v JOIN study_attachments a ON a.id=v.attachment
                     JOIN study_entries e ON e.id=a.entry WHERE v.id=?''',(edit['source'],)).fetchone()
-                promote = source['current_version']==edit['source'] and not source['deleted_at']
+                promote = (source['current_version']==edit['source'] and
+                           not source['deleted_at'] and not source['attachment_deleted_at'])
                 file = (source['name'],source['extension'],raw)
                 result = self.add_file(db,published,source['entry'],file,timestamp(),source['attachment'],promote=promote)
                 state = 'saved' if promote else 'history'

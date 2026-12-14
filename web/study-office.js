@@ -5,6 +5,8 @@
   const mode = query.get('mode')==='edit' ? 'edit' : 'view';
   const returnQuery = new URLSearchParams();
   if (query.get('visit')) returnQuery.set('visit',query.get('visit'));
+  if (query.get('entry')) returnQuery.set('id',query.get('entry'));
+  if (query.get('trash')==='1') returnQuery.set('trash','1');
   const back = () => location.replace('/study?'+returnQuery);
   const notice = message => $('officeStatus').textContent=message;
   const close = $('officeClose');
@@ -74,6 +76,20 @@
   }
   async function load() {
     try {
+      if (location.pathname==='/study/pdf') {
+        const params = new URLSearchParams({id:version});
+        const {name,extension} = await json('/api/study/file-info?'+params);
+        if (extension!=='.pdf') throw Error('请选择 PDF 文件');
+        $('officeTitle').textContent = name;
+        document.title = name+' · 学习资料';
+        const frame = document.createElement('iframe');
+        frame.title = name;
+        frame.src = '/api/study/file?'+params;
+        $('officeWorkspace').replaceChildren(frame);
+        close.textContent = '关闭预览';
+        notice('PDF 预览');
+        return;
+      }
       const {config,entry} = await json('/api/study/office/open',{
         method:'POST',
         headers:{'Content-Type':'application/json','X-Heritage-Token':$('officeWorkspace').dataset.token},
