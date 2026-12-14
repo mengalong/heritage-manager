@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS study_versions (
  version INTEGER NOT NULL, name TEXT NOT NULL, extension TEXT NOT NULL, size INTEGER NOT NULL,
  uploaded_at TEXT NOT NULL, UNIQUE(attachment, version)
 );
+CREATE TABLE IF NOT EXISTS study_office_edits (
+ id TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES study_versions(id) ON DELETE CASCADE,
+ state TEXT NOT NULL DEFAULT 'editing', result TEXT REFERENCES study_versions(id)
+);
+CREATE INDEX IF NOT EXISTS study_office_edits_by_source ON study_office_edits(source);
+CREATE INDEX IF NOT EXISTS study_office_edits_by_result ON study_office_edits(result);
 """
 
 
@@ -128,7 +134,8 @@ class StudyLibrary:
                 attachment = {'id': row['id'], 'versions': []}
                 entries[row['entry']]['attachments'].append(attachment)
                 attachments[row['id']] = attachment
-            for row in db.execute('''SELECT v.* FROM study_versions v JOIN study_attachments a ON a.id=v.attachment
+            for row in db.execute('''SELECT v.*,EXISTS(SELECT 1 FROM study_office_edits e WHERE e.result=v.id) AS edited
+                    FROM study_versions v JOIN study_attachments a ON a.id=v.attachment
                     ORDER BY v.id=a.current_version DESC,v.version DESC'''):
                 attachments[row['attachment']]['versions'].append(dict(row))
             return {'entries': list(entries.values()), 'visits': visits}
@@ -145,7 +152,7 @@ class StudyLibrary:
         suffix = extension if extension in LEGACY_EXTENSIONS else ''
         return self.visits.file(Path('学习资料','附件',version_id+suffix))
 
-    def add_file(self, db, published, entry, file, when, attachment=None):
+    def add_file(self, db, published, entry, file, when, attachment=None, *, promote=True):
         name, extension, raw = file
         if attachment:
             previous = db.execute('''
@@ -170,7 +177,9 @@ class StudyLibrary:
         self.visits.sync_directory(path.parent)
         db.execute('INSERT INTO study_versions VALUES (?,?,?,?,?,?,?)',
                    (version_id,attachment,version,name,extension,len(raw),when))
-        db.execute('UPDATE study_attachments SET current_version=? WHERE id=?',(version_id,attachment))
+        if promote:
+            db.execute('UPDATE study_attachments SET current_version=? WHERE id=?',(version_id,attachment))
+        return version_id
 
     def save(self, data):
         theme = field(data,'theme',160,True) if 'theme' in data else ''
@@ -267,3 +276,56 @@ class StudyLibrary:
             if not path.is_file() or path.stat().st_size != row['size']:
                 raise ValueError('库内附件已丢失或大小变更')
             return path, row['name'], row['extension']
+
+    def start_office(self, version, *, editing):
+        with self.write() as (db,_):
+            row = db.execute('''SELECT v.id,v.name,v.extension,a.current_version,a.entry,e.deleted_at
+                FROM study_versions v JOIN study_attachments a ON a.id=v.attachment
+                JOIN study_entries e ON e.id=a.entry WHERE v.id=?''',(version,)).fetchone()
+            if not row:
+                raise ValueError('附件不存在')
+            key = 'view-'+version
+            if editing:
+                if row['deleted_at'] or row['current_version'] != version:
+                    raise ValueError('请重新打开当前版本后再编辑')
+                existing = db.execute("SELECT id FROM study_office_edits WHERE source=? AND state='editing'",
+                                      (version,)).fetchone()
+                if existing:
+                    key = existing['id']
+                else:
+                    key = 'edit-'+uuid4().hex
+                    db.execute('INSERT INTO study_office_edits(id,source) VALUES (?,?)',(key,version))
+            return {**dict(row),'key':key}
+
+    @staticmethod
+    def require_office_edit(db, key):
+        row = db.execute('SELECT * FROM study_office_edits WHERE id=?',(key,)).fetchone()
+        if not row:
+            raise ValueError('在线编辑记录不存在')
+        return row
+
+    def office_status(self, key):
+        with self.db() as db:
+            row = self.require_office_edit(db,key)
+            return {'state':row['state'],'version':row['result']}
+
+    def office_edit_source(self, key):
+        with self.db() as db:
+            source = self.require_office_edit(db,key)['source']
+        return self.file(source)
+
+    def complete_office(self, key, state, raw=None):
+        with self.write() as (db,published):
+            edit = self.require_office_edit(db,key)
+            if edit['state'] != 'editing':
+                return
+            result = None
+            if raw is not None:
+                source = db.execute('''SELECT v.name,v.extension,v.attachment,a.entry,a.current_version,e.deleted_at
+                    FROM study_versions v JOIN study_attachments a ON a.id=v.attachment
+                    JOIN study_entries e ON e.id=a.entry WHERE v.id=?''',(edit['source'],)).fetchone()
+                promote = source['current_version']==edit['source'] and not source['deleted_at']
+                file = (source['name'],source['extension'],raw)
+                result = self.add_file(db,published,source['entry'],file,timestamp(),source['attachment'],promote=promote)
+                state = 'saved' if promote else 'history'
+            db.execute('UPDATE study_office_edits SET state=?,result=? WHERE id=?',(state,result,key))

@@ -1,0 +1,11 @@
+services:
+  documentserver:
+    image: onlyoffice/documentserver@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3
+    env_file: .env.onlyoffice
+    environment:
+      JWT_ENABLED: "true"
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+    ports:
+      - "127.0.0.1:8780:80"
+    restart: unless-stopped
+    stop_grace_period: 60s

@@ -9,9 +9,10 @@
   const formatter = new Intl.DateTimeFormat('zh-CN',{
     year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
   });
-  const fileTypes = {'.doc':'word','.docx':'word','.ppt':'ppt','.pptx':'ppt','.pdf':'pdf'};
+  const fileTypes = {'.doc':'word','.docx':'word','.ppt':'ppt','.pptx':'ppt','.xls':'excel','.xlsx':'excel','.pdf':'pdf'};
+  const editableOffice = new Set(['.docx','.pptx','.xlsx']);
   const archiveExtensions = new Set(['.zip','.zipx','.rar','.7z','.tar','.gz','.tgz','.bz2','.tbz','.tbz2','.xz','.txz','.zst']);
-  const labels = {word:'Word',ppt:'PPT',pdf:'PDF',archive:'压缩包',other:'其他格式'};
+  const labels = {word:'Word',ppt:'PPT',excel:'Excel',pdf:'PDF',archive:'压缩包',other:'其他格式'};
   const fileType = version => fileTypes[version.extension] || (archiveExtensions.has(version.extension) ? 'archive' : 'other');
   let entries = [];
   let visits = new Map();
@@ -115,13 +116,18 @@
     $('studyLink').hidden = !visits.has(visitId) || trash;
     $('studyLink').disabled = !available;
   }
-  function fileRow(version, label) {
+  function fileRow(version, label, editing=false) {
     const row = node('div','','study-file');
     const info = node('div');
-    const uploaded = node('small',label+' · 上传 ','study-muted');
+    const uploaded = node('small',label+(version.edited ? ' · 在线保存 ' : ' · 上传 '),'study-muted');
     uploaded.append(time(version.uploaded_at));
     info.append(node('strong',version.name),uploaded);
     const actions = node('div','','study-actions');
+    function officeAction(label, mode) {
+      const query = new URLSearchParams({id:version.id,mode});
+      if (visitId) query.set('visit',visitId);
+      return link(label,'/study/office?'+query);
+    }
     if (version.extension==='.pdf') actions.append(button('预览 PDF',()=>{
       const url = fileURL(version.id);
       $('studyPdfTitle').textContent = version.name;
@@ -129,6 +135,10 @@
       $('studyPdfFrame').src = url;
       $('studyPdf').showModal();
     },'quiet'));
+    else if (['word','ppt','excel'].includes(fileType(version))) {
+      actions.append(officeAction('预览','view'));
+      if (editing && editableOffice.has(version.extension)) actions.append(officeAction('在线编辑','edit'));
+    }
     actions.append(link('下载原件',fileURL(version.id,true)));
     row.append(info,actions);
     return {row,actions};
@@ -185,7 +195,7 @@
   }
   function renderAttachment(attachments,entry,attachment) {
       const [current,...previous] = attachment.versions;
-      const {row,actions:fileActions} = fileRow(current,'v'+current.version);
+      const {row,actions:fileActions} = fileRow(current,'v'+current.version,!entry.deleted_at);
       if (!entry.deleted_at) fileActions.append(button('上传新版',()=>openUpload(entry,attachment),'quiet'));
       attachments.append(row);
       if (previous.length) {

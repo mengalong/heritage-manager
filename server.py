@@ -10,6 +10,7 @@ from docx import Document
 from core import engine as E
 from core import image_search
 from core.museum_visits import VisitLibrary, file_identity, inspect_image
+from core.onlyoffice import API_SCRIPT as OFFICE_SCRIPT, ORIGIN as OFFICE_ORIGIN, OnlyOffice
 from core.study_materials import MAX_UPLOAD as STUDY_UPLOAD_LIMIT, StudyLibrary
 from core.projects import APP, config, project, projects, create, project_lock, workspace
 from core.image_helpers import sha, valid, EXTS, require_heif, IMAGE_FORMAT_EXTENSIONS, IMAGE_META_SCHEMA, IMAGE_META_FIELDS, PACKAGE_REQUIRED_FIELDS
@@ -18,6 +19,7 @@ LOCK=threading.RLock(); TOKEN=secrets.token_urlsafe(32); JOBS={}
 SEARCH_JOBS={}
 VISITS=VisitLibrary(workspace().parent/'文博足迹')
 STUDY=StudyLibrary(VISITS)
+OFFICE=OnlyOffice.load(APP)
 LIMIT=300*1024*1024
 PACKAGE_LIMIT=200*1024*1024
 PACKAGE_UNPACKED_LIMIT=1024*1024*1024
@@ -650,9 +652,9 @@ def job_start(p,extra):
     threading.Thread(target=worker,daemon=True).start();return jid
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self,data,code=200,ctype='application/json; charset=utf-8',download=None):
+    def reply(self,data,code=200,ctype='application/json; charset=utf-8',download=None,policy=None):
         b=json.dumps(data,ensure_ascii=False).encode() if isinstance(data,(dict,list)) else data.encode() if isinstance(data,str) else data
-        self.send_response(code);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(b)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Cross-Origin-Resource-Policy','same-origin');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_response(code);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(b)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Cross-Origin-Resource-Policy','same-origin');self.send_header('Content-Security-Policy',policy or "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
         if download:self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(download,safe=''))
         self.end_headers();self.wfile.write(b)
     def guard(self,post=False):
@@ -677,14 +679,28 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         try:
-            self.guard();u=urlsplit(self.path);q=parse_qs(u.query);pid=q.get('project',[None])[0]
+            u=urlsplit(self.path);q=parse_qs(u.query);pid=q.get('project',[None])[0]
+            if u.path=='/api/study/office/source':
+                if not OFFICE:raise PermissionError('ONLYOFFICE 未配置')
+                version=q.get('id',[None])[0]
+                claim=OFFICE.verify(self.headers.get('Authorization',''),'download')
+                if not version or claim.get('url')!=OFFICE.storage_url(self.server.server_port,'source',version):
+                    raise PermissionError('附件请求与签名不符')
+                return self.study_file(version,True)
+            self.guard()
             if u.path in ('/','/visits','/gallery','/study'):
                 template={'/':'index.html','/visits':'visits.html','/gallery':'gallery.html','/study':'study.html'}[u.path]
                 page=(APP/'web'/template).read_text(encoding='utf-8')
                 return self.reply(page.replace('__TOKEN__',TOKEN).replace('__VERSION__',E.VERSION),ctype='text/html; charset=utf-8')
+            if u.path=='/study/office':
+                page=(APP/'web'/'study-office.html').read_text(encoding='utf-8')
+                policy=(f"default-src 'self'; script-src 'self' {OFFICE_ORIGIN}; frame-src {OFFICE_ORIGIN}; "
+                        "style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+                return self.reply(page.replace('__TOKEN__',TOKEN).replace('__OFFICE_SCRIPT__',OFFICE_SCRIPT),
+                                  ctype='text/html; charset=utf-8',policy=policy)
             if u.path in ('/static/visits.js','/static/visits.css','/static/site-header.css','/static/gallery.js','/static/photo-info.js',
                           '/static/appearance.js','/static/dialogs.js',
-                          '/static/progressive-gallery.js','/static/study.css','/static/study.js'):
+                          '/static/progressive-gallery.js','/static/study.css','/static/study.js','/static/study-office.js'):
                 path=APP/'web'/u.path.rsplit('/',1)[1]
                 kind='text/css' if path.suffix=='.css' else 'text/javascript'
                 return self.reply(path.read_bytes(),ctype=kind+'; charset=utf-8')
@@ -692,6 +708,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.visit_get(u.path.removeprefix('/api/visits/'),{key:values[0] for key,values in q.items()})
             if u.path=='/api/study':
                 return self.reply(STUDY.index())
+            if u.path=='/api/study/office/status':
+                return self.reply(STUDY.office_status(q.get('id',[None])[0]))
             if u.path=='/api/study/file':
                 return self.study_file(q.get('id',[None])[0],q.get('download',['0'])[0]=='1')
             if u.path=='/api/gallery-photos':
@@ -759,8 +777,15 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:self.reply({'error':str(e)},400)
     def do_POST(self):
         try:
-            self.guard(True);n=int(self.headers.get('Content-Length','0'))
             action=urlsplit(self.path).path
+            n=int(self.headers.get('Content-Length','0'))
+            if action=='/api/study/office/callback':
+                if not OFFICE:raise PermissionError('ONLYOFFICE 未配置')
+                if not 0<n<=256*1024:raise ValueError('ONLYOFFICE 回调大小无效')
+                self.rfile.read(n)
+                OFFICE.callback(STUDY,self.headers.get('Authorization',''))
+                return self.reply({'error':0})
+            self.guard(True)
             if action.startswith('/api/study/') and n>4*((STUDY_UPLOAD_LIMIT+2)//3)+64*1024:
                 raise ValueError('每次上传的附件总大小不能超过 100 MB')
             if not 0<n<=LIMIT:raise ValueError('请求为空或超过300MB')
@@ -911,6 +936,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:self.reply({'error':str(e)},400)
 
     def study_post(self,action,data):
+        if action=='office/open':
+            if not OFFICE:raise ValueError('当前未配置 ONLYOFFICE，可返回下载原件')
+            return self.reply(OFFICE.configuration(STUDY,data.get('id'),data.get('mode'),self.server.server_port))
         if action=='save':return self.reply(STUDY.save(data))
         if action=='attachments':return self.reply(STUDY.add_files(data))
         if action=='restore-version':return self.reply(STUDY.restore_version(data))
