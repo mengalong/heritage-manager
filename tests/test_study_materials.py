@@ -100,6 +100,25 @@ class StudyMaterialsTest(unittest.TestCase):
         self.assertEqual(len(row['attachments']),3)
         self.assertEqual(set(row['visits']),{first,second})
 
+    def test_archives_and_other_formats_round_trip_as_original_files(self):
+        compressed = io.BytesIO()
+        with zipfile.ZipFile(compressed,'w') as archive:
+            archive.writestr('笔记/摘要.txt','石峁古城')
+        archive_bytes = compressed.getvalue()
+        files = [('参考资料.ZIP',archive_bytes,'.zip'),('参考网页.html',b'<h1>Study notes</h1>','.html'),
+                 ('README',b'No extension','')]
+        entry = self.study.save({'theme':'石峁古城','files':[upload(name,raw) for name,raw,_ in files]})['id']
+        attachments = self.entry()['attachments']
+        for attachment,(name,raw,extension) in zip(attachments,files,strict=True):
+            version, = attachment['versions']
+            path,download_name,kind = self.study.file(version['id'])
+            self.assertEqual((download_name,path.read_bytes(),kind),(name,raw,extension))
+            self.assertEqual(path.name,version['id'])
+        self.study.add_files({'id':entry,'attachment':attachments[0]['id'],'files':[upload('更新.zip',archive_bytes)]})
+        current,previous = self.entry()['attachments'][0]['versions']
+        self.assertEqual(self.study.file(current['id'])[1],'更新.zip')
+        self.assertEqual(self.study.file(previous['id'])[1],'参考资料.ZIP')
+
 
 if __name__=='__main__':
     unittest.main()

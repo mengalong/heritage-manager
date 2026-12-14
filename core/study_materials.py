@@ -14,7 +14,7 @@ from uuid import uuid4
 
 MAX_UPLOAD = 100 * 1024 * 1024
 OFFICE_PACKAGE = {'.docx': 'word/document.xml', '.pptx': 'ppt/presentation.xml'}
-EXTENSIONS = {'.pdf', '.doc', '.ppt', *OFFICE_PACKAGE}
+LEGACY_EXTENSIONS = {'.pdf', '.doc', '.ppt', *OFFICE_PACKAGE}
 FIELD_LABELS = {'title':'资料名称','topic':'专题','theme':'主题','summary':'摘要','tags':'标签','source':'出处','name':'文件名'}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS study_entries (
@@ -66,11 +66,9 @@ def upload_files(files):
     size = 0
     for item in files:
         name = field(item, 'name', 255, required=True)
-        if Path(name).name != name or '\\' in name or any(ord(char) < 32 for char in name):
+        if name in ('.','..') or Path(name).name != name or '\\' in name or any(ord(char) < 32 for char in name):
             raise ValueError('附件文件名无效')
         extension = Path(name).suffix.lower()
-        if extension not in EXTENSIONS:
-            raise ValueError(f'{name} 的格式不受支持，请上传 Word、PPT 或 PDF')
         try:
             raw = base64.b64decode(item['data'], validate=True)
         except (ValueError, binascii.Error):
@@ -142,6 +140,11 @@ class StudyLibrary:
             raise ValueError('资料不存在或已移入回收站')
         return row
 
+    def attachment_path(self, version_id, extension):
+        # Older files include their extension on disk. Other files use the ID alone.
+        suffix = extension if extension in LEGACY_EXTENSIONS else ''
+        return self.visits.file(Path('学习资料','附件',version_id+suffix))
+
     def add_file(self, db, published, entry, file, when, attachment=None):
         name, extension, raw = file
         if attachment:
@@ -157,7 +160,7 @@ class StudyLibrary:
             version = 1
             db.execute('INSERT INTO study_attachments(id,entry) VALUES (?,?)',(attachment,entry))
         version_id = uuid4().hex
-        path = self.visits.file(Path('学习资料','附件',version_id+extension))
+        path = self.attachment_path(version_id,extension)
         path.parent.mkdir(parents=True,exist_ok=True)
         with path.open('xb') as stream:
             published.append(path)
@@ -260,7 +263,7 @@ class StudyLibrary:
             row = db.execute('SELECT id,name,extension,size FROM study_versions WHERE id=?',(version,)).fetchone()
             if not row:
                 raise ValueError('附件不存在')
-            path = self.visits.file(Path('学习资料','附件',row['id']+row['extension']))
+            path = self.attachment_path(row['id'],row['extension'])
             if not path.is_file() or path.stat().st_size != row['size']:
                 raise ValueError('库内附件已丢失或大小变更')
             return path, row['name'], row['extension']

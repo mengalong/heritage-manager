@@ -32,6 +32,7 @@
       <input id="studySearch" type="search" aria-label="搜索学习资料" placeholder="搜索主题、文件名、标签">
       <select id="studyType" aria-label="文件类型">
         <option value="">全部格式</option><option value="ppt">PPT</option><option value="word">Word</option><option value="pdf">PDF</option>
+        <option value="archive">压缩包</option><option value="other">其他格式</option>
       </select>
       <span id="studyCount" class="study-muted" role="status">正在加载资料…</span>
       <button type="button" class="quiet" id="studyTrash" aria-pressed="false">回收站</button>
@@ -48,8 +49,8 @@
       <label>主题名称<input name="theme" list="studyTopicSuggestions" maxlength="160" required placeholder="输入新主题，或选择已有主题"><datalist id="studyTopicSuggestions"></datalist></label>
       <p id="studyThemeMatch" class="study-muted" role="status" hidden></p>
       <div id="studyNewFiles" class="study-drop">
-        <label>拖入文件，或选择多个文件<input name="files" type="file" accept=".ppt,.pptx,.doc,.docx,.pdf" multiple>
-          <small class="study-muted">Word、PPT、PDF，单次共不超过 100 MB。</small>
+        <label>拖入文件，或选择多个文件<input name="files" type="file" multiple>
+          <small class="study-muted">支持 ZIP、PDF、Word、PPT 等文件，单次共不超过 100 MB。</small>
         </label>
         <ul class="study-picked study-muted" aria-live="polite"></ul>
       </div>
@@ -74,7 +75,7 @@
     <form id="studyUploadForm">
       <header class="dialog-heading"><h2 id="studyUploadTitle">添加文件</h2><button type="button" class="quiet dialog-close" data-close="studyUpload">关闭</button></header>
       <div id="studyMoreFiles" class="study-drop">
-        <label><span id="studyUploadLabel">拖入文件，或选择多个文件</span><input name="files" type="file" accept=".ppt,.pptx,.doc,.docx,.pdf" required multiple></label>
+        <label><span id="studyUploadLabel">拖入文件，或选择多个文件</span><input name="files" type="file" required multiple></label>
         <ul class="study-picked study-muted" aria-live="polite"></ul>
       </div>
       <p class="error" role="alert"></p>

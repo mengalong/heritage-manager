@@ -10,8 +10,9 @@
     year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
   });
   const fileTypes = {'.doc':'word','.docx':'word','.ppt':'ppt','.pptx':'ppt','.pdf':'pdf'};
-  const labels = {word:'Word',ppt:'PPT',pdf:'PDF'};
-  const accept = '.ppt,.pptx,.doc,.docx,.pdf';
+  const archiveExtensions = new Set(['.zip','.zipx','.rar','.7z','.tar','.gz','.tgz','.bz2','.tbz','.tbz2','.xz','.txz','.zst']);
+  const labels = {word:'Word',ppt:'PPT',pdf:'PDF',archive:'压缩包',other:'其他格式'};
+  const fileType = version => fileTypes[version.extension] || (archiveExtensions.has(version.extension) ? 'archive' : 'other');
   let entries = [];
   let visits = new Map();
   let trash = false;
@@ -83,7 +84,7 @@
     const type = $('studyType').value;
     const rows = themes.filter(theme=>(!visitId || theme.members.some(entry=>entry.visits.includes(visitId))) &&
       theme.members.some(entry=>matchesEntry(entry,matcher) &&
-      (!type || entry.attachments.some(attachment=>fileTypes[attachment.versions[0].extension]===type))));
+      (!type || entry.attachments.some(attachment=>fileType(attachment.versions[0])===type))));
     const active = rows.find(theme=>theme.members.some(entry=>entry.id===selected)) || rows[0];
     selected = active?.members[0].id;
     const list = $('studyList');
@@ -98,7 +99,7 @@
       control.dataset.id=id;
       control.setAttribute('aria-pressed',String(theme===active));
       const files = theme.members.flatMap(entry=>entry.attachments);
-      const types = [...new Set(files.map(item=>labels[fileTypes[item.versions[0].extension]]))];
+      const types = [...new Set(files.map(item=>labels[fileType(item.versions[0])]))];
       const description = node('span',[files.length+' 个文件',...types].join(' · '),'study-muted');
       const uploaded = node('span','首次上传 ','study-muted');
       uploaded.append(time(theme.members.at(-1).uploaded_at));
@@ -274,7 +275,9 @@
     $('studyUploadTitle').textContent = attachment ? '上传新版 · '+attachment.versions[0].name : '添加到「'+name+'」';
     $('studyUploadLabel').textContent = attachment ? '拖入或选择一个新版文件' : '拖入文件，或选择多个文件';
     uploadForm.elements.files.multiple = !attachment;
-    uploadForm.elements.files.accept = attachment ? attachment.versions[0].extension : accept;
+    const extension = attachment?.versions[0].extension;
+    if (extension) uploadForm.elements.files.accept = extension;
+    else uploadForm.elements.files.removeAttribute('accept');
     uploadDrop.refresh();
     $('studyUpload').showModal();
   }
