@@ -149,6 +149,13 @@ def text(value, limit=4000):
 def capture_time(image, name):
     try:
         exif = image.getexif()
+    except (OSError,ValueError,TypeError,SyntaxError):
+        exif = Image.Exif()
+    return capture_time_from_exif(exif, name)
+
+
+def capture_time_from_exif(exif, name):
+    try:
         values = exif.get_ifd(34665)
     except (OSError,ValueError,TypeError,SyntaxError):
         exif = values = {}
@@ -170,11 +177,11 @@ def capture_time(image, name):
     return '', '导入顺序'
 
 
-def inspect_image(path, name, validate=False):
+def inspect_image(path, name, validate=False, *, formats=IMAGE_FORMAT_EXTENSIONS):
     with path.open('rb') as file:
         require_heif(file.read(64))
     with Image.open(path) as image:
-        extension = IMAGE_FORMAT_EXTENSIONS.get(image.format)
+        extension = formats.get(image.format)
         if not extension or image.width * image.height > 50_000_000:
             raise ValueError('图片格式不受支持或像素过大')
         captured, source = capture_time(image, name)

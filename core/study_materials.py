@@ -4,12 +4,18 @@ import base64
 import binascii
 import io
 import os
+import struct
 import unicodedata
 import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
+
+from PIL import Image
+
+from .image_helpers import IMAGE_FORMAT_EXTENSIONS
+from .museum_visits import capture_time_from_exif, inspect_image
 
 
 MAX_UPLOAD = 100 * 1024 * 1024
@@ -21,6 +27,7 @@ INLINE_IMAGE_TYPES = {
 }
 CONVERTED_IMAGE_EXTENSIONS = {'.heic', '.heif', '.tif', '.tiff', '.mpo'}
 PREVIEW_IMAGE_EXTENSIONS = INLINE_IMAGE_TYPES.keys() | CONVERTED_IMAGE_EXTENSIONS
+STUDY_IMAGE_FORMATS = {**IMAGE_FORMAT_EXTENSIONS, 'GIF':'.gif', 'ICO':'.ico', 'AVIF':'.avif', 'MPO':'.mpo'}
 FIELD_LABELS = {'title':'资料名称','topic':'专题','theme':'主题','summary':'摘要','tags':'标签','source':'出处','name':'文件名'}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS study_entries (
@@ -50,6 +57,35 @@ CREATE TABLE IF NOT EXISTS study_office_edits (
 CREATE INDEX IF NOT EXISTS study_office_edits_by_source ON study_office_edits(source);
 CREATE INDEX IF NOT EXISTS study_office_edits_by_result ON study_office_edits(result);
 """
+
+
+def png_metadata(path, name):
+    """Read PNG headers and EXIF without inflating large scans or relaxing pixel limits."""
+    with path.open('rb') as stream:
+        header = stream.read(33)
+        if (len(header) != 33 or not header.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR')
+                or binascii.crc32(header[12:29]) != int.from_bytes(header[29:],'big')):
+            raise ValueError('无法读取原图信息，请检查图片是否完整。')
+        size = struct.unpack_from('>II',header,16)
+        exif = Image.Exif()
+        for _ in range(16384):
+            chunk = stream.read(8)
+            if len(chunk) != 8:
+                break
+            length, kind = struct.unpack('>I4s',chunk)
+            if kind == b'IEND':
+                break
+            if kind == b'eXIf' and length <= 1024 * 1024:
+                data = stream.read(length)
+                if len(data) == length and binascii.crc32(kind+data) == int.from_bytes(stream.read(4),'big'):
+                    try:
+                        exif.load(data)
+                    except (OSError,ValueError,TypeError,SyntaxError,struct.error):
+                        exif = Image.Exif()
+                break
+            stream.seek(length+4,os.SEEK_CUR)
+    captured, source = capture_time_from_exif(exif,name)
+    return '.png', captured, source, size
 
 
 def timestamp():
@@ -309,6 +345,18 @@ class StudyLibrary:
             if not path.is_file() or path.stat().st_size != row['size']:
                 raise ValueError('库内附件已丢失或大小变更')
             return path, row['name'], row['extension']
+
+    def photo_info(self, version):
+        path, name, extension = self.file(version)
+        if extension not in PREVIEW_IMAGE_EXTENSIONS:
+            raise ValueError('此文件格式不支持图片预览')
+        try:
+            metadata = png_metadata(path,name) if extension == '.png' else inspect_image(path,name,formats=STUDY_IMAGE_FORMATS)
+            kind, captured, source, (width, height) = metadata
+        except OSError as error:
+            raise ValueError('无法读取原图信息，请检查图片是否完整。') from error
+        return {'original':name, 'extension':kind, 'size':path.stat().st_size, 'width':width, 'height':height,
+                'captured':captured, 'time_source':source if captured else '未记录'}
 
     def start_office(self, version, *, editing):
         with self.write() as (db,_):

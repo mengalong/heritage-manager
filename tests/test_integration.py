@@ -472,6 +472,32 @@ def main():
                     assert not pg.locator('.appearance-menu').evaluate("menu => menu.open")
                     pg.reload()
                     assert pg.locator('html').get_attribute('data-appearance')=='exhibition'
+                    post('study/save',theme='石峁',files=[
+                        {'name':name,'data':base64.b64encode(pic(color)).decode()}
+                        for name,color in [('城门.png','red'),('2026-11-05 135450.png','blue')]])
+                    pg.goto(url+'/study')
+                    pg.get_by_role('link',name='预览图片').first.click()
+                    viewer=pg.locator('#studyViewer')
+                    viewer.locator('#photoZoomIn').click()
+                    viewer.get_by_role('button',name='图片详情').click()
+                    panel=viewer.locator('#studyPhotoInfoPanel')
+                    panel.get_by_text('城门.png',exact=True).wait_for()
+                    assert viewer.locator('#photoPercent').text_content()=='125%'
+                    stage=viewer.locator('#photoStage')
+                    bounds=stage.bounding_box()
+                    assert bounds['x']+bounds['width']<=panel.bounding_box()['x']+1
+                    stage.click()
+                    pg.mouse.move(bounds['x']+20,bounds['y']+20)
+                    pg.mouse.down()
+                    pg.mouse.move(bounds['x']+80,bounds['y']+60,steps=4)
+                    pg.mouse.up()
+                    assert viewer.is_visible()
+                    pg.keyboard.press('ArrowRight')
+                    panel.get_by_text('2026-11-05 13:54:50',exact=True).wait_for()
+                    assert '城门.png' not in panel.inner_text()
+                    viewer.locator('#zoomPhoto').wait_for()
+                    stage.click(position={'x':10,'y':10})
+                    viewer.wait_for(state='hidden')
                     assert not errors,errors
                     browser.close()
             print('PASS: 旧项目安全复制、路径移动、跨项目隔离、上传、去重、排序、出处、回收恢复、跨格式替换、书签/版本选择、Word/Excel/HTML/ZIP构建、输出下载、访问校验、批量搜图候选审核'+('、浏览器交互' if args.browser else ''))

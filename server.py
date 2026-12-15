@@ -727,6 +727,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.study_file(q.get('id',[None])[0],q.get('download',['0'])[0]=='1',
                                        preview_image=q.get('preview',[''])[0]=='image',
                                        thumbnail=q.get('thumb',['0'])[0]=='1')
+            if u.path=='/api/study/photo-info':
+                return self.reply(STUDY.photo_info(q.get('id',[None])[0]))
             if u.path=='/api/study/file-info':
                 _,name,extension=STUDY.file(q.get('id',[None])[0])
                 return self.reply({'name':name,'extension':extension,'preview_image':extension in PREVIEW_IMAGE_EXTENSIONS})

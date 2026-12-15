@@ -98,11 +98,14 @@
       <div><h2 id="studyViewerTitle"></h2><p id="studyViewerMeta" class="viewer-meta"></p></div>
       <div class="actions">
         <label class="viewer-theme"><input type="checkbox" data-light-view> 浅色看图</label>
+        <button type="button" id="studyOriginalInfo">图片详情</button>
         <a id="studyViewerDownload">下载原件</a>
       </div>
       <button type="button" class="quiet dialog-close" data-close="studyViewer">关闭</button>
     </header>
-    <div class="viewer-layout"></div>
+    <div class="viewer-layout photo-preview-layout">
+      <aside id="studyPhotoInfoPanel" hidden></aside>
+    </div>
   </dialog>
 </body>
 </html>

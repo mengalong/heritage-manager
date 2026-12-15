@@ -154,15 +154,16 @@
     `);
     const $=id=>dialog.querySelector('#'+id);
     const stage=$('photoStage');
+    const media=dialog.querySelector('.viewer-media');
     const strip=$('relatedPhotos');
-    const info=panel ? window.createOriginalPhotoInfo(dialog,panel,infoButton) : null;
+    const info=window.createOriginalPhotoInfo(dialog,panel,infoButton);
     const loadImage=window.createPhotoPreviewLoader(dialog,$('zoomPhoto'),$('photoLoadStatus'));
     const zoomButtons=stage.parentElement.querySelectorAll('.viewer-zoom button');
     const previousButtons=[$('previousVisitPhoto'),$('previousVisitPhotoSide')];
     const nextButtons=[$('nextVisitPhoto'),$('nextVisitPhotoSide')];
     let photos=[], position=-1, select;
     let photoRequest=0, loadingPhoto=false, pendingThumbnails=[];
-    let zoom=1, panX=0, panY=0, angle=0, dragging;
+    let zoom=1, panX=0, panY=0, angle=0, dragging, blankPress;
 
     function step(offset) {
       if (position>=0 && photos[position+offset]) select(position+offset);
@@ -257,6 +258,7 @@
 
     async function load(url,name) {
       const request=++photoRequest;
+      blankPress=null;
       loadingPhoto=true;
       zoomButtons.forEach(control=>{control.disabled=true;});
       angle=0;
@@ -280,9 +282,33 @@
     $('photoZoomOut').onclick=()=>scalePhoto(1/1.25);
     stage.addEventListener('wheel',event=>{
       if (!event.deltaY || $('zoomPhoto').hidden) return;
+      blankPress=null;
       event.preventDefault();
       scalePhoto(event.deltaY<0 ? 1.15 : 1/1.15,event);
     },{passive:false});
+    function onBlank(event) {
+      const image=$('zoomPhoto');
+      if (event.target===media) return true;
+      if (event.target!==stage || image.hidden) return false;
+      const bounds=image.getBoundingClientRect();
+      return event.clientX<bounds.left || event.clientX>=bounds.right ||
+        event.clientY<bounds.top || event.clientY>=bounds.bottom;
+    }
+    function isTap(event) {
+      return blankPress && Math.hypot(event.clientX-blankPress.x,event.clientY-blankPress.y)<=5;
+    }
+    media.onpointerdown=event=>{
+      blankPress=event.isPrimary && event.button===0 && onBlank(event) ? {x:event.clientX,y:event.clientY} : null;
+    };
+    media.onpointermove=event=>{
+      if (blankPress && !isTap(event)) blankPress=null;
+    };
+    media.onpointercancel=()=>{blankPress=null;};
+    media.onclick=event=>{
+      const dismiss=isTap(event) && onBlank(event);
+      blankPress=null;
+      if (dismiss) dialog.querySelector('.viewer-header > [data-close]').click();
+    };
     stage.onpointerdown=event=>{
       if (!stage.hasAttribute('data-pannable') || event.button!==0 || dragging) return;
       dragging={id:event.pointerId,x:event.clientX-panX,y:event.clientY-panY};

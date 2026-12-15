@@ -5,7 +5,7 @@
   const visitId = route.get('visit');
   const imageLink = location.pathname==='/study/image';
   const preview = $('studyViewer');
-  const albumViewer = window.createAlbumPhotoViewer(preview);
+  const albumViewer = window.createAlbumPhotoViewer(preview,$('studyPhotoInfoPanel'),$('studyOriginalInfo'));
   const editorForm = $('studyEditorForm');
   const uploadForm = $('studyUploadForm');
   const linkForm = $('studyLinkForm');
@@ -100,6 +100,8 @@
       $('studyViewerTitle').textContent = photo.name;
       $('studyViewerMeta').textContent = theme+' · v'+photo.version;
       $('studyViewerDownload').href = fileURL(photo.id,true);
+      if (!preview.open) albumViewer.info.close();
+      albumViewer.info.setSource('/api/study/photo-info?'+new URLSearchParams({id:photo.id}));
       albumViewer.load(imageURL(photo),photo.name);
       albumViewer.setNavigation(photos,position,{
         label:'同主题图片',thumbnail:photo=>imageURL(photo,true),name:photo=>photo.name,onSelect:showPhoto,

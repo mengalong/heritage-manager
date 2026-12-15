@@ -9,6 +9,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from core.museum_visits import VisitLibrary
 from core.study_materials import StudyLibrary
@@ -76,6 +78,46 @@ class StudyMaterialsTest(unittest.TestCase):
         self.assertEqual(row['uploaded_at'],original_time)
         self.assertIsNone(row['deleted_at'])
         self.assertEqual(self.study.file(current['id'])[1],'更新版.pdf')
+
+    def test_photo_info_reads_the_requested_original_version(self):
+        raw = io.BytesIO()
+        exif = Image.Exif()
+        exif[36867] = '2025:11:05 13:54:43'
+        Image.new('RGB',(101,77)).save(raw,'JPEG',exif=exif)
+        name = '2026-12-01 125634.jpg'
+        gif = io.BytesIO()
+        Image.new('RGB',(12,20)).save(gif,'GIF')
+        entry = self.study.save({'theme':'石峁','files':[
+            upload(name,raw.getvalue()),upload('笔记.pdf'),upload('示意图.gif',gif.getvalue())]})['id']
+        photo, document, diagram = self.entry()['attachments']
+        action = {'id':entry,'attachment':photo['id']}
+        revised = io.BytesIO()
+        Image.new('RGB',(48,32)).save(revised,'JPEG')
+        self.study.add_files({**action,'files':[upload('展板.jpg',revised.getvalue())]})
+        current, previous = self.entry()['attachments'][0]['versions']
+        self.assertEqual(self.study.photo_info(previous['id']),{
+            'original':name,'extension':'.jpg','size':len(raw.getvalue()),'width':101,'height':77,
+            'captured':'2025-11-05T13:54:43','time_source':'EXIF'})
+        info = self.study.photo_info(current['id'])
+        self.assertEqual((info['original'],info['width'],info['height'],info['captured']),('展板.jpg',48,32,''))
+        self.assertEqual(self.study.photo_info(diagram['versions'][0]['id'])['extension'],'.gif')
+        with self.assertRaisesRegex(ValueError,'不支持图片预览'):
+            self.study.photo_info(document['versions'][0]['id'])
+        self.study.set_attachment_deleted(action,True)
+        with self.assertRaisesRegex(ValueError,'回收站'):
+            self.study.photo_info(previous['id'])
+
+    def test_png_metadata_above_decode_limit_keeps_exif_without_decoding_pixels(self):
+        raw = io.BytesIO()
+        exif = Image.Exif()
+        exif[36867] = '2026:12:07 16:20:00'
+        Image.new('RGB',(90,140)).save(raw,'PNG',exif=exif)
+        self.study.save({'theme':'石峁','files':[upload('长图.png',raw.getvalue())]})
+        version = self.entry()['attachments'][0]['versions'][0]
+        with patch.object(Image,'MAX_IMAGE_PIXELS',100):
+            info = self.study.photo_info(version['id'])
+            self.assertEqual(Image.MAX_IMAGE_PIXELS,100)
+        self.assertEqual((info['width'],info['height'],info['captured']),(90,140,'2026-12-07T16:20:00'))
 
     def test_upload_failure_does_not_leave_rows_or_files(self):
         with self.assertRaisesRegex(ValueError,'不是有效的 Office 文件'):
